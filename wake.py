@@ -40,7 +40,19 @@ THRESHOLD = 0.4       # raise it (max 1.0) if it wakes up by accident, lower it 
 HITS_NEEDED = 1       # how many 80 ms chunks in a row must sound like the wake word
 
 openwakeword.utils.download_models()  # only downloads the first time
-detector = Model(wakeword_models=[getattr(config, "WAKE_WORD", "hey_jarvis")], inference_framework="onnx")
+# WAKE_WORD is either a built-in name ("hey_jarvis") or a path to your own
+# trained model, e.g. "models/hey_nova.onnx"
+WAKE_WORD = getattr(config, "WAKE_WORD", "hey_jarvis")
+WAKE_PHRASE = getattr(config, "WAKE_PHRASE", "Hey Jarvis")
+if WAKE_WORD.endswith(".onnx") and not os.path.exists(WAKE_WORD):
+    print(f"(Wake word file {WAKE_WORD} not found - using Hey Jarvis)")
+    WAKE_WORD, WAKE_PHRASE = "hey_jarvis", "Hey Jarvis"
+try:
+    detector = Model(wakeword_models=[WAKE_WORD], inference_framework="onnx")
+except Exception as e:   # e.g. a name that isn't a built-in wake word
+    print(f"(Wake word '{WAKE_WORD}' could not be loaded: {e} - using Hey Jarvis)")
+    WAKE_WORD, WAKE_PHRASE = "hey_jarvis", "Hey Jarvis"
+    detector = Model(wakeword_models=[WAKE_WORD], inference_framework="onnx")
 
 
 FOLLOW_UP_SECONDS = 5   # after answering, keep listening this long for another command
@@ -167,5 +179,5 @@ for _d in sd.query_devices():
         _seen.add(_d["name"])
         print("   ", _d["name"])
 
-print(f"{config.ASSISTANT_NAME} is waiting. Say 'Hey Jarvis' (Ctrl+C to quit)")
+print(f"{config.ASSISTANT_NAME} is waiting. Say '{WAKE_PHRASE}' (Ctrl+C to quit)")
 run_forever()

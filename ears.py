@@ -63,7 +63,8 @@ def load_best():
 
 def _transcribe(audio):
     # Hint words help Whisper spell names right (e.g. "FC 27" instead of "AC27")
-    hints = getattr(config, "WHISPER_HINTS", "Jarvis, Spotify, Steam, FC 27, Phasmophobia")
+    hints = getattr(config, "WHISPER_HINTS",
+                    f"{getattr(config, 'WAKE_PHRASE', 'Hey Jarvis')}, Spotify, Steam, FC 27, Phasmophobia")
     segments, _ = _model.transcribe(audio, language="en", initial_prompt=hints,
                                     vad_filter=True)  # skip silent parts
     return " ".join(s.text for s in segments).strip()
@@ -205,7 +206,9 @@ def _clean(text):
     """Remove a repeated wake word and ignore Whisper's silence hallucinations."""
     t = text.strip()
     low = t.lower()
-    for wake in ("hey jarvis", "hey, jarvis", "jarvis"):
+    phrase = str(getattr(config, "WAKE_PHRASE", "Hey Jarvis")).lower()
+    name = phrase.replace("hey", "").strip(" ,")
+    for wake in (phrase, phrase.replace(" ", ", ", 1), name, "hey jarvis", "jarvis"):
         if low.startswith(wake):
             t = t[len(wake):].lstrip(" ,.!?")
             low = t.lower()
