@@ -12,9 +12,11 @@ WHISPER_SIZE = "small"
 # Piper voice file (download it into the models/ folder, see README)
 PIPER_VOICE = "models/en_US-lessac-medium.onnx"
 
-# Which microphone to use. Part of its name is enough (see README).
-# Set to None to use the Windows default mic.
-INPUT_DEVICE = "ULT WEAR"
+# Which microphone to use:
+#   "auto"    -> picks the best real mic by itself (USB mics first, Bluetooth headsets last)
+#   "HyperX"  -> use the mic whose name contains this text
+#   None      -> the Windows default mic
+INPUT_DEVICE = "auto"
 
 # How many seconds to record after you press Enter
 RECORD_SECONDS = 5

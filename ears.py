@@ -44,24 +44,162 @@ def _load(gpu):
 def _transcribe(audio):
     # Hint words help Whisper spell names right (e.g. "FC 27" instead of "AC27")
     hints = getattr(config, "WHISPER_HINTS", "Jarvis, Spotify, Steam, FC 27, Phasmophobia")
-    segments, _ = _model.transcribe(audio, language="en", initial_prompt=hints)
+    segments, _ = _model.transcribe(audio, language="en", initial_prompt=hints,
+                                    vad_filter=True)  # skip silent parts
     return " ".join(s.text for s in segments).strip()
 
 
-def _input_device():
-    """Find the mic whose name contains config.INPUT_DEVICE (None = Windows default)."""
-    wanted = getattr(config, "INPUT_DEVICE", None)
-    if not wanted:
+# Names that are NOT real microphones (virtual devices, system mixers, line inputs)
+_NOT_A_MIC = ("steam", "sound mapper", "primary sound capture", "stereo mix", "wave",
+              "line", "analog connector", "virtual", "cable output", "voicemeeter")
+_cached_device = "unset"
+
+
+def _mic_score(name):
+    """Higher = better choice. Dedicated USB mics first, Bluetooth headsets last."""
+    n = name.lower()
+    if any(bad in n for bad in _NOT_A_MIC):
         return None
-    for i, dev in enumerate(sd.query_devices()):
-        if wanted.lower() in dev["name"].lower() and dev["max_input_channels"] > 0:
+    score = 0
+    if any(good in n for good in ("hyperx", "solocast", "quadcast", "yeti", "rode", "fifine",
+                                  "shure", "razer", "elgato", "usb", "webcam", "camera")):
+        score += 3
+    if "microphone" in n or "mic" in n:
+        score += 1
+    if "realtek" in n:           # onboard jack - often nothing is plugged into it
+        score -= 2
+    if "hands-free" in n or "headset" in n:   # Bluetooth headsets: muffled + cut out the sound
+        score -= 4
+    return score
+
+
+def _has_signal(index):
+    """Listen for a moment: a real, plugged-in mic always picks up a little room noise."""
+    try:
+        a = sd.rec(int(0.4 * SAMPLE_RATE), samplerate=SAMPLE_RATE, channels=1,
+                   dtype="float32", device=index)
+        sd.wait()
+        return float(np.abs(a).max()) > 0.0002
+    except Exception:
+        return False
+
+
+def _auto_detect():
+    devices = sd.query_devices()
+    default_api = sd.default.hostapi if sd.default.hostapi >= 0 else 0
+    candidates = []
+    for i, d in enumerate(devices):
+        if d["max_input_channels"] > 0 and d["hostapi"] == default_api:
+            sc = _mic_score(d["name"])
+            if sc is not None:
+                candidates.append((sc, i, d["name"]))
+    candidates.sort(key=lambda c: -c[0])
+    for sc, i, name in candidates:
+        if _has_signal(i):
+            print(f"(auto-picked mic: {name})")
             return i
-    print(f"(No mic matching '{wanted}' found, using the default one)")
+    if candidates:   # nothing had signal - just take the best-looking one
+        print(f"(auto-picked mic without signal check: {candidates[0][2]})")
+        return candidates[0][1]
     return None
 
 
-def listen():
-    """Record for RECORD_SECONDS and return the text you said."""
+def _input_device(refresh=False):
+    """Which mic to use.
+
+    config.INPUT_DEVICE = "auto"  -> pick the best real mic automatically
+    config.INPUT_DEVICE = "HyperX" -> the first mic whose name contains that text
+    config.INPUT_DEVICE = None    -> the Windows default mic
+    """
+    global _cached_device
+    if _cached_device != "unset" and not refresh:
+        return _cached_device
+    wanted = getattr(config, "INPUT_DEVICE", "auto")
+    if not wanted:
+        _cached_device = None
+    elif str(wanted).lower() == "auto":
+        _cached_device = _auto_detect()
+    else:
+        _cached_device = None
+        for i, dev in enumerate(sd.query_devices()):
+            if wanted.lower() in dev["name"].lower() and dev["max_input_channels"] > 0:
+                _cached_device = i
+                break
+        if _cached_device is None:
+            print(f"(No mic matching '{wanted}' found - trying auto-detect)")
+            _cached_device = _auto_detect()
+    return _cached_device
+
+MAX_SECONDS = 8          # never record longer than this
+WAIT_FOR_SPEECH = 4      # give up if you don't start talking within this time
+SILENCE_TO_STOP = 0.8    # stop this long after you stop talking
+
+# Things Whisper "hears" in silence or noise - treat them as nothing
+_HALLUCINATIONS = {"thanks for watching", "thank you for watching", "thank you",
+                   "you", "bye", "subtitles by the amara.org community"}
+
+
+def _flush(stream):
+    """Throw away audio that piled up (e.g. the end of 'Hey Jarvis' or the beep)."""
+    n = stream.read_available
+    if n:
+        stream.read(n)
+
+
+def _record_until_quiet(stream=None, wait_for_speech=None):
+    """Record until you stop talking (instead of always waiting a fixed time).
+
+    If an open mic stream is passed in, it records from that one, so a
+    Bluetooth headset doesn't have to reconnect its mic (which cuts the sound).
+    """
+    if stream is None:
+        with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32",
+                            device=_input_device()) as own:
+            return _record_until_quiet(own, wait_for_speech)
+    _flush(stream)
+    block = int(SAMPLE_RATE * 0.1)                 # 100 ms pieces
+    chunks, noise, peak, heard, quiet = [], None, 0.0, False, 0
+    if True:
+        for i in range(int(MAX_SECONDS / 0.1)):
+            data, _ = stream.read(block)
+            chunks.append(data.copy())
+            rms = float(np.sqrt(np.mean(data ** 2)))
+            noise = rms if noise is None else min(noise, rms)
+            peak = max(peak, rms)
+            if not heard:
+                if rms > max(3 * noise, 0.004) and i >= 2:
+                    heard = True
+                elif i * 0.1 >= (wait_for_speech or WAIT_FOR_SPEECH):
+                    break
+            else:
+                quiet = quiet + 1 if rms < max(0.25 * peak, 2 * noise) else 0
+                if quiet * 0.1 >= SILENCE_TO_STOP:
+                    break
+    audio = np.squeeze(np.concatenate(chunks))
+    print(f"(recorded {len(audio)/SAMPLE_RATE:.1f}s, speech heard: {heard}, "
+          f"loudest {peak:.3f}, background {noise or 0:.4f})")
+    return audio, heard
+
+
+def _clean(text):
+    """Remove a repeated wake word and ignore Whisper's silence hallucinations."""
+    t = text.strip()
+    low = t.lower()
+    for wake in ("hey jarvis", "hey, jarvis", "jarvis"):
+        if low.startswith(wake):
+            t = t[len(wake):].lstrip(" ,.!?")
+            low = t.lower()
+    if low.strip(" .!?") in _HALLUCINATIONS:
+        return ""
+    return t
+
+
+def listen(stream=None, wait_for_speech=None, on_recorded=None):
+    """Record until you stop talking and return the text you said.
+
+    wait_for_speech: seconds to wait for you to start talking (default WAIT_FOR_SPEECH)
+    on_recorded: called the moment recording stops (e.g. to play a "thinking" sound)
+    """
     if _model is None:
         try:
             _load(gpu=True)
@@ -70,22 +208,24 @@ def listen():
             _load(gpu=False)
 
     print("Listening...")
-    audio = sd.rec(int(config.RECORD_SECONDS * SAMPLE_RATE),
-                   samplerate=SAMPLE_RATE, channels=1, dtype="float32",
-                   device=_input_device())
-    sd.wait()
-    audio = np.squeeze(audio)
+    audio, heard = _record_until_quiet(stream, wait_for_speech)
+    if on_recorded:
+        on_recorded()
+    if not heard:
+        return ""   # nobody talked - don't let Whisper invent something
 
     try:
-        return _transcribe(audio)
+        text = _transcribe(audio)
     except RuntimeError:
         if not _on_gpu:
             raise
         # GPU loaded but its libraries are missing -> switch to CPU for good
         print("(GPU Whisper failed, switching to CPU)")
         _load(gpu=False)
-        return _transcribe(audio)
-
+        text = _transcribe(audio)
+    if text.strip() and not _clean(text):
+        print(f"(Whisper heard: {text.strip()!r} - ignored)")
+    return _clean(text)
 
 if __name__ == "__main__":
     input("Press Enter and say something...")

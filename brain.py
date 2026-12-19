@@ -20,6 +20,20 @@ Never invent an action that is not in the list."""
 
 history = [{"role": "system", "content": SYSTEM_PROMPT}]
 
+# Keep the model in the graphics card for 10 minutes after the last use,
+# then free the memory again (so games don't stutter).
+KEEP_ALIVE = "10m"
+
+
+def warm_up():
+    """Start loading the model into the graphics card while you're still talking."""
+    try:
+        requests.post(config.OLLAMA_URL.replace("/api/chat", "/api/generate"),
+                      json={"model": config.MODEL_NAME, "keep_alive": KEEP_ALIVE},
+                      timeout=120)
+    except requests.RequestException:
+        pass  # not a big deal - think() will load it anyway
+
 
 def think(user_text):
     """Send what the user said to the model and return what to say back."""
@@ -27,7 +41,8 @@ def think(user_text):
     response = requests.post(
         config.OLLAMA_URL,
         json={"model": config.MODEL_NAME, "messages": history,
-              "stream": False, "format": "json"},
+              "stream": False, "format": "json",
+              "keep_alive": KEEP_ALIVE},
         timeout=120,
     )
     response.raise_for_status()
