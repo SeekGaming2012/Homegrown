@@ -17,6 +17,7 @@ Say "Hey Jarvis", give a command, and it answers out loud. Everything runs on yo
 | "Turn it up" / "Turn it down" / "Mute" | Changes the Windows volume |
 | "Set a timer for 10 minutes" | Beeps when the time is up |
 | "Open FC 27" / "Open Phasmophobia" | Launches the game through Steam |
+| "Close FC 27" | Asks "are you sure?" first. Say yes and it closes the game (unsaved progress is lost) |
 | "What time is it?" | Tells the time |
 | Any question | Answers it with the local AI model |
 

@@ -22,6 +22,9 @@ Never invent an action that is not in the list."""
 
 history = [{"role": "system", "content": SYSTEM_PROMPT}]
 
+# An action waiting for "yes" (e.g. closing a game). wake.py asks and runs it.
+pending_action = None
+
 # Keep the model in the graphics card for 10 minutes after the last use,
 # then free the memory again (so games don't stutter).
 KEEP_ALIVE = "10m"
@@ -56,7 +59,12 @@ def think(user_text):
     except json.JSONDecodeError:
         return raw  # model didn't give JSON, just say what it wrote
 
+    global pending_action
     action = data.get("action", "none")
+    if action in actions.NEEDS_CONFIRM:
+        pending_action = action
+        game = action.replace("close_game_", "").replace("_", " ")
+        return f"Are you sure you want to close {game}? Anything not saved will be lost. Say yes or no."
     if action != "none":
         result = actions.run(action, data.get("minutes"), data.get("query"))
         return result or "Sorry, I can't do that one."

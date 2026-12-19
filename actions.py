@@ -5,7 +5,10 @@ To add a new action: write a small function and add it to ACTIONS.
 """
 import ctypes
 import datetime
+import glob
 import os
+import re
+import subprocess
 import threading
 import time
 import urllib.parse
@@ -145,6 +148,85 @@ ACTIONS = {
 }
 
 
+# ---- Closing games ---------------------------------------------------------
+def _steam_game_folder(app_id):
+    """Find where Steam installed a game, using Steam's own files."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
+            steam = winreg.QueryValueEx(key, "SteamPath")[0]
+    except OSError:
+        return None
+    libraries = [steam]
+    vdf = os.path.join(steam, "steamapps", "libraryfolders.vdf")
+    if os.path.exists(vdf):
+        with open(vdf, encoding="utf-8", errors="ignore") as f:
+            libraries += [p.replace("\\\\", "\\") for p in re.findall(r'"path"\s+"([^"]+)"', f.read())]
+    for lib in libraries:
+        manifest = os.path.join(lib, "steamapps", f"appmanifest_{app_id}.acf")
+        if os.path.exists(manifest):
+            with open(manifest, encoding="utf-8", errors="ignore") as f:
+                m = re.search(r'"installdir"\s+"([^"]+)"', f.read())
+            if m:
+                return os.path.normpath(os.path.join(lib, "steamapps", "common", m.group(1)))
+    return None
+
+
+_exe_cache = {}
+
+
+def _game_exe_names(folder):
+    """All .exe file names inside the game's folder (cached after the first look)."""
+    if folder not in _exe_cache:
+        names = set()
+        for root, _dirs, files in os.walk(folder):
+            if "redist" in root.lower():          # skip installers like vcredist
+                continue
+            names.update(f.lower() for f in files if f.lower().endswith(".exe"))
+        _exe_cache[folder] = names
+    return _exe_cache[folder]
+
+
+def _running_exes():
+    """Names of all running programs (tasklist is fast and needs no admin rights)."""
+    out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True,
+                         creationflags=0x08000000).stdout
+    return {line.split('","')[0].strip('"').lower() for line in out.splitlines() if line}
+
+
+def _close_programs_in(folder):
+    """Ask the game's programs to close; force them after 8 seconds. False = not running."""
+    running = _game_exe_names(folder) & _running_exes()
+    if not running:
+        return False
+    no_window = 0x08000000
+    for exe in running:                                   # polite close, like clicking X
+        subprocess.run(["taskkill", "/IM", exe], capture_output=True, creationflags=no_window)
+    for _ in range(16):                                   # check every 0.5 s, up to 8 s
+        time.sleep(0.5)
+        running &= _running_exes()
+        if not running:
+            return True
+    for exe in running:                                   # still open -> force it
+        subprocess.run(["taskkill", "/F", "/IM", exe], capture_output=True, creationflags=no_window)
+    return True
+
+
+def _make_game_closer(name, app_id):
+    def close():
+        folder = _steam_game_folder(app_id)
+        if not folder:
+            return "I couldn't find where that game is installed."
+        if _close_programs_in(folder):
+            return "Game closed."
+        return "That game isn't running."
+    return close
+
+
+# Actions that ask "are you sure?" before running (wake.py handles the question)
+NEEDS_CONFIRM = set()
+
+
 def _make_game_launcher(app_id):
     def launch():
         os.startfile(f"steam://rungameid/{app_id}")
@@ -155,6 +237,8 @@ def _make_game_launcher(app_id):
 for _name, _app_id in GAMES.items():
     if _app_id:  # skip games without an ID yet
         ACTIONS[f"open_game_{_name}"] = _make_game_launcher(_app_id)
+        ACTIONS[f"close_game_{_name}"] = _make_game_closer(_name, _app_id)
+        NEEDS_CONFIRM.add(f"close_game_{_name}")
 
 
 def run(name, minutes=None, query=None):
@@ -167,3 +251,16 @@ def run(name, minutes=None, query=None):
     if name == "play_song":
         return func(query)
     return func()
+
+
+def _prepare_game_closers():
+    """Look up each game's folder and .exe names in the background at startup,
+    so "close <game>" is fast later."""
+    for _app_id in GAMES.values():
+        if _app_id:
+            folder = _steam_game_folder(_app_id)
+            if folder and os.path.isdir(folder):
+                _game_exe_names(folder)
+
+
+threading.Thread(target=_prepare_game_closers, daemon=True).start()

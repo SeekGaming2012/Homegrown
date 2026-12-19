@@ -29,6 +29,7 @@ import openwakeword
 import sounddevice as sd
 from openwakeword.model import Model
 
+import actions
 import brain
 import config
 from ears import _input_device, listen
@@ -54,6 +55,24 @@ def _done_sound():
     winsound.Beep(440, 110)          # falling tone = back to waiting for "Hey Jarvis"
 
 
+YES_WORDS = ("yes", "yeah", "yep", "sure", "do it", "close it", "confirm")
+
+
+def confirm_pending(stream):
+    """Listen for yes/no after an "are you sure?" question."""
+    action, brain.pending_action = brain.pending_action, None
+    winsound.Beep(880, 80)
+    reply = listen(stream, wait_for_speech=5, on_recorded=_thinking_sound).lower()
+    print("You:", reply or "(nothing)")
+    if any(w in reply for w in YES_WORDS) and "no" not in reply.split():
+        speak("Closing.")                  # instant feedback - closing can take a few seconds
+        result = actions.run(action)
+    else:
+        result = "Okay, I'll leave it open."
+    print(f"{config.ASSISTANT_NAME}:", result)
+    speak(result)
+
+
 def handle_command(stream):
     """Beep, record the command from the SAME open mic, answer.
 
@@ -77,6 +96,8 @@ def handle_command(stream):
         answer = brain.think(heard)
         print(f"{config.ASSISTANT_NAME}:", answer)
         speak(answer)
+        if brain.pending_action:           # it asked "are you sure?"
+            confirm_pending(stream)
         first = False
         winsound.Beep(880, 80)       # short beep = you can say another command now
 
