@@ -8,6 +8,7 @@ import datetime
 import os
 import threading
 import time
+import urllib.parse
 import winsound
 
 
@@ -57,6 +58,18 @@ def next_song():
 def previous_song():
     _media_key(0xB1)
     return "Going back."
+
+
+def play_song(query=None):
+    """Open Spotify straight on the search results for a song.
+
+    Without Spotify Premium, apps aren't allowed to start a specific song,
+    so you click play on the top result yourself.
+    """
+    if not query or not str(query).strip():
+        return "Which song should I look for?"
+    os.startfile("spotify:search:" + urllib.parse.quote(str(query).strip()))
+    return f"Here's {query} on Spotify."
 
 
 def resume_spotify():
@@ -124,6 +137,7 @@ ACTIONS = {
     "next_song": next_song,
     "previous_song": previous_song,
     "resume_spotify": resume_spotify,
+    "play_song": play_song,
     "volume_up": volume_up,
     "volume_down": volume_down,
     "mute": mute,
@@ -143,11 +157,13 @@ for _name, _app_id in GAMES.items():
         ACTIONS[f"open_game_{_name}"] = _make_game_launcher(_app_id)
 
 
-def run(name, minutes=None):
+def run(name, minutes=None, query=None):
     """Run an action only if it's on the list."""
     func = ACTIONS.get(name)
     if func is None:
         return None  # unknown action -> do nothing
     if name == "set_timer":
         return func(minutes)
+    if name == "play_song":
+        return func(query)
     return func()

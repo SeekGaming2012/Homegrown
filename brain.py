@@ -15,6 +15,8 @@ You can do these actions: {", ".join(actions.ACTIONS)}.
 Always reply with JSON only, in one of these two shapes:
 {{"action": "<one action name from the list>"}}
 {{"action": "set_timer", "minutes": <number>}}
+{{"action": "play_song", "query": "<song name and artist, as the user said it>"}}
+Use play_song when the user names a specific song or artist. Use resume_spotify only for "continue / play my music" without a song name.
 {{"action": "none", "reply": "<your spoken answer>"}}
 Never invent an action that is not in the list."""
 
@@ -56,7 +58,7 @@ def think(user_text):
 
     action = data.get("action", "none")
     if action != "none":
-        result = actions.run(action, data.get("minutes"))
+        result = actions.run(action, data.get("minutes"), data.get("query"))
         return result or "Sorry, I can't do that one."
     return data.get("reply", "Hmm, I'm not sure.")
 
