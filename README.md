@@ -1,44 +1,141 @@
-# Local Voice Assistant
+# Homegrown
 
-A voice assistant that runs 100% on your own PC. No internet, no cloud.
+Your own offline voice assistant for Windows. Local AI, no cloud.
 
-**Ears** (Whisper) → **Brain** (local LLM via Ollama) → **Mouth** (Piper)
+Say "Hey Jarvis", give a command, and it answers out loud. Everything runs on your own PC: the speech recognition, the AI model and the voice. Nothing you say is sent to the internet.
 
-It can answer questions and do a fixed list of things on your PC (open Steam, Spotify, your browser, tell the time).
-It can only run actions from `actions.py` — it never runs its own commands.
+> Work in progress. Demo video coming soon.
 
-> 🚧 Work in progress. Demo video coming when it works.
+## What it can do
 
-## How it's built
+| Say something like | What happens |
+|---|---|
+| "Open Spotify" / "Open Steam" / "Open the browser" | Opens the app |
+| "Play Just Give Me a Reason by Pink" | Opens Spotify on the search results for that song |
+| "Play my music" | Opens Spotify and continues what you listened to last |
+| "Pause" / "Next song" / "Previous song" | Controls music (works with Spotify, YouTube and other players) |
+| "Turn it up" / "Turn it down" / "Mute" | Changes the Windows volume |
+| "Set a timer for 10 minutes" | Beeps when the time is up |
+| "Open FC 27" / "Open Phasmophobia" | Launches the game through Steam |
+| "What time is it?" | Tells the time |
+| Any question | Answers it with the local AI model |
+
+It can only run the actions listed in `actions.py`. The AI never runs its own commands on your PC.
+
+## How it works
+
+```
+Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Actions -> Mouth (Piper)
+```
+
 | File | What it does |
 |---|---|
-| `brain.py` | Sends your words to the local model, gets an answer or an action |
-| `ears.py` | Records your mic, turns speech into text |
+| `wake.py` | The main program. Waits for "Hey Jarvis", then handles your command |
+| `ears.py` | Records your mic until you stop talking and turns speech into text |
+| `brain.py` | Sends the text to the local model, which answers or picks an action |
+| `actions.py` | The list of things it is allowed to do on your PC, including your games |
 | `mouth.py` | Turns the answer into speech and plays it |
-| `actions.py` | The allowed list of things it can do on your PC |
-| `assistant.py` | Connects everything |
-| `config.py` | Model name, voice, settings |
+| `config.py` | Settings: model, mic, voice, assistant name |
+| `assistant.py` | Simple version without a wake word (press Enter to talk) |
 
-## Setup (Windows)
-1. Run your model server in WSL (Ollama), and pull a ~12B model.
-2. In **Windows** (not WSL), install Python 3.11+, then:
+## Sounds
+
+| Sound | Meaning |
+|---|---|
+| High beep | It heard "Hey Jarvis". Say your command |
+| Low "bloop" | It got your command and is thinking |
+| Short beep after the answer | You can say another command without "Hey Jarvis" (5 seconds) |
+| Falling tone | Done. Back to waiting for "Hey Jarvis" |
+
+## Requirements
+
+- Windows 10 or 11
+- Python 3.14 (tested). Do not use a brand-new Python version, the AI libraries often need months to support it
+- [Ollama](https://ollama.com) with a model of about 12B parameters, for example `gemma4:12b`. Bigger models are too slow to talk to
+- A microphone. A USB or wired mic works much better than a Bluetooth headset (see Troubleshooting)
+
+## Setup
+
+1. Install Ollama and download a model:
+   ```
+   ollama pull gemma4:12b
+   ```
+2. Install Python from python.org. Tick "Add python.exe to PATH" in the installer.
+3. Download this repo and open a terminal in its folder. Install the libraries:
    ```
    pip install -r requirements.txt
    ```
-3. Download a Piper voice (both the `.onnx` and `.onnx.json` file) from
-   https://huggingface.co/rhasspy/piper-voices and put them in a `models/` folder.
-4. Set `MODEL_NAME` in `config.py` to a model from `ollama list`.
+4. Download a Piper voice from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/lessac/medium). You need both `en_US-lessac-medium.onnx` and `en_US-lessac-medium.onnx.json`. Put them in a folder called `models` inside the project folder.
+5. Open `config.py` and set `MODEL_NAME` to the name that `ollama list` shows.
 
-## Build it step by step
-Test each part on its own before the next:
-1. `python brain.py` – type questions, check it answers
-2. `python ears.py` – check it understands your voice
-3. `python mouth.py` – check you hear it talk
-4. `python assistant.py` – the full thing
+The models are not included in this repo because they are several gigabytes. The Whisper and wake word models download automatically the first time you run it.
+
+## Running it
+
+```
+python wake.py
+```
+
+Wait until it says it is waiting, then say "Hey Jarvis".
+
+To test the parts one by one:
+
+```
+python brain.py    # type to the AI, no voice
+python ears.py     # check that it understands you
+python mouth.py    # check that you hear it talk
+```
+
+### Start it automatically with Windows
+
+1. Press Windows key + R, type `shell:startup` and press Enter.
+2. Right-click in the folder, choose New, then Shortcut.
+3. As the location, use `pythonw.exe` followed by the path to `wake.py`, both in quotes, for example:
+   ```
+   "C:\Users\YOU\AppData\Local\Programs\Python\Python314\pythonw.exe" "C:\path\to\Homegrown\wake.py"
+   ```
+4. Name it Homegrown.
+
+`pythonw` runs it without a terminal window. Messages and errors are written to `homegrown.log` in the project folder. To stop it, end `pythonw.exe` (shown as "Python") in Task Manager. Only one copy can run at a time.
+
+## Settings (config.py)
+
+| Setting | What it does |
+|---|---|
+| `MODEL_NAME` | The Ollama model to use |
+| `INPUT_DEVICE` | `"auto"` picks the best real mic by itself (USB mics first, Bluetooth headsets last). Or put part of a mic's name, like `"HyperX"` |
+| `WHISPER_SIZE` | `"base"` is faster, `"small"` understands you better |
+| `PIPER_VOICE` | Path to the Piper voice file |
+| `ASSISTANT_NAME` | What the assistant calls itself |
+
+### Adding your games
+
+Open `actions.py` and add a line to the `GAMES` list at the top:
+
+```python
+GAMES = {
+    "phasmophobia": 739630,
+    "fc_27": 4080220,
+    "your_game": 123456,
+}
+```
+
+The number is the game's Steam App ID. You can find it in the game's Steam store link (`store.steampowered.com/app/<number>/`), or in Steam by right-clicking the game, then Properties, then Updates.
 
 ## Troubleshooting
-- **Can't reach the model from Windows:** start Ollama in WSL with `OLLAMA_HOST=0.0.0.0 ollama serve`.
-- **Whisper GPU error:** it falls back to CPU automatically. Fine for testing.
 
-## Models
-Model files are NOT in this repo (they're gigabytes). Download them yourself as above.
+- **It does not react to "Hey Jarvis".** Check `homegrown.log`. It shows which mic it is listening on and lists all mics it found. If it says "almost: wake word score", it heard you but not clearly enough: speak a bit louder and closer to the mic.
+- **The sound in a Bluetooth headset cuts out or sounds like a phone call.** That is how Bluetooth works: when the mic is in use, the headset switches to call mode. Use a separate USB or wired mic and it stays in normal mode.
+- **It misunderstands words.** Bluetooth mics are the most common cause. A wired mic helps a lot. You can also set `WHISPER_SIZE` to `"small"` if it is on `"base"`.
+- **The first answer is slow.** The model has to load into your graphics card first. After that it stays loaded for 10 minutes.
+- **"GPU Whisper failed".** Whisper needs extra NVIDIA files to use the graphics card. Without them it runs on the CPU, which is a bit slower but works.
+
+## Known limits
+
+- The wake word is "Hey Jarvis". A custom wake word needs its own trained model.
+- Without Spotify Premium it cannot start a specific song by itself. It opens the search results and you click play.
+- Timers are lost if Homegrown is restarted.
+
+## License
+
+MIT
