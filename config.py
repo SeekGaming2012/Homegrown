@@ -1,0 +1,18 @@
+"""Settings you can change without touching the rest of the code."""
+
+# Where your model server runs. Ollama in WSL is usually reachable from Windows here.
+OLLAMA_URL = "http://localhost:11434/api/chat"
+
+# Use a 12B model - the 35B one is too slow for talking back and forth.
+MODEL_NAME = "gemma3:12b"  # change to whatever `ollama list` shows
+
+# Whisper size: "base" is fast, "small" is more accurate. Runs on your GPU.
+WHISPER_SIZE = "small"
+
+# Piper voice file (download it into the models/ folder, see README)
+PIPER_VOICE = "models/en_US-lessac-medium.onnx"
+
+# How many seconds to record after you press Enter
+RECORD_SECONDS = 5
+
+ASSISTANT_NAME = "Nova"
