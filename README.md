@@ -4,11 +4,7 @@ Your own offline voice assistant for Windows. Local AI, no cloud.
 
 Say "Hey Jarvis", give a command, and it answers out loud. Everything runs on your own PC: the speech recognition, the AI model and the voice. Nothing you say is sent to the internet.
 
-
-
 https://github.com/user-attachments/assets/3ce1812d-eb7a-459b-854a-74f783d613d4
-
-
 
 ## What it can do
 
@@ -110,6 +106,9 @@ python mouth.py    # check that you hear it talk
 | `MODEL_NAME` | The Ollama model to use |
 | `INPUT_DEVICE` | `"auto"` picks the best real mic by itself (USB mics first, Bluetooth headsets last). Or put part of a mic's name, like `"HyperX"` |
 | `WHISPER_SIZE` | `"base"` is faster, `"small"` understands you better |
+| `WHISPER_DEVICE` | `"auto"` uses the graphics card if it works, otherwise the CPU. Or force `"gpu"` / `"cpu"` |
+| `WAKE_WORD` | `"hey_jarvis"` (built in), or your own trained model, like `"models/hey_nova.onnx"` |
+| `WAKE_PHRASE` | How the wake word is written in messages, like `"Hey Nova"` |
 | `PIPER_VOICE` | Path to the Piper voice file |
 | `ASSISTANT_NAME` | What the assistant calls itself |
 
@@ -127,17 +126,33 @@ GAMES = {
 
 The number is the game's Steam App ID. You can find it in the game's Steam store link (`store.steampowered.com/app/<number>/`), or in Steam by right-clicking the game, then Properties, then Updates.
 
+## Your own wake word
+
+The only built-in wake word that fits is "Hey Jarvis". For your own, like "Hey Nova", you train a small model:
+
+1. Open the notebook at [alfiedennen/openwakeword-colab-2026](https://github.com/alfiedennen/openwakeword-colab-2026) in Google Colab (free).
+2. Choose a GPU runtime (Runtime, Change runtime type, T4 GPU).
+3. In the settings cell, set `TARGET_PHRASE = ['hey nova']` and `MODEL_NAME = 'hey_nova'`.
+4. Run all cells and keep the tab open. On the free GPU this takes about 2.5 hours.
+5. Put the downloaded `hey_nova.onnx` in the `models` folder and set in `config.py`:
+   ```python
+   WAKE_WORD = "models/hey_nova.onnx"
+   WAKE_PHRASE = "Hey Nova"
+   ```
+
+If the file is missing or can't be loaded, Homegrown falls back to "Hey Jarvis" and writes why in `homegrown.log`.
+
 ## Troubleshooting
 
 - **It does not react to "Hey Jarvis".** Check `homegrown.log`. It shows which mic it is listening on and lists all mics it found. If it says "almost: wake word score", it heard you but not clearly enough: speak a bit louder and closer to the mic.
 - **The sound in a Bluetooth headset cuts out or sounds like a phone call.** That is how Bluetooth works: when the mic is in use, the headset switches to call mode. Use a separate USB or wired mic and it stays in normal mode.
 - **It misunderstands words.** Bluetooth mics are the most common cause. A wired mic helps a lot. You can also set `WHISPER_SIZE` to `"small"` if it is on `"base"`.
 - **The first answer is slow.** The model has to load into your graphics card first. After that it stays loaded for 10 minutes.
-- **"GPU Whisper failed".** Whisper needs extra NVIDIA files to use the graphics card. Without them it runs on the CPU, which is a bit slower but works.
+- **Whisper runs on the CPU.** The log says which one it uses. To use an NVIDIA graphics card, install the extra NVIDIA files: `pip install nvidia-cublas-cu12 nvidia-cudnn-cu12`. Without them it still works, just slower.
 
 ## Known limits
 
-- The wake word is "Hey Jarvis". A custom wake word needs its own trained model.
+- The built-in wake word is "Hey Jarvis". Any other wake word needs its own trained model (see below).
 - Without Spotify Premium it cannot start a specific song by itself. It opens the search results and you click play.
 - Timers are lost if Homegrown is restarted.
 
