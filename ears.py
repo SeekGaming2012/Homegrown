@@ -41,6 +41,26 @@ def _load(gpu):
         _on_gpu = False
 
 
+def load_best():
+    """Use the graphics card if it really works, otherwise the CPU.
+
+    config.WHISPER_DEVICE: "auto" (default), "gpu" or "cpu".
+    "auto" loads Whisper on the GPU and does a tiny test run, because on
+    Windows the GPU version can load fine and only fail when it's first used.
+    """
+    choice = str(getattr(config, "WHISPER_DEVICE", "auto")).lower()
+    if choice in ("auto", "gpu"):
+        try:
+            _load(gpu=True)
+            list(_model.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32), language="en")[0])
+            print("(Whisper is running on the graphics card)")
+            return
+        except Exception as e:
+            print(f"(Whisper can't use the graphics card: {e} - using the CPU)")
+    _load(gpu=False)
+    print("(Whisper is running on the CPU)")
+
+
 def _transcribe(audio):
     # Hint words help Whisper spell names right (e.g. "FC 27" instead of "AC27")
     hints = getattr(config, "WHISPER_HINTS", "Jarvis, Spotify, Steam, FC 27, Phasmophobia")

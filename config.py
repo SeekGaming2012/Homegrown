@@ -22,3 +22,6 @@ INPUT_DEVICE = "auto"
 RECORD_SECONDS = 5
 
 ASSISTANT_NAME = "Nova"
+
+# Whisper (speech-to-text): "auto" uses the graphics card if it works, else the CPU
+WHISPER_DEVICE = "auto"

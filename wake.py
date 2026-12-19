@@ -36,8 +36,8 @@ from ears import _input_device, listen
 from mouth import speak
 
 FRAME = 1280          # 80 ms of audio at 16 kHz - what openWakeWord expects
-THRESHOLD = 0.5       # raise it (max 1.0) if it wakes up by accident, lower it if it misses you
-HITS_NEEDED = 2       # how many 80 ms chunks in a row must sound like the wake word
+THRESHOLD = 0.4       # raise it (max 1.0) if it wakes up by accident, lower it if it misses you
+HITS_NEEDED = 1       # how many 80 ms chunks in a row must sound like the wake word
 
 openwakeword.utils.download_models()  # only downloads the first time
 detector = Model(wakeword_models=[getattr(config, "WAKE_WORD", "hey_jarvis")], inference_framework="onnx")
@@ -123,22 +123,30 @@ def run_forever():
             with sd.InputStream(samplerate=16000, channels=1, dtype="float32",
                                 blocksize=FRAME, device=device) as stream:
                 detector.reset()
-                hits, i = 0, 0
+                hits, i, best, level = 0, 0, 0.0, 0.0
                 while device is not None or i < int(5 / 0.08):   # fallback mic: re-check every 5 s
                     i += 1
                     audio, _ = stream.read(FRAME)
-                    pcm = (np.squeeze(audio) * 32767).astype(np.int16)
+                    audio = np.squeeze(audio)
+                    # Auto-boost quiet mics: aim for loud speech around half of full volume
+                    level = max(level * 0.995, float(np.abs(audio).max()))
+                    gain = min(8.0, 0.5 / level) if level > 0.003 else 1.0
+                    pcm = (np.clip(audio * gain, -1, 1) * 32767).astype(np.int16)
                     score = max(detector.predict(pcm).values())
+                    if score > 0.2:
+                        best = max(best, score)
                     if score > THRESHOLD:
                         hits += 1
                         if hits >= HITS_NEEDED:
                             handle_command(stream)
                             detector.reset()
-                            hits = 0
+                            hits, best = 0, 0.0
                             stream.read(stream.read_available or 1)  # drop audio from while it talked
                     else:
-                        if hits:   # it started to hear the wake word but not enough
-                            print(f"(almost: wake word score {score:.2f}, {hits} hit(s))")
+                        if best and score < 0.05:   # a near miss just ended - log its best score
+                            print(f"(almost: best wake word score {best:.2f}, needs {THRESHOLD}, "
+                                  f"mic level {level:.2f}, boost x{gain:.1f})")
+                            best = 0.0
                         hits = 0
         except sd.PortAudioError as e:   # e.g. headset switched off
             print(f"(mic problem: {e} - retrying)")
@@ -146,10 +154,10 @@ def run_forever():
             time.sleep(2)
 
 
-# Load Whisper now (on the CPU - the GPU version is missing NVIDIA files on this PC),
+# Load Whisper now (graphics card if it works, otherwise CPU),
 # so there's no loading delay after the beep.
 import ears  # noqa: E402
-ears._load(gpu=False)
+ears.load_best()
 
 # Write every microphone Windows reports into the log (helps when choosing INPUT_DEVICE)
 print("Microphones found:")
