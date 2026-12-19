@@ -4,7 +4,11 @@ Your own offline voice assistant for Windows. Local AI, no cloud.
 
 Say "Hey Jarvis", give a command, and it answers out loud. Everything runs on your own PC: the speech recognition, the AI model and the voice. Nothing you say is sent to the internet.
 
-> Work in progress. Demo video coming soon.
+
+
+https://github.com/user-attachments/assets/3ce1812d-eb7a-459b-854a-74f783d613d4
+
+
 
 ## What it can do
 
