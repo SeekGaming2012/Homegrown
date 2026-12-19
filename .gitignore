@@ -1,0 +1,12 @@
+# Model files are huge - never commit them
+models/
+*.onnx
+*.onnx.json
+*.gguf
+*.bin
+# Python
+__pycache__/
+.venv/
+venv/
+# Temp audio
+*.wav
