@@ -10,3 +10,6 @@ __pycache__/
 venv/
 # Temp audio
 *.wav
+*.log
+# ...except small wake word models, which belong in the repo
+!wakewords/*.onnx

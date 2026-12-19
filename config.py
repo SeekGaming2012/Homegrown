@@ -28,5 +28,5 @@ WHISPER_DEVICE = "auto"
 
 # Wake word: a built-in name like "hey_jarvis", or your own trained model file,
 # e.g. "models/hey_nova.onnx". WAKE_PHRASE is just how it's written in messages.
-WAKE_WORD = "hey_jarvis"
-WAKE_PHRASE = "Hey Jarvis"
+WAKE_WORD = "wakewords/hey_nova.onnx"
+WAKE_PHRASE = "Hey Nova"
