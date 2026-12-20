@@ -6,8 +6,10 @@ OLLAMA_URL = "http://localhost:11434/api/chat"
 # Use a 12B model - the 35B one is too slow for talking back and forth.
 MODEL_NAME = "gemma4:12b"  # change to whatever `ollama list` shows
 
-# Whisper size: "base" is fast, "small" is more accurate. Runs on your GPU.
-WHISPER_SIZE = "small"
+# Whisper size: "small" is fine for English only. "large-v3-turbo" understands
+# Romanian and French much better and is still fast on a graphics card
+# (first start downloads it, about 1.6 GB). On a CPU only, use "small".
+WHISPER_SIZE = "large-v3-turbo"
 
 # Piper voice file (download it into the models/ folder, see README)
 PIPER_VOICE = "models/en_US-lessac-medium.onnx"
@@ -37,3 +39,14 @@ EXTRA_WAKE_WORDS = ["hey_jarvis"]
 
 # Keyboard shortcut that works like the wake word (F1 to F12). None = off.
 HOTKEY = "F9"
+
+# Language: "auto" = answer in the language you speak (English, Romanian or French),
+# or "en" / "ro" / "fr" to always use one. You can also change it in the tray icon.
+LANGUAGE = "auto"
+
+# After Nova answers, keep listening this many seconds for another command
+# without the wake word. 0 = off: Nova only listens after "Hey Nova" (or F9).
+FOLLOW_UP_SECONDS = 0
+
+# How much text the AI model keeps in mind at once. Bigger uses more VRAM and is slower.
+CONTEXT_SIZE = 8192

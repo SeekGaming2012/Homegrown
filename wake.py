@@ -36,6 +36,8 @@ import hotkey
 import sounds
 import tray
 import config
+import ears
+import language
 from ears import _input_device, listen
 import mouth
 from mouth import speak
@@ -65,7 +67,7 @@ except Exception as e:   # e.g. a name that isn't a built-in wake word
     detector = Model(wakeword_models=[WAKE_WORD], inference_framework="onnx")
 
 
-FOLLOW_UP_SECONDS = 5   # after answering, keep listening this long for another command
+FOLLOW_UP_SECONDS = getattr(config, "FOLLOW_UP_SECONDS", 0)   # 0 = only listen after the wake word
 
 
 def _thinking_sound():
@@ -78,7 +80,8 @@ def _done_sound():
     sounds.beep((660, 70), (440, 110))   # falling tone = back to waiting for "Hey Jarvis"
 
 
-YES_WORDS = ("yes", "yeah", "yep", "sure", "do it", "close it", "confirm")
+YES_WORDS = ("yes", "yeah", "yep", "sure", "do it", "close it", "confirm",
+             "da", "sigur", "închide", "inchide", "oui", "ferme")
 
 
 def confirm_pending(stream):
@@ -88,7 +91,7 @@ def confirm_pending(stream):
     sounds.beep((880, 80))
     reply = listen(stream, wait_for_speech=5, on_recorded=_thinking_sound).lower()
     print("You:", reply or "(nothing)")
-    if any(w in reply for w in YES_WORDS) and "no" not in reply.split():
+    if any(w in reply for w in YES_WORDS) and not {"no", "nu", "non"} & set(reply.split()):
         speak("Closing.")                  # instant feedback - closing can take a few seconds
         result = actions.run(action)
     else:
@@ -149,20 +152,27 @@ class _InterruptWatcher:
 
 
 STOP_WORDS = {"stop", "be quiet", "quiet", "shut up", "never mind", "nevermind", "cancel",
-              "that's enough", "enough"}
+              "that's enough", "enough",
+              "taci", "gata", "ajunge", "las-o baltă", "lasă", "tais-toi", "arrête", "ça suffit"}
 
 
 def _think_and_talk(heard):
     """Start speaking the first sentence while the model is still writing the rest."""
     sentences = queue.Queue()
 
+    started = time.time()
+
     def speaker():
+        first = True
         while True:
             sentence = sentences.get()
             if sentence is None:
                 return
+            if first:
+                print(f"(first sentence ready after {time.time() - started:.1f}s)")
+                first = False
             tray.set_state("talking")
-            speak(sentence)
+            speak(sentence, ears.last_language)
 
     class _Interrupted(Exception):
         pass
@@ -175,7 +185,7 @@ def _think_and_talk(heard):
     t = threading.Thread(target=speaker, daemon=True)
     t.start()
     try:
-        return brain.think_stream(heard, say)
+        return brain.think_stream(heard, say, ears.last_language)
     except _Interrupted:
         return "(interrupted)", True
     finally:
@@ -201,7 +211,7 @@ def handle_command(stream):
             if first:
                 print("(heard nothing useful)")
                 tray.set_state("talking")
-                speak("Sorry, I didn't catch that.")
+                speak(language.sorry(), "en" if language.setting() == "auto" else language.setting())
             _done_sound()
             return
         print("You:", heard)
@@ -209,11 +219,13 @@ def handle_command(stream):
             _done_sound()
             return
         with _InterruptWatcher(stream):
+            asked = time.time()
             answer, already_spoken = _think_and_talk(heard)
+            print(f"(model answered after {time.time() - asked:.1f}s)")
             print(f"{config.ASSISTANT_NAME}:", answer)
             if not already_spoken:               # actions: say the result now
                 tray.set_state("talking")
-                speak(answer)
+                speak(answer, ears.last_language)
         if mouth.STOP.is_set():              # you said the wake word while it talked
             mouth.STOP.clear()
             first = True                     # listen for a fresh command
@@ -222,6 +234,9 @@ def handle_command(stream):
             continue
         if brain.pending_action:           # it asked "are you sure?"
             confirm_pending(stream)
+        if not FOLLOW_UP_SECONDS:          # no follow-ups: wait for the wake word again
+            _done_sound()
+            return
         first = False
         tray.set_state("listening")
         sounds.beep((880, 80))       # short beep = you can say another command now

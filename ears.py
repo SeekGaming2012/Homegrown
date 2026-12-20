@@ -6,6 +6,7 @@ import glob
 import os
 import site
 import sys
+import time
 
 
 def _add_nvidia_dlls():
@@ -25,6 +26,7 @@ import sounddevice as sd  # noqa: E402
 from faster_whisper import WhisperModel  # noqa: E402
 
 import config  # noqa: E402
+import language  # noqa: E402
 
 SAMPLE_RATE = 16000
 _model = None
@@ -61,12 +63,33 @@ def load_best():
     print("(Whisper is running on the CPU)")
 
 
+last_language = "en"   # language of the last thing you said ("en", "ro", "fr")
+
+
 def _transcribe(audio):
     # Hint words help Whisper spell names right (e.g. "FC 27" instead of "AC27")
     hints = getattr(config, "WHISPER_HINTS",
                     f"{getattr(config, 'WAKE_PHRASE', 'Hey Jarvis')}, open Claude, Spotify, Steam, Discord, "
                     "Obsidian, Chrome, FC 27, Phasmophobia")
-    segments, _ = _model.transcribe(audio, language="en", initial_prompt=hints,
+    global last_language
+    chosen = language.setting()
+    if chosen != "auto":
+        lang = chosen
+    else:
+        # Let Whisper guess, but only choose between the languages Nova speaks
+        # (otherwise Romanian often gets mistaken for Italian, Spanish, ...).
+        _, info = _model.transcribe(audio, language=None, vad_filter=True)
+        probs = dict(info.all_language_probs or [(info.language, info.language_probability)])
+        ours = {code: probs.get(code, 0.0) for code in language.LANGUAGES}
+        best = max(ours, key=ours.get)
+        # Whisper isn't sure (short sound, noise): stay in the language you used last
+        lang = best if ours[best] >= 0.3 else last_language
+        print("(language: " + ", ".join(f"{c} {p:.2f}" for c, p in ours.items())
+              + f" -> {lang})")
+    last_language = lang
+    print(f"(language: {language.name(lang)})")
+    segments, _ = _model.transcribe(audio, language=lang,
+                                    initial_prompt=hints if lang == "en" else language.HINTS.get(lang),
                                     vad_filter=True)  # skip silent parts
     return " ".join(s.text for s in segments).strip()
 
@@ -160,7 +183,12 @@ SILENCE_TO_STOP = 0.8    # stop this long after you stop talking
 
 # Things Whisper "hears" in silence or noise - treat them as nothing
 _HALLUCINATIONS = {"thanks for watching", "thank you for watching", "thank you",
-                   "you", "bye", "subtitles by the amara.org community"}
+                   "you", "bye", "subtitles by the amara.org community",
+                   # French and Romanian versions of the same thing
+                   "merci d'avoir regardé cette vidéo", "merci d'avoir regardé", "merci",
+                   "sous-titrage st' 501", "sous-titres réalisés par la communauté d'amara.org",
+                   "mulțumesc pentru vizionare", "vă mulțumesc pentru vizionare",
+                   "abonează-te", "nu uitați să vă abonați"}
 
 
 def _flush(stream):
@@ -240,6 +268,7 @@ def listen(stream=None, wait_for_speech=None, on_recorded=None):
     if not heard:
         return ""   # nobody talked - don't let Whisper invent something
 
+    started = time.time()
     try:
         text = _transcribe(audio)
     except RuntimeError:
@@ -249,6 +278,7 @@ def listen(stream=None, wait_for_speech=None, on_recorded=None):
         print("(GPU Whisper failed, switching to CPU)")
         _load(gpu=False)
         text = _transcribe(audio)
+    print(f"(understood in {time.time() - started:.1f}s)")
     if text.strip() and not _clean(text):
         print(f"(Whisper heard: {text.strip()!r} - ignored)")
     return _clean(text)

@@ -1,0 +1,111 @@
+"""Ready-made Romanian and French versions of Nova's short confirmations.
+
+Translating "Opening Spotify." with the AI model takes about a second, so the
+common ones are written out here. Anything not in this list still gets
+translated by the model, so nothing breaks if a sentence is missing.
+
+To add a language: add its code to each line (and to LANGUAGES in language.py).
+"""
+import re
+
+
+def _ro_minutes(n):
+    """Romanian says "5 minute" but "20 de minute"."""
+    n = int(n) if float(n) == int(float(n)) else float(n)
+    if n == 1:
+        return "un minut"
+    if isinstance(n, int) and (n % 100 == 0 or n % 100 >= 20):
+        return f"{n} de minute"
+    return f"{n} minute"
+
+
+def _fr_minutes(n):
+    n = int(n) if float(n) == int(float(n)) else float(n)
+    return "une minute" if n == 1 else f"{n} minutes"
+
+
+# (English pattern, {language: answer}). {0} is the part in brackets: an app name,
+# a song, a number... The first pattern that matches wins, so specific ones go first.
+PHRASES = [
+    (r"Opening your browser\.", {"ro": "Deschid browserul.",
+                                 "fr": "J'ouvre le navigateur."}),
+    (r"Opening (.+)\.",         {"ro": "Deschid {0}.",
+                                 "fr": "J'ouvre {0}."}),
+    (r"Done\.",                 {"ro": "Gata.",
+                                 "fr": "C'est fait."}),
+    (r"Skipping\.",             {"ro": "Trec la următoarea.",
+                                 "fr": "Je passe à la suivante."}),
+    (r"Going back\.",           {"ro": "Mă întorc la cea de dinainte.",
+                                 "fr": "Je reviens à la précédente."}),
+    (r"Which song should I look for\?", {"ro": "Ce melodie să caut?",
+                                         "fr": "Quelle chanson je cherche ?"}),
+    (r"Here's (.+) on Spotify\.",       {"ro": "Uite {0} pe Spotify.",
+                                         "fr": "Voici {0} sur Spotify."}),
+    (r"Which app should I open\?",      {"ro": "Ce aplicație să deschid?",
+                                         "fr": "Quelle application j'ouvre ?"}),
+    (r"I couldn't find an app called (.+)\.",
+                                {"ro": "Nu am găsit nicio aplicație numită {0}.",
+                                 "fr": "Je n'ai pas trouvé d'application appelée {0}."}),
+    (r"What should I play on YouTube\?", {"ro": "Ce să pun pe YouTube?",
+                                          "fr": "Qu'est-ce que je mets sur YouTube ?"}),
+    (r"Playing (.+) on YouTube\.",       {"ro": "Pun {0} pe YouTube.",
+                                          "fr": "Je mets {0} sur YouTube."}),
+    (r"Here are the YouTube results for (.+)\.",
+                                {"ro": "Uite ce am găsit pe YouTube pentru {0}.",
+                                 "fr": "Voici les résultats YouTube pour {0}."}),
+    (r"Playing your music\.",   {"ro": "Pornesc muzica.",
+                                 "fr": "Je lance ta musique."}),
+    (r"Turning it up\.",        {"ro": "Dau mai tare.",
+                                 "fr": "Je monte le son."}),
+    (r"Turning it down\.",      {"ro": "Dau mai încet.",
+                                 "fr": "Je baisse le son."}),
+    (r"Toggling mute\.",        {"ro": "Gata, am schimbat sonorul.",
+                                 "fr": "C'est fait, j'ai coupé ou remis le son."}),
+    (r"How many minutes should the timer be\?",
+                                {"ro": "De câte minute să fie cronometrul?",
+                                 "fr": "Le minuteur, c'est pour combien de minutes ?"}),
+    (r"I can only set timers up to 10 hours\.",
+                                {"ro": "Pot pune cronometre de cel mult 10 ore.",
+                                 "fr": "Je peux régler des minuteurs de 10 heures maximum."}),
+    (r"Timer set for ([\d.]+) minutes?\.",
+                                {"ro": lambda n: f"Am pus un cronometru de {_ro_minutes(n)}.",
+                                 "fr": lambda n: f"Minuteur réglé pour {_fr_minutes(n)}."}),
+    (r"When should I remind you\?", {"ro": "Când să-ți amintesc?",
+                                     "fr": "Quand est-ce que je dois te le rappeler ?"}),
+    (r"I can only set reminders up to 24 hours ahead\.",
+                                {"ro": "Pot pune mementouri doar pentru următoarele 24 de ore.",
+                                 "fr": "Je peux programmer des rappels seulement dans les 24 heures."}),
+    (r"Okay, I'll remind you in ([\d.]+) minutes?\.",
+                                {"ro": lambda n: f"Bine, îți amintesc peste {_ro_minutes(n)}.",
+                                 "fr": lambda n: f"D'accord, je te le rappelle dans {_fr_minutes(n)}."}),
+    (r"Okay, I'll remind you at (\d+:\d+)\.",
+                                {"ro": "Bine, îți amintesc la ora {0}.",
+                                 "fr": "D'accord, je te le rappelle à {0}."}),
+    (r"It's (\d+:\d+)\.",       {"ro": "Este ora {0}.",
+                                 "fr": "Il est {0}."}),
+    (r"Starting the game\.",    {"ro": "Pornesc jocul.",
+                                 "fr": "Je lance le jeu."}),
+    (r"Game closed\.",          {"ro": "Am închis jocul.",
+                                 "fr": "Jeu fermé."}),
+    (r"That game isn't running\.", {"ro": "Jocul ăsta nu e pornit.",
+                                    "fr": "Ce jeu n'est pas lancé."}),
+    (r"I couldn't find where that game is installed\.",
+                                {"ro": "Nu am găsit unde e instalat jocul.",
+                                 "fr": "Je n'ai pas trouvé où ce jeu est installé."}),
+    (r"Are you sure you want to close (.+)\? Anything not saved will be lost\. Say yes or no\.",
+                                {"ro": "Sigur vrei să închizi {0}? Ce nu e salvat se pierde. Spune da sau nu.",
+                                 "fr": "Tu es sûr de vouloir fermer {0} ? Tout ce qui n'est pas "
+                                       "sauvegardé sera perdu. Dis oui ou non."}),
+]
+
+
+def lookup(text, lang):
+    """The ready-made translation of text, or None if there isn't one."""
+    for pattern, answers in PHRASES:
+        match = re.fullmatch(pattern, text.strip())
+        if match and lang in answers:
+            answer = answers[lang]
+            if callable(answer):
+                return answer(*match.groups())
+            return answer.format(*match.groups())
+    return None

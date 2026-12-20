@@ -4,12 +4,15 @@ Test it on its own:  python brain.py
 """
 import json
 import re
+import time
 
 import requests
 
 import actions
 import config
+import language
 import personality
+import phrases
 
 SYSTEM_PROMPT = f"""You are {config.ASSISTANT_NAME}, a friendly voice assistant on the user's PC.
 Besides doing actions, you can chat, answer questions, explain things and tell stories or jokes.
@@ -33,7 +36,9 @@ Use change_voice when the user wants a different voice, and list_voices when the
 Use play_youtube when the user says YouTube, or wants a video. It starts playing right away.
 Use play_song when the user names a specific song or artist. (play_song only opens Spotify search, so prefer play_youtube if the user mentions YouTube.) Use resume_spotify only for "continue / play my music" without a song name.
 {{"action": "none", "reply": "<your spoken answer>"}}
-Never invent an action that is not in the list."""
+Never invent an action that is not in the list.
+Each user message starts with the language it was spoken in, like [Romanian]. Write "reply"
+in that language. JSON keys, action names and app names always stay in English."""
 
 history = [{"role": "system", "content": SYSTEM_PROMPT + personality.instructions()}]
 
@@ -63,14 +68,23 @@ def _trim_history():
 # then free the memory again (so games don't stutter).
 KEEP_ALIVE = "10m"
 
+# How much the model can remember at once. Ollama's default here was 65536, which
+# fills the graphics card and makes every answer slower. Nova only needs a few thousand.
+# Every request must use the same value, or Ollama reloads the model.
+OPTIONS = {"num_ctx": getattr(config, "CONTEXT_SIZE", 8192)}
+
 
 def warm_up():
     """Start loading the model into the graphics card while you're still talking."""
+    started = time.time()
     try:
-        requests.post(config.OLLAMA_URL.replace("/api/chat", "/api/generate"),
-                      json={"model": config.MODEL_NAME, "keep_alive": KEEP_ALIVE},
+        r = requests.post(config.OLLAMA_URL.replace("/api/chat", "/api/generate"),
+                      json={"model": config.MODEL_NAME, "keep_alive": KEEP_ALIVE, "options": OPTIONS},
                       timeout=120)
-    except requests.RequestException:
+        load = r.json().get("load_duration", 0) / 1e9
+        print(f"(model ready after {time.time() - started:.1f}s"
+              + (f", had to load it into the graphics card: {load:.1f}s)" if load > 0.5 else ")"))
+    except (requests.RequestException, ValueError):
         pass  # not a big deal - think() will load it anyway
 
 
@@ -80,7 +94,7 @@ def _ask_model(stream):
         config.OLLAMA_URL,
         json={"model": config.MODEL_NAME, "messages": history,
               "stream": stream, "format": "json",
-              "keep_alive": KEEP_ALIVE},
+              "keep_alive": KEEP_ALIVE, "options": OPTIONS},
         timeout=120, stream=stream,
     )
 
@@ -104,21 +118,44 @@ def _handle(raw):
     return data.get("reply", "Hmm, I'm not sure.")
 
 
-def think(user_text):
+def _tagged(user_text, lang):
+    return f"[{language.name(lang)}] {user_text}"
+
+
+def translate(text, lang):
+    """Translate a short English confirmation (like "Opening Spotify.") for speaking."""
+    if lang == "en" or not text:
+        return text
+    ready = phrases.lookup(text, lang)     # written out in phrases.py: instant
+    if ready:
+        return ready
+    try:
+        r = requests.post(config.OLLAMA_URL, timeout=30, json={
+            "model": config.MODEL_NAME, "stream": False, "keep_alive": KEEP_ALIVE,
+            "options": OPTIONS,
+            "messages": [{"role": "user", "content":
+                          f"Translate into {language.name(lang)}. Keep names, numbers and times "
+                          f"as they are. Reply with only the translation:\n{text}"}]})
+        return r.json()["message"]["content"].strip() or text
+    except Exception:
+        return text
+
+
+def think(user_text, lang="en"):
     """Send what the user said to the model and return what to say back."""
-    history.append({"role": "user", "content": user_text})
+    history.append({"role": "user", "content": _tagged(user_text, lang)})
     response = _ask_model(stream=False)
     response.raise_for_status()
     raw = response.json()["message"]["content"]
     history.append({"role": "assistant", "content": raw})
-    return _handle(raw)
+    return translate(_handle(raw), lang)
 
 
 _ESCAPES = {"n": " ", "t": " ", '"': '"', "\\": "\\", "/": "/"}
 _SENTENCE_END = re.compile(r"[.!?](\s)")
 
 
-def think_stream(user_text, say):
+def think_stream(user_text, say, lang="en"):
     """Like think(), but for normal answers it starts talking after the FIRST sentence.
 
     The model writes its answer piece by piece. As soon as a whole sentence of
@@ -127,7 +164,7 @@ def think_stream(user_text, say):
 
     Returns (answer_text, already_spoken).
     """
-    history.append({"role": "user", "content": user_text})
+    history.append({"role": "user", "content": _tagged(user_text, lang)})
     raw, buf, spoken = "", "", []
     in_reply, reply_done, escaped = False, False, False
 
@@ -180,7 +217,7 @@ def think_stream(user_text, say):
             spoken.append(buf.strip())
             say(buf.strip())
         return " ".join(spoken) or "Hmm, I'm not sure.", True
-    return _handle(raw), False
+    return translate(_handle(raw), lang), False
 
 if __name__ == "__main__":
     print(f"Type to {config.ASSISTANT_NAME} (Ctrl+C to quit)")

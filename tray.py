@@ -70,6 +70,22 @@ def _voice_items():
             for name, path in voices.items()]
 
 
+def _language_items():
+    """The "Language" submenu: automatic, or always one language."""
+    import language
+
+    def choose(value):
+        def action(icon, item):
+            language.set_setting(value)
+        return action
+
+    options = {"auto": "Automatic (answers in the language you speak)"}
+    options.update(language.LANGUAGES)
+    return [pystray.MenuItem(label, choose(value),
+                             checked=lambda item, v=value: language.setting() == v, radio=True)
+            for value, label in options.items()]
+
+
 def _personality_items():
     """The "Personality" submenu: how Nova talks, the current one ticked."""
     import brain
@@ -105,6 +121,7 @@ def start():
         menu=pystray.Menu(
             pystray.MenuItem("Voice", pystray.Menu(_voice_items)),
             pystray.MenuItem("Personality", pystray.Menu(_personality_items)),
+            pystray.MenuItem("Language", pystray.Menu(_language_items)),
             pystray.MenuItem("Open log", _open_log),
             pystray.MenuItem(f"Quit {name}", _quit),
         ),
