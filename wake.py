@@ -32,6 +32,7 @@ from openwakeword.model import Model
 
 import actions
 import brain
+import sounds
 import tray
 import config
 from ears import _input_device, listen
@@ -68,13 +69,12 @@ FOLLOW_UP_SECONDS = 5   # after answering, keep listening this long for another 
 
 def _thinking_sound():
     tray.set_state("thinking")
-    winsound.Beep(500, 90)           # low "bloop" = got it, thinking
+    sounds.beep((500, 90))           # low "bloop" = got it, thinking
 
 
 def _done_sound():
     tray.set_state("waiting")
-    winsound.Beep(660, 70)
-    winsound.Beep(440, 110)          # falling tone = back to waiting for "Hey Jarvis"
+    sounds.beep((660, 70), (440, 110))   # falling tone = back to waiting for "Hey Jarvis"
 
 
 YES_WORDS = ("yes", "yeah", "yep", "sure", "do it", "close it", "confirm")
@@ -84,7 +84,7 @@ def confirm_pending(stream):
     """Listen for yes/no after an "are you sure?" question."""
     action, brain.pending_action = brain.pending_action, None
     tray.set_state("listening")
-    winsound.Beep(880, 80)
+    sounds.beep((880, 80))
     reply = listen(stream, wait_for_speech=5, on_recorded=_thinking_sound).lower()
     print("You:", reply or "(nothing)")
     if any(w in reply for w in YES_WORDS) and "no" not in reply.split():
@@ -186,7 +186,7 @@ def handle_command(stream):
     so you don't have to say "Hey Jarvis" again for every command.
     """
     tray.set_state("listening")
-    winsound.Beep(880, 150)          # high beep = I'm listening
+    sounds.beep((880, 150))          # high beep = I'm listening
     threading.Thread(target=brain.warm_up, daemon=True).start()  # load the model while you talk
     first = True
     while True:
@@ -214,13 +214,13 @@ def handle_command(stream):
             mouth.STOP.clear()
             first = True                     # listen for a fresh command
             tray.set_state("listening")
-            winsound.Beep(880, 150)
+            sounds.beep((880, 150))
             continue
         if brain.pending_action:           # it asked "are you sure?"
             confirm_pending(stream)
         first = False
         tray.set_state("listening")
-        winsound.Beep(880, 80)       # short beep = you can say another command now
+        sounds.beep((880, 80))       # short beep = you can say another command now
 
 def run_forever():
     """Keep ONE mic stream open the whole time.

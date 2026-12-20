@@ -16,6 +16,8 @@ import time
 import urllib.parse
 import winsound
 
+import sounds
+
 
 # ---- YOUR GAMES -------------------------------------------------------------
 # name: Steam App ID. To find a game's ID: in Steam, right-click the game ->
@@ -171,8 +173,7 @@ def mute():
 # ---- Timer ----
 def _timer_done(minutes):
     for _ in range(3):     # three double-beeps
-        winsound.Beep(1000, 300)
-        winsound.Beep(1300, 300)
+        sounds.beep((1000, 300), (1300, 300))
         time.sleep(0.4)
     print(f"Timer for {minutes} minutes finished.")
 

@@ -3,13 +3,14 @@
 Test it on its own:  python mouth.py
 """
 import threading
-import time
 import wave
-import winsound  # built into Python on Windows
+
+import numpy as np
 
 from piper import PiperVoice
 
 import config
+import sounds
 
 _voice = None
 OUT_FILE = "reply.wav"
@@ -33,16 +34,9 @@ def speak(text):
         else:                                   # older piper-tts
             _voice.synthesize(text, wav_file)
     with wave.open(OUT_FILE, "rb") as w:
-        seconds = w.getnframes() / float(w.getframerate())
-    winsound.PlaySound(OUT_FILE, winsound.SND_FILENAME | winsound.SND_ASYNC)
-    end = time.time() + seconds
-    while time.time() < end:                  # wait, but stop early if interrupted
-        if STOP.is_set():
-            winsound.PlaySound(None, 0)       # cut the sound off
-            return False
-        time.sleep(0.05)
-    return True
-
+        rate = w.getframerate()
+        audio = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+    return sounds.play(audio.astype(np.float32) / 32768, rate, STOP)
 
 if __name__ == "__main__":
     speak("Hello! If you can hear me, the mouth works.")

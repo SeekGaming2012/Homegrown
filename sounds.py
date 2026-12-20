@@ -1,0 +1,64 @@
+"""Everything Nova plays: beeps and speech. Works well with Bluetooth headphones.
+
+Bluetooth headphones go to sleep when nothing is playing and need a moment to
+wake up, so the start of a sound gets swallowed. If nothing was played for a
+while, a little silence is played first to wake them up.
+All sound goes through one place, so a beep never cuts off speech.
+"""
+import threading
+import time
+
+import numpy as np
+import sounddevice as sd
+
+RATE = 22050
+WAKE_UP_SILENCE = 0.8   # seconds of near-silence before a sound if the headphones may be asleep
+ASLEEP_AFTER = 2.0      # headphones may be asleep after this many seconds of quiet
+VOLUME = 0.35
+
+_lock = threading.Lock()
+_last_end = 0.0
+_cache = {}
+
+
+def play(audio, rate, stop_event=None):
+    """Play float audio (-1..1). Waits until done. Returns False if stop_event cut it off."""
+    global _last_end
+    with _lock:
+        if time.time() - _last_end > ASLEEP_AFTER:
+            # Not pure digital silence: some headphones ignore that and stay asleep.
+            # A tiny bit of noise (far too quiet to hear) wakes them up reliably.
+            lead = (np.random.randn(int(rate * WAKE_UP_SILENCE)) * 0.0005).astype(np.float32)
+            audio = np.concatenate([lead, audio.astype(np.float32)])
+        sd.play(audio, rate)
+        finished = True
+        while sd.get_stream().active:
+            if stop_event is not None and stop_event.is_set():
+                sd.stop()
+                finished = False
+                break
+            time.sleep(0.03)
+        _last_end = time.time()
+        return finished
+
+
+def _make_tones(tones):
+    parts = []
+    for freq, ms in tones:
+        t = np.arange(int(RATE * ms / 1000)) / RATE
+        tone = np.sin(2 * np.pi * freq * t) * VOLUME
+        fade = min(len(tone) // 4, int(RATE * 0.01))        # 10 ms fade in/out, no clicks
+        if fade:
+            ramp = np.linspace(0, 1, fade)
+            tone[:fade] *= ramp
+            tone[-fade:] *= ramp[::-1]
+        parts.append(tone)
+    return np.concatenate(parts).astype(np.float32)
+
+
+def beep(*tones):
+    """Play one or more (frequency, milliseconds) tones, e.g. beep((880, 150))."""
+    key = tuple(tones)
+    if key not in _cache:
+        _cache[key] = _make_tones(tones)
+    play(_cache[key], RATE)
