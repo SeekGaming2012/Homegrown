@@ -9,6 +9,7 @@ import time
 import requests
 
 import actions
+import clipboard
 import config
 import gamehelp
 import language
@@ -20,7 +21,7 @@ SYSTEM_PROMPT = f"""You are {config.ASSISTANT_NAME}, a friendly voice assistant 
 Besides doing actions, you can chat, answer questions, explain things and tell stories or jokes.
 Keep normal answers short (1-3 sentences) because they are read out loud.
 If the user asks for a story, an explanation or a list, you may talk longer (up to about 8 sentences).
-You can do these actions: {", ".join(list(actions.ACTIONS) + ["look_at_screen"])}.
+You can do these actions: {", ".join(list(actions.ACTIONS) + ["look_at_screen", "use_clipboard"])}.
 Always reply with JSON only, in one of these two shapes:
 {{"action": "<one action name from the list>"}}
 {{"action": "set_timer", "minutes": <number>}}
@@ -44,6 +45,9 @@ Use add_note when the user says "note that", "write down", "add to my notes". Us
 {{"action": "look_at_screen", "query": "<the user's question about the screen, in English>"}}
 Use look_at_screen when the user asks about what is on their screen: "what's on my screen",
 "what does this error say", "read this", "translate this page", "what am I looking at".
+{{"action": "use_clipboard", "query": "<what to do with the copied text, e.g. summarise it, translate it into French, explain it>"}}
+Use use_clipboard when the user talks about text they copied: "what I copied", "my clipboard",
+"this text I copied", "ce am copiat". Prefer it over look_at_screen when they mention copying.
 {{"action": "none", "reply": "<your spoken answer>"}}
 Never invent an action that is not in the list.
 Each user message starts with the language it was spoken in, like [Romanian]. Write "reply"
@@ -133,6 +137,9 @@ def _handle(raw):
         pending_action = action
         game = action.replace("close_game_", "").replace("_", " ")
         return f"Are you sure you want to close {game}? Anything not saved will be lost. Say yes or no."
+    if action == "use_clipboard":
+        print("(reading the clipboard)")
+        return _Ready(clipboard.ask(data.get("query"), language.name(_lang), OPTIONS, KEEP_ALIVE))
     if action == "look_at_screen":
         print("(looking at the screen)")
         return _Ready(screen.look(data.get("query"), language.name(_lang), OPTIONS, KEEP_ALIVE))
