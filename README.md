@@ -77,6 +77,24 @@ Right-click it to change the voice or personality, open the log or quit Nova. If
 - Python 3.14 (tested). Do not use a brand-new Python version, the AI libraries often need months to support it
 - [Ollama](https://ollama.com) with a model of about 12B parameters, for example `gemma4:12b`. Bigger models are too slow to talk to
 - A microphone. A USB or wired mic works much better than a Bluetooth headset (see Troubleshooting)
+- An NVIDIA graphics card. **12 GB of VRAM is recommended** (for example RTX 3060 12 GB, RTX 4070 or RTX 5070)
+
+### How much VRAM it needs
+
+The AI model and Whisper both run on the graphics card. The wake word and the voice run on the processor and need no VRAM. These are rough numbers:
+
+| Part | VRAM |
+|---|---|
+| `gemma4:12b` in Ollama | about 8 to 9 GB |
+| Whisper `small` | about 1 GB |
+| Whisper `large-v3-turbo` (better for languages other than English) | about 2 GB |
+| **Total** | **about 10 to 11 GB** |
+
+- **12 GB or more:** everything fits, use the settings as they are.
+- **8 GB:** use a smaller model (about 4B parameters) in Ollama and `WHISPER_SIZE = "small"` in `config.py`. Answers will be a bit less smart.
+- **No NVIDIA card:** it still works, because Whisper falls back to the processor by itself, but every answer takes several seconds longer.
+
+If the model does not fit, Ollama puts part of it in normal RAM, which works but is much slower.
 
 ## Setup
 
