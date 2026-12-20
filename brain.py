@@ -10,6 +10,7 @@ import requests
 
 import actions
 import config
+import gamehelp
 import language
 import personality
 import phrases
@@ -92,11 +93,16 @@ def warm_up():
         pass  # not a big deal - think() will load it anyway
 
 
-def _ask_model(stream):
+def _ask_model(stream, extra=None):
+    """extra: background info (like game notes) for this question only. It is put
+    just before the question and not kept, so it doesn't fill up the history."""
     _trim_history()
+    messages = history
+    if extra:
+        messages = history[:-1] + [{"role": "system", "content": extra}] + history[-1:]
     return requests.post(
         config.OLLAMA_URL,
-        json={"model": config.MODEL_NAME, "messages": history,
+        json={"model": config.MODEL_NAME, "messages": messages,
               "stream": stream, "format": "json",
               "keep_alive": KEEP_ALIVE, "options": OPTIONS},
         timeout=120, stream=stream,
@@ -148,7 +154,7 @@ def translate(text, lang):
 def think(user_text, lang="en"):
     """Send what the user said to the model and return what to say back."""
     history.append({"role": "user", "content": _tagged(user_text, lang)})
-    response = _ask_model(stream=False)
+    response = _ask_model(stream=False, extra=gamehelp.notes_for(user_text))
     response.raise_for_status()
     raw = response.json()["message"]["content"]
     history.append({"role": "assistant", "content": raw})
@@ -172,7 +178,7 @@ def think_stream(user_text, say, lang="en"):
     raw, buf, spoken = "", "", []
     in_reply, reply_done, escaped = False, False, False
 
-    with _ask_model(stream=True) as response:
+    with _ask_model(stream=True, extra=gamehelp.notes_for(user_text)) as response:
         response.raise_for_status()
         for line in response.iter_lines():
             if not line:

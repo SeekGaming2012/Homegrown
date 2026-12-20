@@ -501,6 +501,23 @@ def _running_exes():
     return {line.split('","')[0].strip('"').lower() for line in out.splitlines() if line}
 
 
+_folder_cache = {}
+
+
+def running_game(game_ids=None):
+    """Which game from GAMES is running right now (its name, like "fc_27"), or None."""
+    running = _running_exes()
+    for name, app_id in GAMES.items():
+        if game_ids is not None and name not in game_ids:
+            continue
+        if app_id not in _folder_cache:
+            _folder_cache[app_id] = _steam_game_folder(app_id)
+        folder = _folder_cache[app_id]
+        if folder and os.path.isdir(folder) and _game_exe_names(folder) & running:
+            return name
+    return None
+
+
 def _close_programs_in(folder):
     """Ask the game's programs to close; force them after 8 seconds. False = not running."""
     running = _game_exe_names(folder) & _running_exes()
