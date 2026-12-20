@@ -14,12 +14,13 @@ import gamehelp
 import language
 import personality
 import phrases
+import screen
 
 SYSTEM_PROMPT = f"""You are {config.ASSISTANT_NAME}, a friendly voice assistant on the user's PC.
 Besides doing actions, you can chat, answer questions, explain things and tell stories or jokes.
 Keep normal answers short (1-3 sentences) because they are read out loud.
 If the user asks for a story, an explanation or a list, you may talk longer (up to about 8 sentences).
-You can do these actions: {", ".join(actions.ACTIONS)}.
+You can do these actions: {", ".join(list(actions.ACTIONS) + ["look_at_screen"])}.
 Always reply with JSON only, in one of these two shapes:
 {{"action": "<one action name from the list>"}}
 {{"action": "set_timer", "minutes": <number>}}
@@ -40,6 +41,9 @@ Use play_song when the user names a specific song or artist. (play_song only ope
 {{"action": "delete_notes", "query": "<all, last, or words from the note to delete>"}}
 Use add_note when the user says "note that", "write down", "add to my notes". Use read_notes for
 "read my notes" / "what are my notes". Notes are not reminders: they have no time.
+{{"action": "look_at_screen", "query": "<the user's question about the screen, in English>"}}
+Use look_at_screen when the user asks about what is on their screen: "what's on my screen",
+"what does this error say", "read this", "translate this page", "what am I looking at".
 {{"action": "none", "reply": "<your spoken answer>"}}
 Never invent an action that is not in the list.
 Each user message starts with the language it was spoken in, like [Romanian]. Write "reply"
@@ -84,7 +88,7 @@ def warm_up():
     started = time.time()
     try:
         r = requests.post(config.OLLAMA_URL.replace("/api/chat", "/api/generate"),
-                      json={"model": config.MODEL_NAME, "keep_alive": KEEP_ALIVE, "options": OPTIONS},
+                      json={"model": config.MODEL_NAME, "keep_alive": KEEP_ALIVE, "options": OPTIONS, "think": False},
                       timeout=120)
         load = r.json().get("load_duration", 0) / 1e9
         print(f"(model ready after {time.time() - started:.1f}s"
@@ -104,9 +108,16 @@ def _ask_model(stream, extra=None):
         config.OLLAMA_URL,
         json={"model": config.MODEL_NAME, "messages": messages,
               "stream": stream, "format": "json",
-              "keep_alive": KEEP_ALIVE, "options": OPTIONS},
+              "keep_alive": KEEP_ALIVE, "options": OPTIONS, "think": False},
         timeout=120, stream=stream,
     )
+
+
+class _Ready(str):
+    """An answer that is already in the right language: don't translate it."""
+
+
+_lang = "en"     # language of the current question
 
 
 def _handle(raw):
@@ -122,6 +133,9 @@ def _handle(raw):
         pending_action = action
         game = action.replace("close_game_", "").replace("_", " ")
         return f"Are you sure you want to close {game}? Anything not saved will be lost. Say yes or no."
+    if action == "look_at_screen":
+        print("(looking at the screen)")
+        return _Ready(screen.look(data.get("query"), language.name(_lang), OPTIONS, KEEP_ALIVE))
     if action != "none":
         result = actions.run(action, data.get("minutes"), data.get("query") or data.get("app"), data)
         return result or "Sorry, I can't do that one."
@@ -134,7 +148,7 @@ def _tagged(user_text, lang):
 
 def translate(text, lang):
     """Translate a short English confirmation (like "Opening Spotify.") for speaking."""
-    if lang == "en" or not text:
+    if lang == "en" or not text or isinstance(text, _Ready):
         return text
     ready = phrases.lookup(text, lang)     # written out in phrases.py: instant
     if ready:
@@ -142,7 +156,7 @@ def translate(text, lang):
     try:
         r = requests.post(config.OLLAMA_URL, timeout=30, json={
             "model": config.MODEL_NAME, "stream": False, "keep_alive": KEEP_ALIVE,
-            "options": OPTIONS,
+            "options": OPTIONS, "think": False,
             "messages": [{"role": "user", "content":
                           f"Translate into {language.name(lang)}. Keep names, numbers and times "
                           f"as they are. Reply with only the translation:\n{text}"}]})
@@ -153,6 +167,8 @@ def translate(text, lang):
 
 def think(user_text, lang="en"):
     """Send what the user said to the model and return what to say back."""
+    global _lang
+    _lang = lang
     history.append({"role": "user", "content": _tagged(user_text, lang)})
     response = _ask_model(stream=False, extra=gamehelp.notes_for(user_text))
     response.raise_for_status()
@@ -174,6 +190,8 @@ def think_stream(user_text, say, lang="en"):
 
     Returns (answer_text, already_spoken).
     """
+    global _lang
+    _lang = lang
     history.append({"role": "user", "content": _tagged(user_text, lang)})
     raw, buf, spoken = "", "", []
     in_reply, reply_done, escaped = False, False, False
