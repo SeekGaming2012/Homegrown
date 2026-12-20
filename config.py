@@ -34,3 +34,6 @@ WAKE_PHRASE = "Hey Nova"
 # Backup wake words that also work, for when the main one misses you.
 # Use [] to only listen for WAKE_WORD.
 EXTRA_WAKE_WORDS = ["hey_jarvis"]
+
+# Keyboard shortcut that works like the wake word (F1 to F12). None = off.
+HOTKEY = "F9"

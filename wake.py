@@ -32,6 +32,7 @@ from openwakeword.model import Model
 
 import actions
 import brain
+import hotkey
 import sounds
 import tray
 import config
@@ -123,6 +124,9 @@ class _InterruptWatcher:
             gain = min(8.0, max(1.0, 0.5 / level)) if level > 0.003 else 1.0
             pcm = (np.clip(audio * gain, -1, 1) * 32767).astype(np.int16)
             score = max(detector.predict(pcm).values())
+            if hotkey.pressed.is_set():          # the hotkey also interrupts
+                hotkey.pressed.clear()
+                score = 1.0
             if score > best + 0.05:
                 best = score
                 print(f"(while talking: wake word score {score:.2f}, mic level {level:.2f})")
@@ -256,6 +260,10 @@ def run_forever():
                     score = max(detector.predict(pcm).values())
                     if score > 0.2:
                         best = max(best, score)
+                    if hotkey.pressed.is_set():          # hotkey = same as saying the wake word
+                        hotkey.pressed.clear()
+                        print("(hotkey pressed)")
+                        score, hits = 1.0, HITS_NEEDED - 1
                     if score > THRESHOLD:
                         hits += 1
                         if hits >= HITS_NEEDED:
@@ -289,5 +297,6 @@ for _d in sd.query_devices():
         print("   ", _d["name"])
 
 tray.start()
+hotkey.start()
 print(f"{config.ASSISTANT_NAME} is waiting. Say '{WAKE_PHRASE}' (Ctrl+C to quit)")
 run_forever()
