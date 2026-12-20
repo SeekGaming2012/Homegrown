@@ -18,6 +18,9 @@ You can do these actions: {", ".join(actions.ACTIONS)}.
 Always reply with JSON only, in one of these two shapes:
 {{"action": "<one action name from the list>"}}
 {{"action": "set_timer", "minutes": <number>}}
+{{"action": "set_reminder", "minutes": <number>, "text": "<what to remind about>"}}
+{{"action": "set_reminder", "at": "<HH:MM, 24-hour clock>", "text": "<what to remind about>"}}
+Use set_reminder when the user wants to be reminded of something (a timer only beeps).
 {{"action": "play_song", "query": "<song name and artist, as the user said it>"}}
 {{"action": "open_app", "app": "<app name as the user said it>"}}
 Use open_app for any program that has no dedicated action in the list (for example Claude, Discord, Chrome, VS Code).
@@ -84,7 +87,7 @@ def _handle(raw):
         game = action.replace("close_game_", "").replace("_", " ")
         return f"Are you sure you want to close {game}? Anything not saved will be lost. Say yes or no."
     if action != "none":
-        result = actions.run(action, data.get("minutes"), data.get("query") or data.get("app"))
+        result = actions.run(action, data.get("minutes"), data.get("query") or data.get("app"), data)
         return result or "Sorry, I can't do that one."
     return data.get("reply", "Hmm, I'm not sure.")
 

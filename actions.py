@@ -170,6 +170,71 @@ def mute():
     return "Toggling mute."
 
 
+# ---- Saved alarms: timers and reminders survive a restart ----
+ALARMS_FILE = "alarms.json"
+_alarms_lock = threading.Lock()
+
+
+def _read_alarms():
+    try:
+        with open(ALARMS_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def _write_alarms(alarms):
+    with open(ALARMS_FILE, "w", encoding="utf-8") as f:
+        json.dump(alarms, f, indent=1)
+
+
+def _schedule(alarm, save=True):
+    """Start the countdown for one alarm (and save it so a restart doesn't lose it)."""
+    seconds = max(0.0, alarm["due"] - time.time())
+    if save:
+        with _alarms_lock:
+            alarms = _read_alarms()
+            alarms.append(alarm)
+            _write_alarms(alarms)
+    t = threading.Timer(seconds, _fire, args=[alarm])
+    t.daemon = True
+    t.start()
+
+
+def _fire(alarm):
+    with _alarms_lock:                       # it's done - take it out of the file
+        _write_alarms([a for a in _read_alarms() if a.get("id") != alarm.get("id")])
+    if alarm["kind"] == "timer":
+        _timer_done(alarm.get("minutes"))
+    else:
+        _say_reminder(alarm.get("text", ""), alarm.get("missed", False))
+
+
+def load_saved_alarms():
+    """At startup: restart the countdowns that were running before Nova was closed.
+    Ones that went off while Nova was closed are said right away (if under 12 hours late)."""
+    with _alarms_lock:
+        alarms = _read_alarms()
+        now = time.time()
+        keep = []
+        for a in alarms:
+            if a["due"] < now - 12 * 3600:
+                continue                       # far too old - forget it
+            if a["due"] < now:
+                a["missed"] = True
+                a["due"] = now + 5            # say it shortly after starting
+            keep.append(a)
+        _write_alarms(keep)
+    for a in keep:
+        _schedule(a, save=False)
+    if keep:
+        print(f"(Loaded {len(keep)} saved timer(s)/reminder(s))")
+
+
+def _new_id():
+    return f"{time.time():.6f}"
+
+
 # ---- Timer ----
 def _timer_done(minutes):
     for _ in range(3):     # three double-beeps
@@ -185,11 +250,50 @@ def set_timer(minutes=None):
         return "How many minutes should the timer be?"
     if not 0 < minutes <= 600:
         return "I can only set timers up to 10 hours."
-    t = threading.Timer(minutes * 60, _timer_done, args=[minutes])
-    t.daemon = True
-    t.start()
+    _schedule({"id": _new_id(), "kind": "timer", "minutes": minutes,
+               "due": time.time() + minutes * 60})
     shown = int(minutes) if minutes == int(minutes) else minutes
     return f"Timer set for {shown} minutes."
+
+
+# ---- Reminders ----
+def _say_reminder(text, missed=False):
+    import mouth                      # imported here so actions.py also works without a voice
+    sounds.beep((1000, 200), (1300, 200), (1000, 200))
+    said = f"Missed reminder: {text}" if missed else f"Reminder: {text}"
+    print(said)
+    mouth.STOP.clear()
+    mouth.speak(said)
+
+
+def set_reminder(data=None):
+    """Remind you later, out loud. data has "text" and either "minutes" or "at" ("17:30")."""
+    data = data or {}
+    text = str(data.get("text") or "").strip() or "you asked me to remind you"
+    seconds = None
+    if data.get("at"):
+        try:
+            h, m = (int(x) for x in str(data["at"]).split(":")[:2])
+            now = datetime.datetime.now()
+            target = now.replace(hour=h, minute=m, second=0, microsecond=0)
+            if target <= now:
+                target += datetime.timedelta(days=1)   # "at 8:00" when it's already 9 -> tomorrow
+            seconds = (target - now).total_seconds()
+            when = f"at {target.strftime('%H:%M')}"
+        except (ValueError, TypeError):
+            pass
+    if seconds is None:
+        try:
+            minutes = float(data.get("minutes"))
+        except (TypeError, ValueError):
+            return "When should I remind you?"
+        if not 0 < minutes <= 24 * 60:
+            return "I can only set reminders up to 24 hours ahead."
+        seconds = minutes * 60
+        shown = int(minutes) if minutes == int(minutes) else minutes
+        when = f"in {shown} minutes"
+    _schedule({"id": _new_id(), "kind": "reminder", "text": text, "due": time.time() + seconds})
+    return f"Okay, I'll remind you {when}."
 
 
 def tell_time():
@@ -211,6 +315,7 @@ ACTIONS = {
     "volume_down": volume_down,
     "mute": mute,
     "set_timer": set_timer,
+    "set_reminder": set_reminder,
 }
 
 
@@ -307,11 +412,13 @@ for _name, _app_id in GAMES.items():
         NEEDS_CONFIRM.add(f"close_game_{_name}")
 
 
-def run(name, minutes=None, query=None):
+def run(name, minutes=None, query=None, data=None):
     """Run an action only if it's on the list."""
     func = ACTIONS.get(name)
     if func is None:
         return None  # unknown action -> do nothing
+    if name == "set_reminder":
+        return func(data)
     if name == "set_timer":
         return func(minutes)
     if name in ("play_song", "open_app"):
@@ -331,3 +438,4 @@ def _prepare_game_closers():
 
 threading.Thread(target=_prepare_game_closers, daemon=True).start()
 threading.Thread(target=_load_installed_apps, daemon=True).start()
+load_saved_alarms()

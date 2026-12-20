@@ -13,6 +13,7 @@ import sounddevice as sd
 
 RATE = 22050
 WAKE_UP_SILENCE = 0.8   # seconds of near-silence before a sound if the headphones may be asleep
+TAIL_SILENCE = 0.5      # seconds of silence after every sound, so nothing gets cut off
 ASLEEP_AFTER = 2.0      # headphones may be asleep after this many seconds of quiet
 VOLUME = 0.35
 
@@ -30,7 +31,10 @@ def play(audio, rate, stop_event=None):
             # A tiny bit of noise (far too quiet to hear) wakes them up reliably.
             lead = (np.random.randn(int(rate * WAKE_UP_SILENCE)) * 0.0005).astype(np.float32)
             audio = np.concatenate([lead, audio.astype(np.float32)])
-        sd.play(audio, rate)
+        # A short quiet tail: Windows still has the last bit of sound in its buffers when
+        # playback "ends", and the next sound would cut it off. Now it only cuts the tail.
+        tail = np.zeros(int(rate * TAIL_SILENCE), dtype=np.float32)
+        sd.play(np.concatenate([audio.astype(np.float32), tail]), rate)
         finished = True
         while sd.get_stream().active:
             if stop_event is not None and stop_event.is_set():

@@ -13,3 +13,5 @@ venv/
 *.log
 # ...except small wake word models, which belong in the repo
 !wakewords/*.onnx
+# Your personal timers and reminders
+alarms.json
