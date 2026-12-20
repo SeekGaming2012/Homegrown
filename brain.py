@@ -16,6 +16,8 @@ Always reply with JSON only, in one of these two shapes:
 {{"action": "<one action name from the list>"}}
 {{"action": "set_timer", "minutes": <number>}}
 {{"action": "play_song", "query": "<song name and artist, as the user said it>"}}
+{{"action": "open_app", "app": "<app name as the user said it>"}}
+Use open_app for any program that has no dedicated action in the list (for example Claude, Discord, Chrome, VS Code).
 Use play_song when the user names a specific song or artist. Use resume_spotify only for "continue / play my music" without a song name.
 {{"action": "none", "reply": "<your spoken answer>"}}
 Never invent an action that is not in the list."""
@@ -66,7 +68,7 @@ def think(user_text):
         game = action.replace("close_game_", "").replace("_", " ")
         return f"Are you sure you want to close {game}? Anything not saved will be lost. Say yes or no."
     if action != "none":
-        result = actions.run(action, data.get("minutes"), data.get("query"))
+        result = actions.run(action, data.get("minutes"), data.get("query") or data.get("app"))
         return result or "Sorry, I can't do that one."
     return data.get("reply", "Hmm, I'm not sure.")
 

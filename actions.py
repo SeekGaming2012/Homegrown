@@ -5,7 +5,9 @@ To add a new action: write a small function and add it to ACTIONS.
 """
 import ctypes
 import datetime
+import difflib
 import glob
+import json
 import os
 import re
 import subprocess
@@ -75,6 +77,67 @@ def play_song(query=None):
     return f"Here's {query} on Spotify."
 
 
+# ---- Any installed app (found automatically from the Start menu) ------------
+_installed_apps = {}      # lowercase name -> (real name, AppID)
+_SKIP_WORDS = ("uninstall", "readme", "release notes", "documentation", "help", "website",
+               "manual", "license", "changelog")
+
+
+def _load_installed_apps():
+    """Ask Windows for everything in the Start menu, including Store apps."""
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", "Get-StartApps | ConvertTo-Json -Compress"],
+            capture_output=True, text=True, timeout=30, creationflags=0x08000000).stdout
+        data = json.loads(out) if out.strip() else []
+    except Exception as e:
+        print(f"(Could not read the Start menu apps: {e})")
+        return
+    if isinstance(data, dict):
+        data = [data]
+    for app in data:
+        name, app_id = app.get("Name", ""), app.get("AppID", "")
+        if name and app_id and not any(w in name.lower() for w in _SKIP_WORDS):
+            _installed_apps[name.lower()] = (name, app_id)
+    print(f"(Found {len(_installed_apps)} apps in the Start menu)")
+
+
+# Short names people say -> the real Start menu name
+_APP_NICKNAMES = {"vs code": "visual studio code", "vscode": "visual studio code",
+                  "code": "visual studio code", "explorer": "file explorer",
+                  "files": "file explorer", "word": "word", "settings": "settings"}
+
+
+def _find_app(wanted):
+    """Match what you said to an installed app name, even if it isn't exact."""
+    w = wanted.lower().strip().removesuffix(" app")
+    w = _APP_NICKNAMES.get(w, w)
+    if w in _installed_apps:
+        return _installed_apps[w]
+    starts = [k for k in _installed_apps if k.startswith(w)]
+    if starts:
+        return _installed_apps[min(starts, key=len)]
+    contains = [k for k in _installed_apps if w in k]
+    if contains:
+        return _installed_apps[min(contains, key=len)]
+    close = difflib.get_close_matches(w, list(_installed_apps), n=1, cutoff=0.75)
+    return _installed_apps[close[0]] if close else None
+
+
+def open_app(name=None):
+    """Open any app from the Start menu by name, e.g. "Claude" or "Discord"."""
+    if not name or not str(name).strip():
+        return "Which app should I open?"
+    if not _installed_apps:
+        _load_installed_apps()
+    found = _find_app(str(name))
+    if not found:
+        return f"I couldn't find an app called {name}."
+    real_name, app_id = found
+    subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + app_id], creationflags=0x08000000)
+    return f"Opening {real_name}."
+
+
 def resume_spotify():
     """Open Spotify and continue whatever was playing last."""
     os.startfile("spotify:")
@@ -141,6 +204,7 @@ ACTIONS = {
     "previous_song": previous_song,
     "resume_spotify": resume_spotify,
     "play_song": play_song,
+    "open_app": open_app,
     "volume_up": volume_up,
     "volume_down": volume_down,
     "mute": mute,
@@ -248,7 +312,7 @@ def run(name, minutes=None, query=None):
         return None  # unknown action -> do nothing
     if name == "set_timer":
         return func(minutes)
-    if name == "play_song":
+    if name in ("play_song", "open_app"):
         return func(query)
     return func()
 
@@ -264,3 +328,4 @@ def _prepare_game_closers():
 
 
 threading.Thread(target=_prepare_game_closers, daemon=True).start()
+threading.Thread(target=_load_installed_apps, daemon=True).start()
