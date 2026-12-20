@@ -25,6 +25,7 @@ https://github.com/user-attachments/assets/3ce1812d-eb7a-459b-854a-74f783d613d4
 | "Hey Nova" (or F9) while it is talking, then "stop" | Interrupts it |
 | "Change your voice" / "Use Amy's voice" / "Which voices do you have?" | Switches between the voices you downloaded |
 | "Pirate mode" / "Commentator mode" / "Butler mode" / "Back to normal" | Changes how Nova talks |
+| "Deschide Spotify" / "Ouvre Spotify" | Speaks Romanian and French too: answers in the language you use |
 
 It can only run the actions listed in `actions.py`. The AI never runs its own commands on your PC.
 
@@ -45,6 +46,8 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `tray.py` | The coloured icon next to the clock |
 | `hotkey.py` | The F9 key that works like the wake word |
 | `personality.py` | The personalities (how Nova talks). Add your own here |
+| `language.py` | Which languages Nova speaks, and the automatic language detection |
+| `phrases.py` | Nova's short confirmations written out in Romanian and French, so they are said instantly |
 | `config.py` | Settings: model, mic, voice, wake word, hotkey, assistant name |
 | `assistant.py` | Simple version without a wake word (press Enter to talk) |
 
@@ -69,7 +72,7 @@ A small round icon next to the clock shows what Nova is doing:
 | Yellow | Thinking |
 | Blue | Talking |
 
-Right-click it to change the voice or personality, open the log or quit Nova. If you don't see it, click the small arrow (^) next to the clock. To always show it: Taskbar settings, Other system tray icons, turn on Python.
+Right-click it to change the voice, personality or language, open the log or quit Nova. If you don't see it, click the small arrow (^) next to the clock. To always show it: Taskbar settings, Other system tray icons, turn on Python.
 
 ## Requirements
 
@@ -109,10 +112,9 @@ If the model does not fit, Ollama puts part of it in normal RAM, which works but
    ```
 4. Download a Piper voice from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/lessac/medium). You need both `en_US-lessac-medium.onnx` and `en_US-lessac-medium.onnx.json`. Put them in a folder called `models` inside the project folder.
 5. Open `config.py` and set `MODEL_NAME` to the name that `ollama list` shows.
+6. Optional: more voices and languages (see "Voices and personalities" and "Languages" below).
 
-6. Optional: more voices (see "Voices and personalities" below).
-
-The models are not included in this repo because they are several gigabytes. The Whisper and wake word models download automatically the first time you run it.
+The models are not included in this repo because they are several gigabytes. The Whisper and wake word models download automatically the first time you run it, so the first start takes a few minutes longer (Whisper `large-v3-turbo` is about 1.6 GB).
 
 ## Running it
 
@@ -148,7 +150,10 @@ python mouth.py    # check that you hear it talk
 |---|---|
 | `MODEL_NAME` | The Ollama model to use |
 | `INPUT_DEVICE` | `"auto"` picks the best real mic by itself (USB mics first, Bluetooth headsets last). Or put part of a mic's name, like `"HyperX"` |
-| `WHISPER_SIZE` | `"base"` is faster, `"small"` understands you better |
+| `WHISPER_SIZE` | `"large-v3-turbo"` (default) understands Romanian and French well. `"small"` is fine for English only and uses less VRAM |
+| `LANGUAGE` | `"auto"` answers in the language you speak. `"en"`, `"ro"` or `"fr"` always uses that one |
+| `FOLLOW_UP_SECONDS` | After an answer, keep listening this many seconds without the wake word. `0` (default) = only after "Hey Nova" |
+| `CONTEXT_SIZE` | How much text the AI model keeps in mind (default `8192`). Bigger uses more VRAM and is slower |
 | `WHISPER_DEVICE` | `"auto"` uses the graphics card if it works, otherwise the CPU. Or force `"gpu"` / `"cpu"` |
 | `WAKE_WORD` | `"wakewords/hey_nova.onnx"` (default, included), `"hey_jarvis"` (built in), or your own trained model |
 | `WAKE_PHRASE` | How the wake word is written in messages, like `"Hey Nova"` |
@@ -185,6 +190,23 @@ The number is the game's Steam App ID. You can find it in the game's Steam store
 Switch by saying "change your voice" or "use Ryan's voice", or in the tray icon under Voice. Your choice is remembered in `voice.txt`.
 
 **Personalities** (how Nova talks): Normal, Football commentator, Pirate, Butler, Short and direct. Switch by saying for example "pirate mode", or in the tray icon under Personality. The facts stay correct, only the style changes. To add your own, add a line to `STYLES` in `personality.py`. Your choice is remembered in `personality.txt`.
+
+## Languages
+
+Nova speaks **English, Romanian and French**. By default it hears which language you speak and answers in it, with a voice for that language. You can also lock it to one language in the tray icon under Language, which helps if it keeps guessing wrong on short commands.
+
+Each language needs its own Piper voice in the `models` folder (both the `.onnx` and `.onnx.json` file) from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices/tree/main):
+
+| Language | Voice | Files |
+|---|---|---|
+| Romanian | Mihai (man) | `ro/ro_RO/mihai/medium/` |
+| French | Siwis (woman) | `fr/fr_FR/siwis/medium/` |
+
+Without a voice for a language, Nova reads that language with the English voice, which sounds wrong.
+
+The wake word stays "Hey Nova" in every language. "Stop", "yes" and "no" also work as "gata", "da", "nu" (Romanian) and "arrête", "oui", "non" (French).
+
+To add another language: add it to `LANGUAGES` in `language.py`, download a Piper voice for it, and optionally add its confirmations to `phrases.py` (without them, the AI model translates them, which takes about a second longer).
 
 ## Your own wake word
 
@@ -229,6 +251,8 @@ If the file is missing or can't be loaded, Homegrown falls back to "Hey Jarvis" 
 - Timers and reminders are saved in `alarms.json` and survive a restart. If one went off while Nova was closed (less than 12 hours ago), it is said right after starting.
 - Interrupting while it talks works best with headphones. With speakers, the mic can hear Nova's own voice.
 - It can open apps, but not click or type inside them.
+- Romanian and French work, but not as well as English. The Romanian voice sounds a bit robotic, and a 12B model makes small grammar mistakes in Romanian. Very short commands can be detected as the wrong language.
+- The first command after Nova has been idle for 10 minutes is slow (10 to 20 seconds), because the AI model has to load into the graphics card again. It unloads so your games get the VRAM back.
 - YouTube songs are the one feature that uses the internet: the search is sent to YouTube. Everything else stays on your PC.
 
 ## License
