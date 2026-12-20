@@ -4,3 +4,5 @@ sounddevice
 numpy
 piper-tts
 openwakeword
+pystray
+pillow

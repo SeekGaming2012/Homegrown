@@ -31,6 +31,7 @@ from openwakeword.model import Model
 
 import actions
 import brain
+import tray
 import config
 from ears import _input_device, listen
 from mouth import speak
@@ -59,10 +60,12 @@ FOLLOW_UP_SECONDS = 5   # after answering, keep listening this long for another 
 
 
 def _thinking_sound():
+    tray.set_state("thinking")
     winsound.Beep(500, 90)           # low "bloop" = got it, thinking
 
 
 def _done_sound():
+    tray.set_state("waiting")
     winsound.Beep(660, 70)
     winsound.Beep(440, 110)          # falling tone = back to waiting for "Hey Jarvis"
 
@@ -73,6 +76,7 @@ YES_WORDS = ("yes", "yeah", "yep", "sure", "do it", "close it", "confirm")
 def confirm_pending(stream):
     """Listen for yes/no after an "are you sure?" question."""
     action, brain.pending_action = brain.pending_action, None
+    tray.set_state("listening")
     winsound.Beep(880, 80)
     reply = listen(stream, wait_for_speech=5, on_recorded=_thinking_sound).lower()
     print("You:", reply or "(nothing)")
@@ -82,6 +86,7 @@ def confirm_pending(stream):
     else:
         result = "Okay, I'll leave it open."
     print(f"{config.ASSISTANT_NAME}:", result)
+    tray.set_state("talking")
     speak(result)
 
 
@@ -91,6 +96,7 @@ def handle_command(stream):
     After answering it keeps listening a few seconds for a follow-up,
     so you don't have to say "Hey Jarvis" again for every command.
     """
+    tray.set_state("listening")
     winsound.Beep(880, 150)          # high beep = I'm listening
     threading.Thread(target=brain.warm_up, daemon=True).start()  # load the model while you talk
     first = True
@@ -101,16 +107,19 @@ def handle_command(stream):
         if not heard:
             if first:
                 print("(heard nothing useful)")
+                tray.set_state("talking")
                 speak("Sorry, I didn't catch that.")
             _done_sound()
             return
         print("You:", heard)
         answer = brain.think(heard)
         print(f"{config.ASSISTANT_NAME}:", answer)
+        tray.set_state("talking")
         speak(answer)
         if brain.pending_action:           # it asked "are you sure?"
             confirm_pending(stream)
         first = False
+        tray.set_state("listening")
         winsound.Beep(880, 80)       # short beep = you can say another command now
 
 def run_forever():
@@ -179,5 +188,6 @@ for _d in sd.query_devices():
         _seen.add(_d["name"])
         print("   ", _d["name"])
 
+tray.start()
 print(f"{config.ASSISTANT_NAME} is waiting. Say '{WAKE_PHRASE}' (Ctrl+C to quit)")
 run_forever()
