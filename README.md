@@ -26,6 +26,10 @@ https://github.com/user-attachments/assets/3ce1812d-eb7a-459b-854a-74f783d613d4
 | "Change your voice" / "Use Amy's voice" / "Which voices do you have?" | Switches between the voices you downloaded |
 | "Pirate mode" / "Commentator mode" / "Butler mode" / "Back to normal" | Changes how Nova talks |
 | "Deschide Spotify" / "Ouvre Spotify" | Speaks Romanian and French too: answers in the language you use |
+| "Note that I need to buy milk" / "Read my notes" / "Delete the note about milk" | Keeps notes for you, saved on your PC |
+| "In Phasmophobia, which ghost has orbs, spirit box and D.O.T.S.?" | Answers game questions from your own notes files (see "Game helper") |
+| "What's on my screen?" / "What does this error say?" | Takes one screenshot and answers about it |
+| "Summarise what I copied" / "Translate what I copied into French" | Works with the text you copied (Ctrl+C) and puts the answer back on your clipboard |
 
 It can only run the actions listed in `actions.py`. The AI never runs its own commands on your PC.
 
@@ -48,6 +52,9 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `personality.py` | The personalities (how Nova talks). Add your own here |
 | `language.py` | Which languages Nova speaks, and the automatic language detection |
 | `phrases.py` | Nova's short confirmations written out in Romanian and French, so they are said instantly |
+| `gamehelp.py` + `gamehelp/` | The game helper and one notes file per game |
+| `screen.py` | Takes a screenshot when you ask about your screen |
+| `clipboard.py` | Reads the text you copied and puts the answer back |
 | `config.py` | Settings: model, mic, voice, wake word, hotkey, assistant name |
 | `assistant.py` | Simple version without a wake word (press Enter to talk) |
 
@@ -196,6 +203,30 @@ Switch by saying "change your voice" or "use Ryan's voice", or in the tray icon 
 
 **Personalities** (how Nova talks): Normal, Football commentator, Pirate, Butler, Short and direct. Switch by saying for example "pirate mode", or in the tray icon under Personality. The facts stay correct, only the style changes. To add your own, add a line to `STYLES` in `personality.py`. Your choice is remembered in `personality.txt`.
 
+## Notes, screen and clipboard
+
+**Notes.** "Note that...", "read my notes", "delete the last note", "delete all my notes". They are saved in `notes.json` on your PC (never uploaded to GitHub) and survive a restart.
+
+**Screen.** "What's on my screen?", "what does this error say?", "translate this page". Nova takes one screenshot, only when you ask, and sends it to your local model. It is not saved. This needs a model that can see images: run `ollama show <your model>` and look for `vision` under Capabilities (`gemma4:12b` has it). Small text is sometimes misread, and games in exclusive fullscreen can give a black screenshot (borderless windowed works).
+
+**Clipboard.** Copy text with Ctrl+C, then say "summarise what I copied", "translate what I copied into Romanian" or "explain this code I copied". The answer is also put back on your clipboard, so you can paste it with Ctrl+V. Up to about 3 pages of text; longer text is cut off.
+
+## Game helper
+
+Ask about a game and Nova reads your notes about it first. Each game has a file in the `gamehelp` folder. The first line lists the names you might call the game:
+
+```
+names: phasmophobia, phasmo, ghost, ghosts
+```
+
+Nova uses the file when your question contains one of those names, when you ask a follow-up within 10 minutes ("and the Demon?"), or when the game is running (if the file name matches a game in `GAMES` in `actions.py`, like `fc_27.md`). If the notes don't cover your question, Nova answers from what it knows and says it is not sure.
+
+Included:
+- `phasmophobia.md`: all ghosts with their evidence and how to tell them apart, from the [Phasmophobia wiki](https://phasmophobia.fandom.com/wiki/Ghost). Game updates can change things.
+- `fc_27.md`: an empty starter. Add your own tips.
+
+To add a game, make a new `.md` file in `gamehelp` with a `names:` line and your notes. Keep it under about 12,000 characters.
+
 ## Languages
 
 Nova speaks **English, Romanian and French**. By default it hears which language you speak and answers in it, with a voice for that language. You can also lock it to one language in the tray icon under Language, which helps if it keeps guessing wrong on short commands.
@@ -243,10 +274,11 @@ If the file is missing or can't be loaded, Homegrown falls back to "Hey Jarvis" 
 - **It hears nothing at all.** If the log says `loudest 0.000`, the mic is muted (for example the mute button on top of a HyperX), or another app has taken it over. In the mic's Windows sound properties, under Advanced, turn off "Allow applications to take exclusive control".
 - **It does not react to the wake word.** Press F9 instead. Check `homegrown.log`. It shows which mic it is listening on and lists all mics it found. If it says "almost: wake word score", it heard you but not clearly enough: speak a bit louder and closer to the mic.
 - **The sound in a Bluetooth headset cuts out or sounds like a phone call.** That is how Bluetooth works: when the mic is in use, the headset switches to call mode. Use a separate USB or wired mic and it stays in normal mode.
-- **It misunderstands words.** Bluetooth mics are the most common cause. A wired mic helps a lot. You can also set `WHISPER_SIZE` to `"small"` if it is on `"base"`.
+- **It misunderstands words.** Bluetooth mics are the most common cause. A wired mic helps a lot. For Romanian and French, use `WHISPER_SIZE = "large-v3-turbo"`.
 - **You don't hear the first beep on Bluetooth headphones.** Headphones go to sleep when nothing plays. Homegrown plays a moment of inaudible sound first to wake them up. If you still miss it, raise `WAKE_UP_SILENCE` in `sounds.py`.
 - **Answers get slower over time.** They shouldn't: Nova only remembers the last 20 messages.
 - **The first answer is slow.** The model has to load into your graphics card first. After that it stays loaded for 10 minutes.
+- **The tray menu opens behind the hidden icons window.** Drag Nova's icon out of the ^ area onto the taskbar, or turn on Python under Taskbar settings, Other system tray icons.
 - **Whisper runs on the CPU.** The log says which one it uses. To use an NVIDIA graphics card, install the extra NVIDIA files: `pip install nvidia-cublas-cu12 nvidia-cudnn-cu12`. Without them it still works, just slower.
 
 ## Known limits
@@ -255,7 +287,7 @@ If the file is missing or can't be loaded, Homegrown falls back to "Hey Jarvis" 
 - Without Spotify Premium it cannot start a specific song by itself. It opens the search results and you click play.
 - Timers and reminders are saved in `alarms.json` and survive a restart. If one went off while Nova was closed (less than 12 hours ago), it is said right after starting.
 - Interrupting while it talks works best with headphones. With speakers, the mic can hear Nova's own voice.
-- It can open apps, but not click or type inside them.
+- It can open apps, but not click or type inside them. It can read your screen, but not control it.
 - Romanian and French work, but not as well as English. The Romanian voice sounds a bit robotic, and a 12B model makes small grammar mistakes in Romanian. Very short commands can be detected as the wrong language.
 - The first command after Nova has been idle for 10 minutes is slow (10 to 20 seconds), because the AI model has to load into the graphics card again. It unloads so your games get the VRAM back.
 - YouTube songs are the one feature that uses the internet: the search is sent to YouTube. Everything else stays on your PC.
