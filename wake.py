@@ -18,6 +18,7 @@ if sys.stdout is None or sys.stderr is None:
 
 # Only allow ONE copy of Jarvis to run (double-clicking the shortcut twice used to start two)
 import ctypes
+import queue
 import threading
 _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "HomegrownJarvisSingleInstance")
 if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
@@ -34,10 +35,11 @@ import brain
 import tray
 import config
 from ears import _input_device, listen
+import mouth
 from mouth import speak
 
 FRAME = 1280          # 80 ms of audio at 16 kHz - what openWakeWord expects
-THRESHOLD = 0.4       # raise it (max 1.0) if it wakes up by accident, lower it if it misses you
+THRESHOLD = 0.3       # raise it (max 1.0) if it wakes up by accident, lower it if it misses you
 HITS_NEEDED = 1       # how many 80 ms chunks in a row must sound like the wake word
 
 openwakeword.utils.download_models()  # only downloads the first time
@@ -48,8 +50,13 @@ WAKE_PHRASE = getattr(config, "WAKE_PHRASE", "Hey Jarvis")
 if WAKE_WORD.endswith(".onnx") and not os.path.exists(WAKE_WORD):
     print(f"(Wake word file {WAKE_WORD} not found - using Hey Jarvis)")
     WAKE_WORD, WAKE_PHRASE = "hey_jarvis", "Hey Jarvis"
+# Backup wake words that ALSO work (config.EXTRA_WAKE_WORDS), e.g. "hey_jarvis",
+# for when the main one misses you.
+EXTRA = [w for w in getattr(config, "EXTRA_WAKE_WORDS", ["hey_jarvis"]) if w != WAKE_WORD]
 try:
-    detector = Model(wakeword_models=[WAKE_WORD], inference_framework="onnx")
+    detector = Model(wakeword_models=[WAKE_WORD] + EXTRA, inference_framework="onnx")
+    if EXTRA:
+        WAKE_PHRASE += " (or " + ", ".join(w.replace("_", " ").title() for w in EXTRA) + ")"
 except Exception as e:   # e.g. a name that isn't a built-in wake word
     print(f"(Wake word '{WAKE_WORD}' could not be loaded: {e} - using Hey Jarvis)")
     WAKE_WORD, WAKE_PHRASE = "hey_jarvis", "Hey Jarvis"
@@ -90,6 +97,88 @@ def confirm_pending(stream):
     speak(result)
 
 
+class _InterruptWatcher:
+    """While Nova talks, keep listening for the wake word. Hearing it stops Nova.
+
+    Use:  with _InterruptWatcher(stream): ...talking...
+    Works best with headphones, so Nova doesn't hear its own voice.
+    """
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.running = False
+
+    def _watch(self):
+        detector.reset()
+        level, best = 0.0, 0.0
+        print("(listening for the wake word while talking)")
+        while self.running:
+            try:
+                audio, _ = self.stream.read(FRAME)
+            except Exception as e:
+                print(f"(interrupt watcher stopped: {e})")
+                return
+            audio = np.squeeze(audio)
+            level = max(level * 0.995, float(np.abs(audio).max()))
+            gain = min(8.0, max(1.0, 0.5 / level)) if level > 0.003 else 1.0
+            pcm = (np.clip(audio * gain, -1, 1) * 32767).astype(np.int16)
+            score = max(detector.predict(pcm).values())
+            if score > best + 0.05:
+                best = score
+                print(f"(while talking: wake word score {score:.2f}, mic level {level:.2f})")
+            if score > THRESHOLD:
+                print("(interrupted)")
+                mouth.STOP.set()
+                return
+
+    def __enter__(self):
+        mouth.STOP.clear()
+        self.running = True
+        self.thread = threading.Thread(target=self._watch, daemon=True)
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.running = False
+        self.thread.join(timeout=1)
+        detector.reset()
+
+
+STOP_WORDS = {"stop", "be quiet", "quiet", "shut up", "never mind", "nevermind", "cancel",
+              "that's enough", "enough"}
+
+
+def _think_and_talk(heard):
+    """Start speaking the first sentence while the model is still writing the rest."""
+    sentences = queue.Queue()
+
+    def speaker():
+        while True:
+            sentence = sentences.get()
+            if sentence is None:
+                return
+            tray.set_state("talking")
+            speak(sentence)
+
+    class _Interrupted(Exception):
+        pass
+
+    def say(sentence):
+        if mouth.STOP.is_set():      # you interrupted - stop reading the answer
+            raise _Interrupted
+        sentences.put(sentence)
+
+    t = threading.Thread(target=speaker, daemon=True)
+    t.start()
+    try:
+        return brain.think_stream(heard, say)
+    except _Interrupted:
+        return "(interrupted)", True
+    finally:
+        sentences.put(None)      # no more sentences
+        t.join()                 # wait until everything has been said
+
+
 def handle_command(stream):
     """Beep, record the command from the SAME open mic, answer.
 
@@ -112,10 +201,21 @@ def handle_command(stream):
             _done_sound()
             return
         print("You:", heard)
-        answer = brain.think(heard)
-        print(f"{config.ASSISTANT_NAME}:", answer)
-        tray.set_state("talking")
-        speak(answer)
+        if heard.lower().strip(" .!?,") in STOP_WORDS:    # "stop" = just go quiet
+            _done_sound()
+            return
+        with _InterruptWatcher(stream):
+            answer, already_spoken = _think_and_talk(heard)
+            print(f"{config.ASSISTANT_NAME}:", answer)
+            if not already_spoken:               # actions: say the result now
+                tray.set_state("talking")
+                speak(answer)
+        if mouth.STOP.is_set():              # you said the wake word while it talked
+            mouth.STOP.clear()
+            first = True                     # listen for a fresh command
+            tray.set_state("listening")
+            winsound.Beep(880, 150)
+            continue
         if brain.pending_action:           # it asked "are you sure?"
             confirm_pending(stream)
         first = False
@@ -151,7 +251,7 @@ def run_forever():
                     audio = np.squeeze(audio)
                     # Auto-boost quiet mics: aim for loud speech around half of full volume
                     level = max(level * 0.995, float(np.abs(audio).max()))
-                    gain = min(8.0, 0.5 / level) if level > 0.003 else 1.0
+                    gain = min(8.0, max(1.0, 0.5 / level)) if level > 0.003 else 1.0   # only boost, never turn down
                     pcm = (np.clip(audio * gain, -1, 1) * 32767).astype(np.int16)
                     score = max(detector.predict(pcm).values())
                     if score > 0.2:

@@ -98,10 +98,12 @@ def _mic_score(name):
 def _has_signal(index):
     """Listen for a moment: a real, plugged-in mic always picks up a little room noise."""
     try:
-        a = sd.rec(int(0.4 * SAMPLE_RATE), samplerate=SAMPLE_RATE, channels=1,
+        a = sd.rec(int(0.6 * SAMPLE_RATE), samplerate=SAMPLE_RATE, channels=1,
                    dtype="float32", device=index)
         sd.wait()
-        return float(np.abs(a).max()) > 0.0002
+        # A muted or unplugged mic gives (almost) exact silence. Good USB mics like
+        # the HyperX are VERY quiet in a silent room, so the bar has to be low.
+        return float(np.abs(a).max()) > 0.00001
     except Exception:
         return False
 

@@ -11,7 +11,9 @@ import actions
 import config
 
 SYSTEM_PROMPT = f"""You are {config.ASSISTANT_NAME}, a friendly voice assistant on the user's PC.
-Keep answers short (1-3 sentences) because they are read out loud.
+Besides doing actions, you can chat, answer questions, explain things and tell stories or jokes.
+Keep normal answers short (1-3 sentences) because they are read out loud.
+If the user asks for a story, an explanation or a list, you may talk longer (up to about 8 sentences).
 You can do these actions: {", ".join(actions.ACTIONS)}.
 Always reply with JSON only, in one of these two shapes:
 {{"action": "<one action name from the list>"}}
