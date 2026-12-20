@@ -19,6 +19,14 @@ def _ro_minutes(n):
     return f"{n} minute"
 
 
+def _ro_count(n, one, many):
+    """Romanian: "o notiță", "3 notițe", "20 de notițe"."""
+    n = int(n)
+    if n == 1:
+        return one
+    return f"{n} de {many}" if n % 100 == 0 or n % 100 >= 20 else f"{n} {many}"
+
+
 def _fr_minutes(n):
     n = int(n) if float(n) == int(float(n)) else float(n)
     return "une minute" if n == 1 else f"{n} minutes"
@@ -83,6 +91,24 @@ PHRASES = [
                                  "fr": "D'accord, je te le rappelle à {0}."}),
     (r"It's (\d+:\d+)\.",       {"ro": "Este ora {0}.",
                                  "fr": "Il est {0}."}),
+    (r"What should I write down\?", {"ro": "Ce să notez?",
+                                     "fr": "Qu'est-ce que je note ?"}),
+    (r"Noted: (.+)\.",          {"ro": "Am notat: {0}.",
+                                 "fr": "C'est noté : {0}."}),
+    (r"You have no notes\.",    {"ro": "Nu ai nicio notiță.",
+                                 "fr": "Tu n'as aucune note."}),
+    (r"You have one note: (.+)\.", {"ro": "Ai o notiță: {0}.",
+                                    "fr": "Tu as une note : {0}."}),
+    (r"You have (\d+) notes\. (.+)\.",
+                                {"ro": lambda n, rest: f"Ai {_ro_count(n, 'o notiță', 'notițe')}. {rest}.",
+                                 "fr": lambda n, rest: f"Tu as {n} notes. {rest}."}),
+    (r"All notes deleted\.",    {"ro": "Am șters toate notițele.",
+                                 "fr": "J'ai supprimé toutes les notes."}),
+    (r"Deleted the note: (.+)\.", {"ro": "Am șters notița: {0}.",
+                                   "fr": "J'ai supprimé la note : {0}."}),
+    (r"I couldn't find a note about (.+)\.",
+                                {"ro": "Nu am găsit nicio notiță despre {0}.",
+                                 "fr": "Je n'ai pas trouvé de note sur {0}."}),
     (r"Starting the game\.",    {"ro": "Pornesc jocul.",
                                  "fr": "Je lance le jeu."}),
     (r"Game closed\.",          {"ro": "Am închis jocul.",

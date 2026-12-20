@@ -369,6 +369,66 @@ def tell_time():
     return "It's " + datetime.datetime.now().strftime("%H:%M") + "."
 
 
+
+# ---- Notes ----
+NOTES_FILE = "notes.json"      # your notes (not uploaded to GitHub)
+
+
+def _load_notes():
+    try:
+        with open(NOTES_FILE, encoding="utf-8") as f:
+            return [str(n) for n in json.load(f)]
+    except (OSError, ValueError):
+        return []
+
+
+def _save_notes(notes):
+    with open(NOTES_FILE, "w", encoding="utf-8") as f:
+        json.dump(notes, f, ensure_ascii=False, indent=1)
+
+
+def add_note(text=None):
+    """Write down a note, e.g. "buy milk"."""
+    text = str(text or "").strip().rstrip(".")
+    if not text:
+        return "What should I write down?"
+    notes = _load_notes()
+    notes.append(text)
+    _save_notes(notes)
+    return f"Noted: {text}."
+
+
+def read_notes():
+    notes = _load_notes()
+    if not notes:
+        return "You have no notes."
+    if len(notes) == 1:
+        return f"You have one note: {notes[0]}."
+    listed = ". ".join(f"{i}: {n}" for i, n in enumerate(notes, 1))
+    return f"You have {len(notes)} notes. {listed}."
+
+
+def delete_notes(query=None):
+    """query: "all", "last", or words from the note to delete."""
+    notes = _load_notes()
+    if not notes:
+        return "You have no notes."
+    q = str(query or "last").strip().lower()
+    if q in ("all", "everything", "toate", "tout"):
+        _save_notes([])
+        return "All notes deleted."
+    if q in ("last", "ultima", "ultimul", "dernière", "dernier"):
+        gone = notes.pop()
+    else:
+        found = [n for n in notes if q in n.lower()] or \
+            difflib.get_close_matches(q, notes, n=1, cutoff=0.5)
+        if not found:
+            return f"I couldn't find a note about {query}."
+        gone = found[0]
+        notes.remove(gone)
+    _save_notes(notes)
+    return f"Deleted the note: {gone}."
+
 ACTIONS = {
     "open_steam": open_steam,
     "open_spotify": open_spotify,
@@ -389,6 +449,9 @@ ACTIONS = {
     "mute": mute,
     "set_timer": set_timer,
     "set_reminder": set_reminder,
+    "add_note": add_note,
+    "read_notes": read_notes,
+    "delete_notes": delete_notes,
 }
 
 
@@ -494,7 +557,10 @@ def run(name, minutes=None, query=None, data=None):
         return func(data)
     if name == "set_timer":
         return func(minutes)
-    if name in ("play_song", "open_app", "play_youtube", "change_voice", "change_personality"):
+    if name == "add_note":
+        return func((data or {}).get("text") or query)
+    if name in ("play_song", "open_app", "play_youtube", "change_voice", "change_personality",
+                "delete_notes"):
         return func(query)
     return func()
 

@@ -19,3 +19,7 @@ alarms.json
 voice.txt
 # Which personality you picked
 personality.txt
+# Which language you picked
+language.txt
+# Your notes
+notes.json

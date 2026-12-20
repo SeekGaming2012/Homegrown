@@ -84,20 +84,25 @@ Right-click it to change the voice, personality or language, open the log or qui
 
 ### How much VRAM it needs
 
-The AI model and Whisper both run on the graphics card. The wake word and the voice run on the processor and need no VRAM. These are rough numbers:
+The AI model and Whisper both run on the graphics card. The wake word and the voice run on the processor and need no VRAM.
 
 | Part | VRAM |
 |---|---|
-| `gemma4:12b` in Ollama | about 8 to 9 GB |
-| Whisper `small` | about 1 GB |
-| Whisper `large-v3-turbo` (better for languages other than English) | about 2 GB |
-| **Total** | **about 10 to 11 GB** |
+| `gemma4:12b` in Ollama, with Nova's `CONTEXT_SIZE` of 8192 | about 8 to 9 GB |
+| Whisper `large-v3-turbo` (default, needed for Romanian and French) | about 2 GB |
+| Whisper `small` (English only) | about 1 GB |
+| **Total with the default settings** | **about 10 to 11 GB** |
+
+Tested on an RTX 5070 (12 GB): the model runs 100% on the graphics card.
 
 - **12 GB or more:** everything fits, use the settings as they are.
-- **8 GB:** use a smaller model (about 4B parameters) in Ollama and `WHISPER_SIZE = "small"` in `config.py`. Answers will be a bit less smart.
+- **10 GB:** set `WHISPER_SIZE = "small"` (English only) and `CONTEXT_SIZE = 4096` in `config.py`.
+- **8 GB:** also use a smaller model (about 4B parameters) in Ollama. Answers will be a bit less smart.
 - **No NVIDIA card:** it still works, because Whisper falls back to the processor by itself, but every answer takes several seconds longer.
 
-If the model does not fit, Ollama puts part of it in normal RAM, which works but is much slower.
+**Check if it fits:** while Nova is answering, run `ollama ps` in PowerShell. The PROCESSOR column should say `100% GPU`. If it shows some CPU, the model does not fit and part of it runs in normal RAM, which is much slower. Lower `CONTEXT_SIZE` or use a smaller model.
+
+Nova asks Ollama for a context of 8192. Ollama's own default can be much bigger (65536 on our test PC), which fills the graphics card for no reason. If you use the same model in other apps, they may still load it with the bigger context.
 
 ## Setup
 
