@@ -2,7 +2,7 @@
 
 Your own offline voice assistant for Windows. Local AI, no cloud.
 
-Say "Hey Nova", give a command, and it answers out loud. Everything runs on your own PC: the speech recognition, the AI model and the voice. Nothing you say is sent to the internet.
+Say "Hey Nova" (or press F9), give a command, and it answers out loud. Everything runs on your own PC: the speech recognition, the AI model and the voice. Nothing you say is sent to the internet.
 
 https://github.com/user-attachments/assets/3ce1812d-eb7a-459b-854a-74f783d613d4
 
@@ -10,16 +10,18 @@ https://github.com/user-attachments/assets/3ce1812d-eb7a-459b-854a-74f783d613d4
 
 | Say something like | What happens |
 |---|---|
-| "Open Spotify" / "Open Steam" / "Open the browser" | Opens the app |
+| "Open Claude" / "Open Discord" / "Open Obsidian" | Opens any app from your Start menu, found automatically |
 | "Play Just Give Me a Reason by Pink" | Opens Spotify on the search results for that song |
 | "Play my music" | Opens Spotify and continues what you listened to last |
 | "Pause" / "Next song" / "Previous song" | Controls music (works with Spotify, YouTube and other players) |
 | "Turn it up" / "Turn it down" / "Mute" | Changes the Windows volume |
 | "Set a timer for 10 minutes" | Beeps when the time is up |
+| "Remind me in 20 minutes to take out the trash" / "Remind me at 17:30 to call grandma" | Beeps and says the reminder out loud |
 | "Open FC 27" / "Open Phasmophobia" | Launches the game through Steam |
 | "Close FC 27" | Asks "are you sure?" first. Say yes and it closes the game (unsaved progress is lost) |
 | "What time is it?" | Tells the time |
-| Any question | Answers it with the local AI model |
+| Any question, "tell me a story", "explain..." | Answers with the local AI model and starts talking after the first sentence |
+| "Hey Nova" (or F9) while it is talking, then "stop" | Interrupts it |
 
 It can only run the actions listed in `actions.py`. The AI never runs its own commands on your PC.
 
@@ -36,7 +38,10 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `brain.py` | Sends the text to the local model, which answers or picks an action |
 | `actions.py` | The list of things it is allowed to do on your PC, including your games |
 | `mouth.py` | Turns the answer into speech and plays it |
-| `config.py` | Settings: model, mic, voice, assistant name |
+| `sounds.py` | Beeps and speech playback (also wakes up sleeping Bluetooth headphones) |
+| `tray.py` | The coloured icon next to the clock |
+| `hotkey.py` | The F9 key that works like the wake word |
+| `config.py` | Settings: model, mic, voice, wake word, hotkey, assistant name |
 | `assistant.py` | Simple version without a wake word (press Enter to talk) |
 
 ## Sounds
@@ -47,6 +52,20 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | Low "bloop" | It got your command and is thinking |
 | Short beep after the answer | You can say another command without "Hey Nova" (5 seconds) |
 | Falling tone | Done. Back to waiting for "Hey Nova" |
+| Three beeps | A timer or reminder went off |
+
+## Tray icon
+
+A small round icon next to the clock shows what Nova is doing:
+
+| Colour | Meaning |
+|---|---|
+| Grey | Waiting for the wake word |
+| Green | Listening |
+| Yellow | Thinking |
+| Blue | Talking |
+
+Right-click it to open the log or to quit Nova. If you don't see it, click the small arrow (^) next to the clock. To always show it: Taskbar settings, Other system tray icons, turn on Python.
 
 ## Requirements
 
@@ -77,7 +96,7 @@ The models are not included in this repo because they are several gigabytes. The
 python wake.py
 ```
 
-Wait until it says it is waiting, then say "Hey Nova".
+Wait until it says it is waiting, then say "Hey Nova" or press F9.
 
 To test the parts one by one:
 
@@ -97,7 +116,7 @@ python mouth.py    # check that you hear it talk
    ```
 4. Name it Homegrown.
 
-`pythonw` runs it without a terminal window. Messages and errors are written to `homegrown.log` in the project folder. To stop it, end `pythonw.exe` (shown as "Python") in Task Manager. Only one copy can run at a time.
+`pythonw` runs it without a terminal window. Messages and errors are written to `homegrown.log` in the project folder. To stop it, right-click the tray icon and choose Quit. Only one copy can run at a time.
 
 ## Settings (config.py)
 
@@ -109,6 +128,8 @@ python mouth.py    # check that you hear it talk
 | `WHISPER_DEVICE` | `"auto"` uses the graphics card if it works, otherwise the CPU. Or force `"gpu"` / `"cpu"` |
 | `WAKE_WORD` | `"wakewords/hey_nova.onnx"` (default, included), `"hey_jarvis"` (built in), or your own trained model |
 | `WAKE_PHRASE` | How the wake word is written in messages, like `"Hey Nova"` |
+| `EXTRA_WAKE_WORDS` | Backup wake words that also work, default `["hey_jarvis"]`. `[]` turns them off |
+| `HOTKEY` | Key that works like the wake word, `"F1"` to `"F12"` (default `"F9"`). `None` turns it off |
 | `PIPER_VOICE` | Path to the Piper voice file |
 | `ASSISTANT_NAME` | What the assistant calls itself |
 
@@ -128,7 +149,7 @@ The number is the game's Steam App ID. You can find it in the game's Steam store
 
 ## Your own wake word
 
-Homegrown comes with "Hey Nova" (`wakewords/hey_nova.onnx`), trained with the notebook below. In tests it caught about 6 out of 10 wake words and almost never woke up by accident. "Hey Jarvis" is also built in and is more reliable: set `WAKE_WORD = "hey_jarvis"` and `WAKE_PHRASE = "Hey Jarvis"` in `config.py`.
+Homegrown comes with "Hey Nova" (`wakewords/hey_nova.onnx`), trained with the notebook below. In tests it caught about 6 out of 10 wake words and almost never woke up by accident. That is why "Hey Jarvis", which is built in and more reliable, also works as a backup by default (`EXTRA_WAKE_WORDS`).
 
 To train your own, for example "Hey Atlas":
 
@@ -153,17 +174,22 @@ If the file is missing or can't be loaded, Homegrown falls back to "Hey Jarvis" 
 
 ## Troubleshooting
 
-- **It does not react to the wake word.** Check `homegrown.log`. It shows which mic it is listening on and lists all mics it found. If it says "almost: wake word score", it heard you but not clearly enough: speak a bit louder and closer to the mic.
+- **It hears nothing at all.** If the log says `loudest 0.000`, the mic is muted (for example the mute button on top of a HyperX), or another app has taken it over. In the mic's Windows sound properties, under Advanced, turn off "Allow applications to take exclusive control".
+- **It does not react to the wake word.** Press F9 instead. Check `homegrown.log`. It shows which mic it is listening on and lists all mics it found. If it says "almost: wake word score", it heard you but not clearly enough: speak a bit louder and closer to the mic.
 - **The sound in a Bluetooth headset cuts out or sounds like a phone call.** That is how Bluetooth works: when the mic is in use, the headset switches to call mode. Use a separate USB or wired mic and it stays in normal mode.
 - **It misunderstands words.** Bluetooth mics are the most common cause. A wired mic helps a lot. You can also set `WHISPER_SIZE` to `"small"` if it is on `"base"`.
+- **You don't hear the first beep on Bluetooth headphones.** Headphones go to sleep when nothing plays. Homegrown plays a moment of inaudible sound first to wake them up. If you still miss it, raise `WAKE_UP_SILENCE` in `sounds.py`.
+- **Answers get slower over time.** They shouldn't: Nova only remembers the last 20 messages.
 - **The first answer is slow.** The model has to load into your graphics card first. After that it stays loaded for 10 minutes.
 - **Whisper runs on the CPU.** The log says which one it uses. To use an NVIDIA graphics card, install the extra NVIDIA files: `pip install nvidia-cublas-cu12 nvidia-cudnn-cu12`. Without them it still works, just slower.
 
 ## Known limits
 
-- "Hey Nova" misses more often than "Hey Jarvis". If that bothers you, switch to "Hey Jarvis" (see Your own wake word).
+- "Hey Nova" misses more often than "Hey Jarvis". "Hey Jarvis" and F9 always work as a backup.
 - Without Spotify Premium it cannot start a specific song by itself. It opens the search results and you click play.
-- Timers are lost if Homegrown is restarted.
+- Timers and reminders are saved in `alarms.json` and survive a restart. If one went off while Nova was closed (less than 12 hours ago), it is said right after starting.
+- Interrupting while it talks works best with headphones. With speakers, the mic can hear Nova's own voice.
+- It can open apps, but not click or type inside them.
 
 ## License
 
