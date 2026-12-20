@@ -49,6 +49,43 @@ def _open_log(icon, item):
         os.startfile("homegrown.log")
 
 
+def _voice_items():
+    """The "Voice" submenu: every voice in the models folder, the current one ticked."""
+    import mouth
+    voices = mouth.available_voices()
+
+    def choose(path):
+        def action(icon, item):
+            mouth.set_voice(path)
+            threading.Thread(target=mouth.speak, args=("This is my new voice.",),
+                             daemon=True).start()
+        return action
+
+    def is_current(path):
+        return lambda item: os.path.normpath(mouth.current_voice_path()) == os.path.normpath(path)
+
+    if not voices:
+        return [pystray.MenuItem("No voices found", None, enabled=False)]
+    return [pystray.MenuItem(name, choose(path), checked=is_current(path), radio=True)
+            for name, path in voices.items()]
+
+
+def _personality_items():
+    """The "Personality" submenu: how Nova talks, the current one ticked."""
+    import brain
+    import personality
+
+    def choose(name):
+        def action(icon, item):
+            personality.set_style(name)
+            brain.apply_personality()
+        return action
+
+    return [pystray.MenuItem(name, choose(name),
+                             checked=lambda item, n=name: personality.current() == n, radio=True)
+            for name in personality.STYLES]
+
+
 def _quit(icon, item):
     icon.stop()
     os._exit(0)   # stops the whole assistant right away
@@ -66,6 +103,8 @@ def start():
     _icon = pystray.Icon(
         "homegrown", _images["waiting"], f"{name}: {LABELS['waiting']}",
         menu=pystray.Menu(
+            pystray.MenuItem("Voice", pystray.Menu(_voice_items)),
+            pystray.MenuItem("Personality", pystray.Menu(_personality_items)),
             pystray.MenuItem("Open log", _open_log),
             pystray.MenuItem(f"Quit {name}", _quit),
         ),

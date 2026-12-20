@@ -323,6 +323,48 @@ def set_reminder(data=None):
     return f"Okay, I'll remind you {when}."
 
 
+# ---- Voices ----
+def change_voice(query=None):
+    """Switch Nova's voice. With a name ("Amy") it picks that one, otherwise the next one."""
+    import mouth
+    voices = mouth.available_voices()
+    if len(voices) < 2:
+        return "I only have one voice. Put more Piper voices in the models folder."
+    names = list(voices)
+    if query and str(query).strip():
+        wanted = str(query).lower()
+        matches = [n for n in names if wanted in n.lower() or n.lower().split(" (")[0] in wanted]
+        if not matches:
+            return f"I don't have a voice called {query}. I have: {', '.join(names)}."
+        name = matches[0]
+    else:                                   # no name: go to the next voice
+        current = os.path.normpath(mouth.current_voice_path())
+        paths = [os.path.normpath(p) for p in voices.values()]
+        i = paths.index(current) if current in paths else -1
+        name = names[(i + 1) % len(names)]
+    mouth.set_voice(voices[name])
+    return f"Okay, this is my new voice. I'm {name.split(' (')[0]}."
+
+
+def list_voices():
+    import mouth
+    names = list(mouth.available_voices())
+    return "My voices are: " + ", ".join(names) + "." if names else "I couldn't find any voices."
+
+
+# ---- Personality ----
+def change_personality(query=None):
+    """Change how Nova talks, e.g. "pirate" or "commentator"."""
+    import brain
+    import personality
+    name = personality.find(query)
+    if not name:
+        return "I can talk like this: " + ", ".join(personality.STYLES) + ". Which one?"
+    personality.set_style(name)
+    brain.apply_personality()
+    return f"Okay, {name} mode is on." if name != "Normal" else "Okay, back to normal."
+
+
 def tell_time():
     return "It's " + datetime.datetime.now().strftime("%H:%M") + "."
 
@@ -338,6 +380,9 @@ ACTIONS = {
     "resume_spotify": resume_spotify,
     "play_song": play_song,
     "play_youtube": play_youtube,
+    "change_voice": change_voice,
+    "list_voices": list_voices,
+    "change_personality": change_personality,
     "open_app": open_app,
     "volume_up": volume_up,
     "volume_down": volume_down,
@@ -449,7 +494,7 @@ def run(name, minutes=None, query=None, data=None):
         return func(data)
     if name == "set_timer":
         return func(minutes)
-    if name in ("play_song", "open_app", "play_youtube"):
+    if name in ("play_song", "open_app", "play_youtube", "change_voice", "change_personality"):
         return func(query)
     return func()
 

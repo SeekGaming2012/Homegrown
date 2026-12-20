@@ -15,3 +15,7 @@ venv/
 !wakewords/*.onnx
 # Your personal timers and reminders
 alarms.json
+# Which voice you picked
+voice.txt
+# Which personality you picked
+personality.txt

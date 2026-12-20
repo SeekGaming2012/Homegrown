@@ -9,6 +9,7 @@ import requests
 
 import actions
 import config
+import personality
 
 SYSTEM_PROMPT = f"""You are {config.ASSISTANT_NAME}, a friendly voice assistant on the user's PC.
 Besides doing actions, you can chat, answer questions, explain things and tell stories or jokes.
@@ -25,12 +26,21 @@ Use set_reminder when the user wants to be reminded of something (a timer only b
 {{"action": "open_app", "app": "<app name as the user said it>"}}
 Use open_app for any program that has no dedicated action in the list (for example Claude, Discord, Chrome, VS Code).
 {{"action": "play_youtube", "query": "<song or video, as the user said it>"}}
+{{"action": "change_personality", "query": "<personality name, e.g. pirate, commentator, butler, short, normal>"}}
+Use change_personality when the user wants you to talk differently (a different mode or style).
+{{"action": "change_voice", "query": "<voice name, or empty for the next voice>"}}
+Use change_voice when the user wants a different voice, and list_voices when they ask which voices you have.
 Use play_youtube when the user says YouTube, or wants a video. It starts playing right away.
 Use play_song when the user names a specific song or artist. (play_song only opens Spotify search, so prefer play_youtube if the user mentions YouTube.) Use resume_spotify only for "continue / play my music" without a song name.
 {{"action": "none", "reply": "<your spoken answer>"}}
 Never invent an action that is not in the list."""
 
-history = [{"role": "system", "content": SYSTEM_PROMPT}]
+history = [{"role": "system", "content": SYSTEM_PROMPT + personality.instructions()}]
+
+
+def apply_personality():
+    """Use the newly chosen personality from the next answer on."""
+    history[0] = {"role": "system", "content": SYSTEM_PROMPT + personality.instructions()}
 
 # An action waiting for "yes" (e.g. closing a game). wake.py asks and runs it.
 pending_action = None
