@@ -141,6 +141,33 @@ def open_app(name=None):
     return f"Opening {real_name}."
 
 
+def play_youtube(query=None):
+    """Find a song or video on YouTube and start playing it in your browser.
+
+    Works without any account. This is the one action that uses the internet:
+    it sends your search to YouTube to find the first result.
+    """
+    if not query or not str(query).strip():
+        return "What should I play on YouTube?"
+    query = str(query).strip()
+    search_url = "https://www.youtube.com/results?search_query=" + urllib.parse.quote(query)
+    try:
+        import requests
+        html = requests.get(
+            search_url, timeout=6,
+            headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "en-US,en;q=0.9"},
+            cookies={"CONSENT": "YES+cb", "SOCS": "CAI"},   # skip the EU cookie page
+        ).text
+        match = re.search(r'"videoId":"([\w-]{11})"', html)
+    except Exception:
+        match = None
+    if match:
+        os.startfile("https://www.youtube.com/watch?v=" + match.group(1))
+        return f"Playing {query} on YouTube."
+    os.startfile(search_url)                       # couldn't find one: show the results instead
+    return f"Here are the YouTube results for {query}."
+
+
 def resume_spotify():
     """Open Spotify and continue whatever was playing last."""
     os.startfile("spotify:")
@@ -253,7 +280,7 @@ def set_timer(minutes=None):
     _schedule({"id": _new_id(), "kind": "timer", "minutes": minutes,
                "due": time.time() + minutes * 60})
     shown = int(minutes) if minutes == int(minutes) else minutes
-    return f"Timer set for {shown} minutes."
+    return f"Timer set for {shown} minute" + ("." if shown == 1 else "s.")
 
 
 # ---- Reminders ----
@@ -291,7 +318,7 @@ def set_reminder(data=None):
             return "I can only set reminders up to 24 hours ahead."
         seconds = minutes * 60
         shown = int(minutes) if minutes == int(minutes) else minutes
-        when = f"in {shown} minutes"
+        when = f"in {shown} minute" + ("" if shown == 1 else "s")
     _schedule({"id": _new_id(), "kind": "reminder", "text": text, "due": time.time() + seconds})
     return f"Okay, I'll remind you {when}."
 
@@ -310,6 +337,7 @@ ACTIONS = {
     "previous_song": previous_song,
     "resume_spotify": resume_spotify,
     "play_song": play_song,
+    "play_youtube": play_youtube,
     "open_app": open_app,
     "volume_up": volume_up,
     "volume_down": volume_down,
@@ -421,7 +449,7 @@ def run(name, minutes=None, query=None, data=None):
         return func(data)
     if name == "set_timer":
         return func(minutes)
-    if name in ("play_song", "open_app"):
+    if name in ("play_song", "open_app", "play_youtube"):
         return func(query)
     return func()
 

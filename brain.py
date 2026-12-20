@@ -24,7 +24,9 @@ Use set_reminder when the user wants to be reminded of something (a timer only b
 {{"action": "play_song", "query": "<song name and artist, as the user said it>"}}
 {{"action": "open_app", "app": "<app name as the user said it>"}}
 Use open_app for any program that has no dedicated action in the list (for example Claude, Discord, Chrome, VS Code).
-Use play_song when the user names a specific song or artist. Use resume_spotify only for "continue / play my music" without a song name.
+{{"action": "play_youtube", "query": "<song or video, as the user said it>"}}
+Use play_youtube when the user says YouTube, or wants a video. It starts playing right away.
+Use play_song when the user names a specific song or artist. (play_song only opens Spotify search, so prefer play_youtube if the user mentions YouTube.) Use resume_spotify only for "continue / play my music" without a song name.
 {{"action": "none", "reply": "<your spoken answer>"}}
 Never invent an action that is not in the list."""
 
