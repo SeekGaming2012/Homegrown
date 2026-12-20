@@ -105,7 +105,8 @@ def _load_installed_apps():
 # Short names people say -> the real Start menu name
 _APP_NICKNAMES = {"vs code": "visual studio code", "vscode": "visual studio code",
                   "code": "visual studio code", "explorer": "file explorer",
-                  "files": "file explorer", "word": "word", "settings": "settings"}
+                  "files": "file explorer", "word": "word", "settings": "settings",
+                  "cloud": "claude", "clod": "claude"}   # Whisper often hears "Claude" as "Cloud"
 
 
 def _find_app(wanted):
@@ -120,7 +121,7 @@ def _find_app(wanted):
     contains = [k for k in _installed_apps if w in k]
     if contains:
         return _installed_apps[min(contains, key=len)]
-    close = difflib.get_close_matches(w, list(_installed_apps), n=1, cutoff=0.75)
+    close = difflib.get_close_matches(w, list(_installed_apps), n=1, cutoff=0.7)
     return _installed_apps[close[0]] if close else None
 
 

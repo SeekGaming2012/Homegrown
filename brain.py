@@ -3,6 +3,7 @@
 Test it on its own:  python brain.py
 """
 import json
+import re
 
 import requests
 
@@ -42,20 +43,18 @@ def warm_up():
         pass  # not a big deal - think() will load it anyway
 
 
-def think(user_text):
-    """Send what the user said to the model and return what to say back."""
-    history.append({"role": "user", "content": user_text})
-    response = requests.post(
+def _ask_model(stream):
+    return requests.post(
         config.OLLAMA_URL,
         json={"model": config.MODEL_NAME, "messages": history,
-              "stream": False, "format": "json",
+              "stream": stream, "format": "json",
               "keep_alive": KEEP_ALIVE},
-        timeout=120,
+        timeout=120, stream=stream,
     )
-    response.raise_for_status()
-    raw = response.json()["message"]["content"]
-    history.append({"role": "assistant", "content": raw})
 
+
+def _handle(raw):
+    """Turn the model's JSON answer into what to say (running an action if needed)."""
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
@@ -72,6 +71,84 @@ def think(user_text):
         return result or "Sorry, I can't do that one."
     return data.get("reply", "Hmm, I'm not sure.")
 
+
+def think(user_text):
+    """Send what the user said to the model and return what to say back."""
+    history.append({"role": "user", "content": user_text})
+    response = _ask_model(stream=False)
+    response.raise_for_status()
+    raw = response.json()["message"]["content"]
+    history.append({"role": "assistant", "content": raw})
+    return _handle(raw)
+
+
+_ESCAPES = {"n": " ", "t": " ", '"': '"', "\\": "\\", "/": "/"}
+_SENTENCE_END = re.compile(r"[.!?](\s)")
+
+
+def think_stream(user_text, say):
+    """Like think(), but for normal answers it starts talking after the FIRST sentence.
+
+    The model writes its answer piece by piece. As soon as a whole sentence of
+    the "reply" is there, say(sentence) is called, while the rest is still being
+    written. Actions (open app, timer, ...) work exactly like think().
+
+    Returns (answer_text, already_spoken).
+    """
+    history.append({"role": "user", "content": user_text})
+    raw, buf, spoken = "", "", []
+    in_reply, reply_done, escaped = False, False, False
+
+    with _ask_model(stream=True) as response:
+        response.raise_for_status()
+        for line in response.iter_lines():
+            if not line:
+                continue
+            chunk = json.loads(line)
+            piece = chunk.get("message", {}).get("content", "")
+            raw += piece
+
+            new_text = ""
+            if not in_reply:
+                m = re.search(r'"reply"\s*:\s*"', raw)
+                if m and '"none"' in raw[:m.start()]:   # it's a normal answer, not an action
+                    in_reply = True
+                    new_text = raw[m.end():]
+            elif not reply_done:
+                new_text = piece
+
+            for ch in new_text:                      # read the reply text, character by character
+                if reply_done:
+                    break
+                if escaped:
+                    buf += _ESCAPES.get(ch, ch)
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    reply_done = True
+                else:
+                    buf += ch
+
+            while True:                              # say every finished sentence right away
+                m = _SENTENCE_END.search(buf)
+                if not m:
+                    break
+                sentence, buf = buf[:m.end()].strip(), buf[m.end():]
+                if sentence:
+                    spoken.append(sentence)
+                    say(sentence)
+
+            if chunk.get("done"):
+                break
+
+    history.append({"role": "assistant", "content": raw})
+    if in_reply:
+        if buf.strip():
+            spoken.append(buf.strip())
+            say(buf.strip())
+        return " ".join(spoken) or "Hmm, I'm not sure.", True
+    return _handle(raw), False
 
 if __name__ == "__main__":
     print(f"Type to {config.ASSISTANT_NAME} (Ctrl+C to quit)")

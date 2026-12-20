@@ -30,3 +30,7 @@ WHISPER_DEVICE = "auto"
 # e.g. "models/hey_nova.onnx". WAKE_PHRASE is just how it's written in messages.
 WAKE_WORD = "wakewords/hey_nova.onnx"
 WAKE_PHRASE = "Hey Nova"
+
+# Backup wake words that also work, for when the main one misses you.
+# Use [] to only listen for WAKE_WORD.
+EXTRA_WAKE_WORDS = ["hey_jarvis"]

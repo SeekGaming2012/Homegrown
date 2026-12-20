@@ -64,7 +64,8 @@ def load_best():
 def _transcribe(audio):
     # Hint words help Whisper spell names right (e.g. "FC 27" instead of "AC27")
     hints = getattr(config, "WHISPER_HINTS",
-                    f"{getattr(config, 'WAKE_PHRASE', 'Hey Jarvis')}, Spotify, Steam, FC 27, Phasmophobia")
+                    f"{getattr(config, 'WAKE_PHRASE', 'Hey Jarvis')}, open Claude, Spotify, Steam, Discord, "
+                    "Obsidian, Chrome, FC 27, Phasmophobia")
     segments, _ = _model.transcribe(audio, language="en", initial_prompt=hints,
                                     vad_filter=True)  # skip silent parts
     return " ".join(s.text for s in segments).strip()
