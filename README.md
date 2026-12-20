@@ -12,6 +12,7 @@ https://github.com/user-attachments/assets/3ce1812d-eb7a-459b-854a-74f783d613d4
 |---|---|
 | "Open Claude" / "Open Discord" / "Open Obsidian" | Opens any app from your Start menu, found automatically |
 | "Play Just Give Me a Reason by Pink" | Opens Spotify on the search results for that song |
+| "Play Just Give Me a Reason on YouTube" | Finds the song on YouTube and starts playing it in your browser (no account needed) |
 | "Play my music" | Opens Spotify and continues what you listened to last |
 | "Pause" / "Next song" / "Previous song" | Controls music (works with Spotify, YouTube and other players) |
 | "Turn it up" / "Turn it down" / "Mute" | Changes the Windows volume |
@@ -22,6 +23,8 @@ https://github.com/user-attachments/assets/3ce1812d-eb7a-459b-854a-74f783d613d4
 | "What time is it?" | Tells the time |
 | Any question, "tell me a story", "explain..." | Answers with the local AI model and starts talking after the first sentence |
 | "Hey Nova" (or F9) while it is talking, then "stop" | Interrupts it |
+| "Change your voice" / "Use Amy's voice" / "Which voices do you have?" | Switches between the voices you downloaded |
+| "Pirate mode" / "Commentator mode" / "Butler mode" / "Back to normal" | Changes how Nova talks |
 
 It can only run the actions listed in `actions.py`. The AI never runs its own commands on your PC.
 
@@ -41,6 +44,7 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `sounds.py` | Beeps and speech playback (also wakes up sleeping Bluetooth headphones) |
 | `tray.py` | The coloured icon next to the clock |
 | `hotkey.py` | The F9 key that works like the wake word |
+| `personality.py` | The personalities (how Nova talks). Add your own here |
 | `config.py` | Settings: model, mic, voice, wake word, hotkey, assistant name |
 | `assistant.py` | Simple version without a wake word (press Enter to talk) |
 
@@ -65,7 +69,7 @@ A small round icon next to the clock shows what Nova is doing:
 | Yellow | Thinking |
 | Blue | Talking |
 
-Right-click it to open the log or to quit Nova. If you don't see it, click the small arrow (^) next to the clock. To always show it: Taskbar settings, Other system tray icons, turn on Python.
+Right-click it to change the voice or personality, open the log or quit Nova. If you don't see it, click the small arrow (^) next to the clock. To always show it: Taskbar settings, Other system tray icons, turn on Python.
 
 ## Requirements
 
@@ -87,6 +91,8 @@ Right-click it to open the log or to quit Nova. If you don't see it, click the s
    ```
 4. Download a Piper voice from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/lessac/medium). You need both `en_US-lessac-medium.onnx` and `en_US-lessac-medium.onnx.json`. Put them in a folder called `models` inside the project folder.
 5. Open `config.py` and set `MODEL_NAME` to the name that `ollama list` shows.
+
+6. Optional: more voices (see "Voices and personalities" below).
 
 The models are not included in this repo because they are several gigabytes. The Whisper and wake word models download automatically the first time you run it.
 
@@ -147,6 +153,21 @@ GAMES = {
 
 The number is the game's Steam App ID. You can find it in the game's Steam store link (`store.steampowered.com/app/<number>/`), or in Steam by right-clicking the game, then Properties, then Updates.
 
+## Voices and personalities
+
+**Voices** (how Nova sounds). Every Piper voice in the `models` folder shows up automatically. Each voice needs two files: the `.onnx` and the `.onnx.json`. Some good ones from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices/tree/main/en) (about 63 MB each):
+
+| Voice | Sounds like | Files |
+|---|---|---|
+| Lessac | American woman (default) | `en_US/lessac/medium/` |
+| Amy | American woman | `en_US/amy/medium/` |
+| Ryan | American man | `en_US/ryan/medium/` |
+| Alan | British man | `en_GB/alan/medium/` |
+
+Switch by saying "change your voice" or "use Ryan's voice", or in the tray icon under Voice. Your choice is remembered in `voice.txt`.
+
+**Personalities** (how Nova talks): Normal, Football commentator, Pirate, Butler, Short and direct. Switch by saying for example "pirate mode", or in the tray icon under Personality. The facts stay correct, only the style changes. To add your own, add a line to `STYLES` in `personality.py`. Your choice is remembered in `personality.txt`.
+
 ## Your own wake word
 
 Homegrown comes with "Hey Nova" (`wakewords/hey_nova.onnx`), trained with the notebook below. In tests it caught about 6 out of 10 wake words and almost never woke up by accident. That is why "Hey Jarvis", which is built in and more reliable, also works as a backup by default (`EXTRA_WAKE_WORDS`).
@@ -190,6 +211,7 @@ If the file is missing or can't be loaded, Homegrown falls back to "Hey Jarvis" 
 - Timers and reminders are saved in `alarms.json` and survive a restart. If one went off while Nova was closed (less than 12 hours ago), it is said right after starting.
 - Interrupting while it talks works best with headphones. With speakers, the mic can hear Nova's own voice.
 - It can open apps, but not click or type inside them.
+- YouTube songs are the one feature that uses the internet: the search is sent to YouTube. Everything else stays on your PC.
 
 ## License
 
