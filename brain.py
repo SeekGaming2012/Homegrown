@@ -30,6 +30,20 @@ history = [{"role": "system", "content": SYSTEM_PROMPT}]
 # An action waiting for "yes" (e.g. closing a game). wake.py asks and runs it.
 pending_action = None
 
+# How many recent messages Nova remembers (you + Nova together).
+# Older ones are forgotten, so answers don't get slower the longer Nova runs.
+MAX_MESSAGES = getattr(config, "MAX_HISTORY_MESSAGES", 20)
+
+
+def _trim_history():
+    """Keep the instructions (first message) plus only the most recent messages."""
+    if len(history) > MAX_MESSAGES + 1:
+        del history[1:len(history) - MAX_MESSAGES]
+        # never start the kept part with Nova's answer - start with something you said
+        while len(history) > 1 and history[1]["role"] != "user":
+            del history[1]
+
+
 # Keep the model in the graphics card for 10 minutes after the last use,
 # then free the memory again (so games don't stutter).
 KEEP_ALIVE = "10m"
@@ -46,6 +60,7 @@ def warm_up():
 
 
 def _ask_model(stream):
+    _trim_history()
     return requests.post(
         config.OLLAMA_URL,
         json={"model": config.MODEL_NAME, "messages": history,
