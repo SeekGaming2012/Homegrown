@@ -224,6 +224,15 @@ class Running(CommandTest):
             wake.ears._record_until_quiet(stream)
         self.assertAlmostEqual(wake.ears.speech_ended, 100 - wake.ears.SILENCE_TO_STOP)
 
+    def test_recording_limit_counts_from_when_you_start_talking(self):
+        loud, quiet = [test_nova.np.full((1600, 1), v, dtype="float32") for v in (0.5, 0.0)]
+        for silence, seconds, talked in ((3, 23, True), (4.5, 24.5, True), (60, 5.1, False)):
+            stream = mock.Mock(read_available=0)
+            stream.read.side_effect = [(b, False) for b in [quiet] * int(silence * 10) + [loud] * 300]
+            audio, heard = wake.ears._record_until_quiet(stream)
+            self.assertEqual(heard, talked)
+            self.assertAlmostEqual(len(audio) / wake.ears.SAMPLE_RATE, seconds)
+
 
 class LoadingTheModel(CommandTest):
     def loads(self, game=None, gaming_mode=False):

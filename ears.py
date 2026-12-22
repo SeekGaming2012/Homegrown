@@ -3,6 +3,7 @@
 Test it on its own:  python ears.py
 """
 import glob
+import itertools
 import os
 import re
 import site
@@ -212,8 +213,8 @@ def _input_device(refresh=False):
             _cached_device = _auto_detect()
     return _cached_device
 
-MAX_SECONDS = 8          # never record longer than this
-WAIT_FOR_SPEECH = 4      # give up if you don't start talking within this time
+MAX_SECONDS = 20         # never record longer than this, counted from when you start talking
+WAIT_FOR_SPEECH = 5      # give up if you don't start talking within this time
 SILENCE_TO_STOP = 0.8    # stop this long after you stop talking
 
 # Things Whisper "hears" in silence or noise - treat them as nothing
@@ -251,7 +252,7 @@ def _record_until_quiet(stream=None, wait_for_speech=None):
     block = int(SAMPLE_RATE * 0.1)                 # 100 ms pieces
     chunks, noise, peak, heard, quiet = [], None, 0.0, False, 0
     if True:
-        for i in range(int(MAX_SECONDS / 0.1)):
+        for i in itertools.count():
             data, _ = stream.read(block)
             chunks.append(data.copy())
             rms = float(np.sqrt(np.mean(data ** 2)))
@@ -259,12 +260,12 @@ def _record_until_quiet(stream=None, wait_for_speech=None):
             peak = max(peak, rms)
             if not heard:
                 if rms > max(3 * noise, 0.004) and i >= 2:
-                    heard = True
+                    heard, started = True, i
                 elif i * 0.1 >= (wait_for_speech or WAIT_FOR_SPEECH):
                     break
             else:
                 quiet = quiet + 1 if rms < max(0.25 * peak, 2 * noise) else 0
-                if quiet * 0.1 >= SILENCE_TO_STOP:
+                if quiet * 0.1 >= SILENCE_TO_STOP or (i - started + 1) * 0.1 >= MAX_SECONDS:
                     break
     speech_ended = time.time() - quiet * 0.1
     audio = np.squeeze(np.concatenate(chunks))
