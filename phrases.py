@@ -32,6 +32,21 @@ def _fr_minutes(n):
     return "une minute" if n == 1 else f"{n} minutes"
 
 
+_UNITS = {"ro": {"hour": ("o oră", "ore"), "minute": ("un minut", "minute"), "second": ("o secundă", "secunde")},
+          "fr": {"hour": ("une heure", "heures"), "minute": ("une minute", "minutes"),
+                 "second": ("une seconde", "secondes")}}
+
+
+def _spans(text, lang):
+    """Translate lengths: "1 hour 5 minutes and 10 minutes" -> "o oră 5 minute și 10 minute"."""
+    def one(match):
+        n, (single, many) = int(match[1]), _UNITS[lang][match[2]]
+        if lang == "ro":
+            return _ro_count(n, single, many)
+        return single if n == 1 else f"{n} {many}"
+    return re.sub(r"(\d+) (hour|minute|second)s?", one, text).replace(" and ", {"ro": " și ", "fr": " et "}[lang])
+
+
 # (English pattern, {language: answer}). {0} is the part in brackets: an app name,
 # a song, a number... The first pattern that matches wins, so specific ones go first.
 PHRASES = [
@@ -91,6 +106,37 @@ PHRASES = [
     (r"Okay, I'll remind you at (\d+:\d+)\.",
                                 {"ro": "Bine, îți amintesc la ora {0}.",
                                  "fr": "D'accord, je te le rappelle à {0}."}),
+    (r"You have no timers\.",   {"ro": "Nu ai niciun cronometru.",
+                                 "fr": "Tu n'as aucun minuteur."}),
+    (r"You have no reminders\.", {"ro": "Nu ai niciun memento.",
+                                  "fr": "Tu n'as aucun rappel."}),
+    (r"You have no timers or reminders\.",
+                                {"ro": "Nu ai niciun cronometru sau memento.",
+                                 "fr": "Tu n'as aucun minuteur ni rappel."}),
+    (r"I couldn't find that timer\.", {"ro": "Nu am găsit cronometrul ăsta.",
+                                       "fr": "Je n'ai pas trouvé ce minuteur."}),
+    (r"I couldn't find that reminder\.", {"ro": "Nu am găsit mementoul ăsta.",
+                                          "fr": "Je n'ai pas trouvé ce rappel."}),
+    (r"I couldn't find that timer or reminder\.",
+                                {"ro": "Nu am găsit cronometrul sau mementoul ăsta.",
+                                 "fr": "Je n'ai pas trouvé ce minuteur ou ce rappel."}),
+    (r"There is more than one, so I didn't cancel anything\.",
+                                {"ro": "Sunt mai multe, așa că nu am anulat nimic.",
+                                 "fr": "Il y en a plusieurs, alors je n'ai rien annulé."}),
+    (r"Timer for (.+): (.+) left\.",
+                                {"ro": lambda n, left: f"Cronometrul de {_spans(n, 'ro')} mai are {_spans(left, 'ro')}.",
+                                 "fr": lambda n, left: f"Minuteur {'d' + chr(39) if _spans(n, 'fr')[0] == 'u' else 'de '}{_spans(n, 'fr')} : il reste {_spans(left, 'fr')}."}),
+    (r"Reminder, (.+): (.+) left\.",
+                                {"ro": lambda text, left: f"Memento, {text}: peste {_spans(left, 'ro')}.",
+                                 "fr": lambda text, left: f"Rappel, {text} : dans {_spans(left, 'fr')}."}),
+    (r"Cancelled (\d+) timers?: (.+)\.",
+                                {"ro": lambda n, which: f"Am anulat {_ro_count(n, 'un cronometru', 'cronometre')}: "
+                                                        f"{_spans(which, 'ro')}.",
+                                 "fr": lambda n, which: f"J'ai annulé {n} minuteur{'s' if int(n) > 1 else ''} : "
+                                                        f"{_spans(which, 'fr')}."}),
+    (r"Cancelled (\d+) reminders?: (.+)\.",
+                                {"ro": lambda n, which: f"Am anulat {_ro_count(n, 'un memento', 'mementouri')}: {which}.",
+                                 "fr": lambda n, which: f"J'ai annulé {n} rappel{'s' if int(n) > 1 else ''} : {which}."}),
     (r"It's (\d+:\d+)\.",       {"ro": "Este ora {0}.",
                                  "fr": "Il est {0}."}),
     (r"What should I write down\?", {"ro": "Ce să notez?",

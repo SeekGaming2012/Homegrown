@@ -11,6 +11,7 @@ import requests
 
 import actions
 import clipboard
+import commands
 import config
 import gamehelp
 import gaming
@@ -31,6 +32,13 @@ Always reply with JSON only, in one of these two shapes:
 {{"action": "set_reminder", "minutes": <number>, "text": "<what to remind about>"}}
 {{"action": "set_reminder", "at": "<HH:MM, 24-hour clock>", "text": "<what to remind about>"}}
 Use set_reminder when the user wants to be reminded of something (a timer only beeps).
+{{"action": "list_alarms", "kind": "<timer or reminder>"}}
+Use list_alarms when the user asks which timers or reminders are set, or how much time is left.
+{{"action": "cancel_alarm", "kind": "<timer or reminder>", "minutes": <length of the timer>}}
+{{"action": "cancel_alarm", "kind": "reminder", "text": "<words from the reminder, exactly as it was set>"}}
+{{"action": "cancel_alarm", "kind": "<timer or reminder>", "all": true}}
+Use cancel_alarm to cancel, stop or delete timers or reminders. Leave out "minutes", "text" and "all" if the
+user didn't say which one. Use "all" only when the user clearly wants all of them gone.
 {{"action": "play_song", "query": "<song name and artist, as the user said it>"}}
 {{"action": "open_app", "app": "<app name as the user said it>"}}
 Use open_app for any program that has no dedicated action in the list (for example Claude, Discord, Chrome, VS Code).
@@ -56,6 +64,7 @@ Use use_clipboard when the user talks about text they copied: "what I copied", "
 Use these for "gaming mode" / "mod gaming" / "mode jeu". Gaming mode is not a personality.
 {{"action": "none", "reply": "<your spoken answer>"}}
 Never invent an action that is not in the list.
+Your earlier actions can have a "result": what was said to the user. Use it for follow-up questions, never write it.
 Each user message starts with the language it was spoken in and the date and time it was said,
 like [Romanian, Monday 05 January 2026, 14:05]. Write "reply" in that language. Answer questions
 about the day or the date from it with "none" (tell_time only says the time). Don't mention it otherwise. JSON keys, action names and app names always stay in English."""
@@ -155,8 +164,12 @@ def _handle(raw):
             return "Looking at the screen isn't available in gaming mode."
         print("(looking at the screen)")
         return _Ready(screen.look(data.get("query"), language.name(_lang)))
+    if action == "cancel_alarm" and not commands.says_all(history[-2]["content"]):
+        data.pop("all", None)                # the model sometimes adds it for "cancel the timer"
     if action != "none":
         result = actions.run(action, data.get("minutes"), data.get("query") or data.get("app"), data)
+        if isinstance(result, list):         # several sentences: each has its own ready translation
+            return _Ready(" ".join(translate(s, _lang) for s in result))
         return result or "Sorry, I can't do that one."
     return data.get("reply", "Hmm, I'm not sure.")
 
@@ -183,19 +196,56 @@ def translate(text, lang):
         return text
 
 
+def _act(raw, lang):
+    """Do what raw (the JSON answer) says, and return what to say. For an action, the last message in the
+    history also gets that as its "result", so follow-up questions make sense."""
+    answer = translate(_handle(raw), lang)
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return answer
+    if isinstance(data, dict) and data.get("action", "none") != "none":
+        # cut off: a translated clipboard would push everything else out of the model's memory
+        history[-1]["content"] = json.dumps({**data, "result": answer[:300]}, ensure_ascii=False)
+    return answer
+
+
+was_instant = False     # did the last command run without the model? (for the log)
+
+
+def _instant(user_text, lang):
+    """Run a clear, simple command without the model (see commands.py). None = ask the model.
+    The model sees it in the history as its own action, so "and what did I ask?" still works."""
+    global was_instant
+    data = commands.match(user_text)
+    was_instant = data is not None
+    if not was_instant:
+        return None
+    raw = json.dumps(data, ensure_ascii=False)
+    history.append({"role": "user", "content": _tagged(user_text, lang)})
+    history.append({"role": "assistant", "content": raw})
+    try:
+        answer = _act(raw, lang)
+    except Exception:
+        del history[-2:]                     # it didn't happen
+        raise
+    _trim_history()
+    return answer
+
+
 def think(user_text, lang="en"):
     """Send what the user said to the model and return what to say back."""
     global _lang
     _lang = lang
-    command = gaming.command(user_text)
-    if command:
-        return gaming_mode(command == "on", user_text, lang)
+    answer = _instant(user_text, lang)
+    if answer is not None:
+        return answer
     history.append({"role": "user", "content": _tagged(user_text, lang)})
     response = _ask_model(stream=False, extra=gamehelp.notes_for(user_text))
     response.raise_for_status()
     raw = response.json()["message"]["content"]
     history.append({"role": "assistant", "content": raw})
-    return translate(_handle(raw), lang)
+    return _act(raw, lang)
 
 
 _ESCAPES = {"n": " ", "t": " ", '"': '"', "\\": "\\", "/": "/"}
@@ -213,9 +263,9 @@ def think_stream(user_text, say, lang="en"):
     """
     global _lang
     _lang = lang
-    command = gaming.command(user_text)
-    if command:
-        return gaming_mode(command == "on", user_text, lang), False
+    answer = _instant(user_text, lang)
+    if answer is not None:
+        return answer, False
     history.append({"role": "user", "content": _tagged(user_text, lang)})
     raw, buf, spoken = "", "", []
     in_reply, reply_done, escaped = False, False, False
@@ -269,7 +319,7 @@ def think_stream(user_text, say, lang="en"):
             spoken.append(buf.strip())
             say(buf.strip())
         return " ".join(spoken) or "Hmm, I'm not sure.", True
-    return translate(_handle(raw), lang), False
+    return _act(raw, lang), False
 
 if __name__ == "__main__":
     print(f"Type to {config.ASSISTANT_NAME} (Ctrl+C to quit)")

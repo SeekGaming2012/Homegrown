@@ -3,6 +3,9 @@
 "auto" (default): Nova hears which language you speak and answers in it.
 Or lock it to one language in the tray icon menu. The choice is kept in language.txt.
 """
+import re
+import unicodedata
+
 import config
 
 LANGUAGES = {"en": "English", "ro": "Romanian", "fr": "French"}   # what Nova supports
@@ -13,6 +16,13 @@ HINTS = {"ro": "Salut, Nova. Deschide Spotify. Spune-mi o glumă. Pune o melodie
                "Setează un cronometru de cinci minute. Cât e ceasul? Mulțumesc! Oprește modul gaming.",
          "fr": "Salut, Nova. Ouvre Spotify. Raconte-moi une blague. Mets une chanson sur YouTube. "
                "Règle un minuteur de cinq minutes. Quelle heure est-il ? Merci ! Arrête le mode jeu."}
+
+
+def plain(text):
+    """Only lowercase words without accents: "Oprește, te rog!" -> "opreste te rog"."""
+    text = unicodedata.normalize("NFD", text.lower())
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    return " ".join(re.findall(r"[a-z0-9]+", text))
 
 
 def setting():

@@ -17,6 +17,8 @@ https://github.com/user-attachments/assets/3ce1812d-eb7a-459b-854a-74f783d613d4
 | "Pause" / "Next song" / "Previous song" | Controls music (works with Spotify, YouTube and other players) |
 | "Turn it up" / "Turn it down" / "Mute" | Changes the Windows volume |
 | "Set a timer for 10 minutes" | Beeps when the time is up |
+| "What timers do I have?" / "How long is left on my timer?" / "What reminders do I have?" | Lists them with the time left |
+| "Cancel the 10 minute timer" / "Cancel the reminder about pills" / "Cancel all timers" | Cancels them and says which ones |
 | "Remind me in 20 minutes to take out the trash" / "Remind me at 17:30 to call grandma" | Beeps and says the reminder out loud |
 | "Open FC 27" / "Open Phasmophobia" | Launches the game through Steam |
 | "Close FC 27" | Asks "are you sure?" first. Say yes and it closes the game (unsaved progress is lost) |
@@ -45,6 +47,7 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `wake.py` | The main program. Waits for "Hey Nova", then handles your command |
 | `ears.py` | Records your mic until you stop talking and turns speech into text |
 | `brain.py` | Sends the text to the local model, which answers or picks an action |
+| `commands.py` | Recognises simple commands, so they run instantly without the AI model |
 | `actions.py` | The list of things it is allowed to do on your PC, including your games |
 | `mouth.py` | Turns the answer into speech and plays it |
 | `sounds.py` | Beeps and speech playback (also wakes up sleeping Bluetooth headphones) |
@@ -233,6 +236,18 @@ Included:
 
 To add a game, make a new `.md` file in `gamehelp` with a `names:` line and your notes. Keep it under about 12,000 characters.
 
+## Instant commands
+
+Clear, simple commands run without the AI model, so they are fast and also work when Ollama is off: pause, play, next, previous, volume, mute, the time, "open <app>", gaming mode, and listing or cancelling timers and reminders. They work in English, Romanian and French.
+
+The whole sentence has to be the command (a "please" is fine). "Pause the music" is instant, but "pause the music in ten minutes" goes to the AI model. "Open <app>" is instant when you say the app's exact Start menu name, one of the short names in `actions.py`, or a game from `GAMES`.
+
+The log shows how long each command took, counted from when you stopped talking: `(end of speech to action: 1.2s, instant)`. That includes the 0.8 seconds of silence Nova waits for to know that you're done.
+
+"Pause" and "play" press the same media key, just like "mute" and "unmute". So "pause" when nothing is playing can start the music.
+
+If several timers or reminders match, Nova lists them and cancels nothing. "Cancel all timers" doesn't ask "are you sure?" and leaves your reminders alone.
+
 ## Gaming mode
 
 Say "gaming mode" and Nova moves to the processor, so the graphics card is free for your game. It uses a small AI model and a small Whisper, unloads the big ones, and opens Discord. "Gaming mode for Phasmophobia" also starts the game, if it is in `GAMES` in `actions.py`. Say "gaming mode off" or "stop gaming mode" to go back. That does not close the game or Discord.
@@ -301,7 +316,7 @@ If the file is missing or can't be loaded, Homegrown falls back to "Hey Jarvis" 
 - **It misunderstands words.** Bluetooth mics are the most common cause. A wired mic helps a lot. For Romanian and French, use `WHISPER_SIZE = "large-v3-turbo"`.
 - **You don't hear the first beep on Bluetooth headphones.** Headphones go to sleep when nothing plays. Homegrown plays a moment of inaudible sound first to wake them up. If you still miss it, raise `WAKE_UP_SILENCE` in `sounds.py`.
 - **Answers get slower over time.** They shouldn't: Nova only remembers the last 20 messages.
-- **The first answer is slow.** The model has to load into your graphics card first. After that it stays loaded for 2 minutes.
+- **The first answer is slow.** The model has to load into your graphics card first. Nova starts loading it at the beep, while you talk. After that it stays loaded for 2 minutes. In gaming mode, or while a game from `GAMES` is running, it only loads when a sentence needs it, so the first question takes a bit longer then. Instant commands never wait for it.
 - **The tray menu opens behind the hidden icons window.** Drag Nova's icon out of the ^ area onto the taskbar, or turn on Python under Taskbar settings, Other system tray icons.
 - **Whisper runs on the CPU.** The log says which one it uses. To use an NVIDIA graphics card, install the extra NVIDIA files: `pip install nvidia-cublas-cu12 nvidia-cudnn-cu12`. Without them it still works, just slower.
 
@@ -313,7 +328,7 @@ If the file is missing or can't be loaded, Homegrown falls back to "Hey Jarvis" 
 - Interrupting while it talks works best with headphones. With speakers, the mic can hear Nova's own voice.
 - It can open apps, but not click or type inside them. It can read your screen, but not control it.
 - Romanian and French work, but not as well as English. The Romanian voice sounds a bit robotic, and a 12B model makes small grammar mistakes in Romanian. Very short commands can be detected as the wrong language.
-- The first command after Nova has been idle for 2 minutes is slow (10 to 20 seconds), because the AI model has to load into the graphics card again. It unloads so your games get the VRAM back.
+- The first question after Nova has been idle for 2 minutes is slow (10 to 20 seconds), because the AI model has to load into the graphics card again. It unloads so your games get the VRAM back. Instant commands are not affected.
 - YouTube songs are the one feature that uses the internet: the search is sent to YouTube. Everything else stays on your PC.
 
 ## License

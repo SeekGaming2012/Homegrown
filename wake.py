@@ -221,6 +221,13 @@ def _think_and_talk(heard):
         t.join()                 # wait until everything has been said
 
 
+def _warm_up():
+    """Load the model while you talk, unless you're playing: then only a sentence that needs it loads it.
+    Runs in its own thread, so looking for the game never delays the beep or the recording."""
+    if not gaming.on and not actions.running_game():
+        brain.warm_up()
+
+
 def handle_command(stream):
     """Beep, record the command from the SAME open mic, answer.
 
@@ -229,7 +236,7 @@ def handle_command(stream):
     """
     tray.set_state("listening")
     sounds.beep((880, 150))          # high beep = I'm listening
-    threading.Thread(target=brain.warm_up, daemon=True).start()  # load the model while you talk
+    threading.Thread(target=_warm_up, daemon=True).start()
     first = True
     while True:
         brain.pending_action = None      # an "are you sure?" that was interrupted or failed is cancelled
@@ -253,6 +260,8 @@ def handle_command(stream):
             print(f"(model answered after {time.time() - asked:.1f}s)")
             print(f"{config.ASSISTANT_NAME}:", answer)
             if not already_spoken:               # actions: say the result now
+                print(f"(end of speech to action: {time.time() - ears.speech_ended:.1f}s, "
+                      f"{'instant' if brain.was_instant else 'model'})")
                 tray.set_state("talking")
                 speak(answer, ears.last_language)
         if mouth.STOP.is_set():              # you said the wake word while it talked

@@ -233,6 +233,9 @@ def _flush(stream):
         stream.read(n)
 
 
+speech_ended = 0.0      # when you stopped talking (time.time()), for the log
+
+
 def _record_until_quiet(stream=None, wait_for_speech=None):
     """Record until you stop talking (instead of always waiting a fixed time).
 
@@ -243,6 +246,7 @@ def _record_until_quiet(stream=None, wait_for_speech=None):
         with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32",
                             device=_input_device()) as own:
             return _record_until_quiet(own, wait_for_speech)
+    global speech_ended
     _flush(stream)
     block = int(SAMPLE_RATE * 0.1)                 # 100 ms pieces
     chunks, noise, peak, heard, quiet = [], None, 0.0, False, 0
@@ -262,6 +266,7 @@ def _record_until_quiet(stream=None, wait_for_speech=None):
                 quiet = quiet + 1 if rms < max(0.25 * peak, 2 * noise) else 0
                 if quiet * 0.1 >= SILENCE_TO_STOP:
                     break
+    speech_ended = time.time() - quiet * 0.1
     audio = np.squeeze(np.concatenate(chunks))
     print(f"(recorded {len(audio)/SAMPLE_RATE:.1f}s, speech heard: {heard}, "
           f"loudest {peak:.3f}, background {noise or 0:.4f})")

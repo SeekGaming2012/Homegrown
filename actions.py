@@ -16,6 +16,7 @@ import time
 import urllib.parse
 import winsound
 
+import language
 import sounds
 
 
@@ -263,6 +264,8 @@ def _schedule(alarm):
 
 
 def _ring(alarm):
+    if alarm not in _alarms:                 # cancelled while another one was ringing
+        return
     try:
         if alarm["kind"] == "timer":
             _timer_done(alarm.get("minutes"))
@@ -273,7 +276,8 @@ def _ring(alarm):
         alarm["due"] = time.time() + 60
         return
     with _alarms_lock:                       # you heard it: now it can go
-        _alarms.remove(alarm)
+        if alarm in _alarms:                 # not cancelled while it was ringing
+            _alarms.remove(alarm)
         _save_list(ALARMS_FILE, [a for a in _load_list(ALARMS_FILE) if a.get("id") != alarm.get("id")])
 
 
@@ -375,6 +379,83 @@ def set_reminder(data=None):
     _schedule({"id": _new_id(), "kind": "reminder", "text": text, "lang": brain._lang,
                "due": time.time() + seconds})
     return f"Okay, I'll remind you {when}."
+
+
+# ---- List and cancel timers and reminders ----
+def _span(seconds):
+    """How long, in words: "1 hour 5 minutes". Seconds are only named under 5 minutes."""
+    seconds = max(1, round(seconds))
+    if seconds >= 300:
+        seconds = round(seconds / 60) * 60
+    parts = ((seconds // 3600, "hour"), (seconds // 60 % 60, "minute"), (seconds % 60, "second"))
+    return " ".join(f"{n} {unit}" + ("" if n == 1 else "s") for n, unit in parts if n)
+
+
+def _kind(data):
+    """ "timer", "reminder" or None (both). The model sometimes writes "timers"."""
+    kind = str(data.get("kind")).lower().rstrip("s")
+    return kind if kind in ("timer", "reminder") else None
+
+
+def find_alarms(data):
+    """The timers and reminders that are meant, first one to go off first. data may have
+    "kind" ("timer"/"reminder"), "minutes" (a timer's length) and "text" (words from a reminder)."""
+    found = sorted(_alarms, key=lambda a: a["due"])
+    if _kind(data):
+        found = [a for a in found if a["kind"] == _kind(data)]
+    if data.get("minutes") not in (None, ""):
+        try:
+            minutes = float(data["minutes"])
+        except (TypeError, ValueError):
+            return []
+        found = [a for a in found if abs(a.get("minutes", -1) - minutes) < 0.01]
+    if data.get("text"):
+        words = set(language.plain(str(data["text"])).split())
+        found = [a for a in found if words and words <= set(language.plain(a.get("text", "")).split())]
+    return found
+
+
+def _no_alarms(data):
+    """What to say when find_alarms() found nothing."""
+    kind = _kind(data)
+    if find_alarms({"kind": kind}):               # there are some, just not this one
+        return [f"I couldn't find that {kind or 'timer or reminder'}."]
+    return [f"You have no {kind + 's' if kind else 'timers or reminders'}."]
+
+
+def _time_left(alarms):
+    now = time.time()
+    return [(f"Timer for {_span(a['minutes'] * 60)}" if a["kind"] == "timer" else f"Reminder, {a['text']}")
+            + f": {_span(a['due'] - now)} left." for a in alarms]
+
+
+def list_alarms(data=None):
+    """Every timer and reminder that is meant, with the time left. Returns the sentences to say."""
+    found = find_alarms(data or {})
+    return _time_left(found) if found else _no_alarms(data or {})
+
+
+def cancel_alarm(data=None):
+    """Cancel one, or all with data["all"]. If it isn't clear which one, cancel nothing."""
+    data = data or {}
+    with _alarms_lock:
+        found = find_alarms(data)
+        if not found:
+            return _no_alarms(data)
+        if len(found) > 1 and data.get("all") is not True:
+            return ["There is more than one, so I didn't cancel anything."] + _time_left(found)
+        ids = {a["id"] for a in found}
+        _save_list(ALARMS_FILE, [a for a in _load_list(ALARMS_FILE) if a.get("id") not in ids])
+        _alarms[:] = [a for a in _alarms if a["id"] not in ids]
+    timers = [_span(a["minutes"] * 60) for a in found if a["kind"] == "timer"]
+    texts = [a["text"] for a in found if a["kind"] == "reminder"]
+    said = []
+    if timers:
+        listed = " and ".join(filter(None, [", ".join(timers[:-1]), timers[-1]]))
+        said.append(f"Cancelled {len(timers)} timer{'s' if len(timers) > 1 else ''}: {listed}.")
+    if texts:
+        said.append(f"Cancelled {len(texts)} reminder{'s' if len(texts) > 1 else ''}: {', '.join(texts)}.")
+    return said
 
 
 # ---- Voices ----
@@ -494,6 +575,8 @@ ACTIONS = {
     "mute": mute,
     "set_timer": set_timer,
     "set_reminder": set_reminder,
+    "list_alarms": list_alarms,
+    "cancel_alarm": cancel_alarm,
     "add_note": add_note,
     "read_notes": read_notes,
     "delete_notes": delete_notes,
@@ -617,7 +700,7 @@ def run(name, minutes=None, query=None, data=None):
     func = ACTIONS.get(name)
     if func is None:
         return None  # unknown action -> do nothing
-    if name == "set_reminder":
+    if name in ("set_reminder", "list_alarms", "cancel_alarm"):
         return func(data)
     if name == "set_timer":
         return func(minutes)

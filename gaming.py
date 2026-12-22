@@ -6,12 +6,12 @@ The settings are in config.py (GAMING_...). After a restart it is always off.
 """
 import re
 import threading
-import unicodedata
 
 import requests
 
 import actions
 import config
+import language
 
 on = False
 
@@ -133,7 +133,7 @@ def switch_off():
 
 # ---- Recognising the command without the AI model ----
 # The small model sometimes forgot the "off", and this also works when Ollama is down.
-# Written without accents, because command() removes them.
+# Written without accents, because language.plain() removes them.
 _MODE = r"\b(gamm?ing mode|game mode|mod(ul)? (de )?(gaming|joc|jocuri)|mode (de )?(gaming|jeux?))\b"
 _OFF_WORDS = set("off stop disable deactivate end exit quit leave "
                  "opreste oprit opri dezactiveaza dezactivat inchide iesi "
@@ -149,9 +149,7 @@ _OTHER_WORDS = set("open up of i said on turn start enable activate switch to pl
 def command(text):
     """ "on" or "off" for a clear "gaming mode" command (English, Romanian, French), or
     None for anything else: then the AI model decides, like for any other sentence."""
-    plain = unicodedata.normalize("NFD", text.lower())
-    plain = "".join(c for c in plain if not unicodedata.combining(c))
-    plain = " ".join(re.findall(r"[a-z0-9]+", plain))
+    plain = language.plain(text)
     rest, found = re.subn(_MODE, " ", plain)
     games = {w for g in actions.GAMES for w in g.split("_") + [g.replace("_", "")]}
     words = set(rest.split())
