@@ -25,6 +25,7 @@ https://github.com/user-attachments/assets/3ce1812d-eb7a-459b-854a-74f783d613d4
 | "Hey Nova" (or F9) while it is talking, then "stop" | Interrupts it |
 | "Change your voice" / "Use Amy's voice" / "Which voices do you have?" | Switches between the voices you downloaded |
 | "Pirate mode" / "Commentator mode" / "Butler mode" / "Back to normal" | Changes how Nova talks |
+| "Gaming mode" / "Gaming mode for Phasmophobia" / "Gaming mode off" | Keeps the graphics card free for your game (see "Gaming mode") |
 | "Deschide Spotify" / "Ouvre Spotify" | Speaks Romanian and French too: answers in the language you use |
 | "Note that I need to buy milk" / "Read my notes" / "Delete the note about milk" | Keeps notes for you, saved on your PC |
 | "In Phasmophobia, which ghost has orbs, spirit box and D.O.T.S.?" | Answers game questions from your own notes files (see "Game helper") |
@@ -53,10 +54,10 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `language.py` | Which languages Nova speaks, and the automatic language detection |
 | `phrases.py` | Nova's short confirmations written out in Romanian and French, so they are said instantly |
 | `gamehelp.py` + `gamehelp/` | The game helper and one notes file per game |
+| `gaming.py` | Gaming mode, and which AI model every request uses |
 | `screen.py` | Takes a screenshot when you ask about your screen |
 | `clipboard.py` | Reads the text you copied and puts the answer back |
 | `config.py` | Settings: model, mic, voice, wake word, hotkey, assistant name |
-| `assistant.py` | Simple version without a wake word (press Enter to talk) |
 
 ## Sounds
 
@@ -79,7 +80,7 @@ A small round icon next to the clock shows what Nova is doing:
 | Yellow | Thinking |
 | Blue | Talking |
 
-Right-click it to change the voice, personality or language, open the log or quit Nova. If you don't see it, click the small arrow (^) next to the clock. To always show it: Taskbar settings, Other system tray icons, turn on Python.
+Right-click it to change the voice, personality or language, switch gaming mode, open the log or quit Nova. If you don't see it, click the small arrow (^) next to the clock. To always show it: Taskbar settings, Other system tray icons, turn on Python.
 
 ## Requirements
 
@@ -167,6 +168,11 @@ python mouth.py    # check that you hear it talk
 | `FOLLOW_UP_SECONDS` | After an answer, keep listening this many seconds without the wake word. `0` (default) = only after "Hey Nova" |
 | `CONTEXT_SIZE` | How much text the AI model keeps in mind (default `8192`). Bigger uses more VRAM and is slower |
 | `WHISPER_DEVICE` | `"auto"` uses the graphics card if it works, otherwise the CPU. Or force `"gpu"` / `"cpu"` |
+| `GAMING_MODEL` | The small Ollama model for gaming mode (default `"gemma4:e2b"`) |
+| `GAMING_CPU_THREADS` | How many processor threads gaming mode may use (default `4`) |
+| `GAMING_WHISPER_SIZE` | Whisper size in gaming mode (default `"small"`) |
+| `GAMING_OPEN_DISCORD` | `True` opens Discord when gaming mode starts |
+| `GAMING_VOLUME` | Windows volume when gaming mode starts, `0` to `100`. `None` (default) = don't change it |
 | `WAKE_WORD` | `"wakewords/hey_nova.onnx"` (default, included), `"hey_jarvis"` (built in), or your own trained model |
 | `WAKE_PHRASE` | How the wake word is written in messages, like `"Hey Nova"` |
 | `EXTRA_WAKE_WORDS` | Backup wake words that also work, default `["hey_jarvis"]`. `[]` turns them off |
@@ -205,7 +211,7 @@ Switch by saying "change your voice" or "use Ryan's voice", or in the tray icon 
 
 ## Notes, screen and clipboard
 
-**Notes.** "Note that...", "read my notes", "delete the last note", "delete all my notes". They are saved in `notes.json` on your PC (never uploaded to GitHub) and survive a restart.
+**Notes.** "Note that...", "read my notes", "delete the last note", "delete all my notes". They are saved in `notes.json` on your PC (never uploaded to GitHub) and survive a restart. After "delete all my notes", the old ones are still in `notes.old.json`, in case Nova misunderstood you.
 
 **Screen.** "What's on my screen?", "what does this error say?", "translate this page". Nova takes one screenshot, only when you ask, and sends it to your local model. It is not saved. This needs a model that can see images: run `ollama show <your model>` and look for `vision` under Capabilities (`gemma4:12b` has it). Small text is sometimes misread, and games in exclusive fullscreen can give a black screenshot (borderless windowed works).
 
@@ -226,6 +232,24 @@ Included:
 - `fc_27.md`: an empty starter. Add your own tips.
 
 To add a game, make a new `.md` file in `gamehelp` with a `names:` line and your notes. Keep it under about 12,000 characters.
+
+## Gaming mode
+
+Say "gaming mode" and Nova moves to the processor, so the graphics card is free for your game. It uses a small AI model and a small Whisper, unloads the big ones, and opens Discord. "Gaming mode for Phasmophobia" also starts the game, if it is in `GAMES` in `actions.py`. Say "gaming mode off" or "stop gaming mode" to go back. That does not close the game or Discord.
+
+It also works in Romanian ("modul gaming", "oprește modul gaming") and French ("mode jeu", "arrête le mode jeu"), and in the tray menu, where a tick shows that it is on. After a restart it is always off.
+
+Download the small model first:
+
+```
+ollama pull gemma4:e2b
+```
+
+To use another one, change `GAMING_MODEL` in `config.py`. If it can't see images, questions about your screen don't work in gaming mode.
+
+**Check it:** ask Nova something in gaming mode, then run `ollama ps` in PowerShell. It should show only the small model, with `100% CPU`.
+
+The small model makes more mistakes than the big one, especially with game questions. Whisper `small` also understands Romanian and French less well. If a step fails, Nova says which one and keeps using what still works.
 
 ## Languages
 
@@ -277,7 +301,7 @@ If the file is missing or can't be loaded, Homegrown falls back to "Hey Jarvis" 
 - **It misunderstands words.** Bluetooth mics are the most common cause. A wired mic helps a lot. For Romanian and French, use `WHISPER_SIZE = "large-v3-turbo"`.
 - **You don't hear the first beep on Bluetooth headphones.** Headphones go to sleep when nothing plays. Homegrown plays a moment of inaudible sound first to wake them up. If you still miss it, raise `WAKE_UP_SILENCE` in `sounds.py`.
 - **Answers get slower over time.** They shouldn't: Nova only remembers the last 20 messages.
-- **The first answer is slow.** The model has to load into your graphics card first. After that it stays loaded for 10 minutes.
+- **The first answer is slow.** The model has to load into your graphics card first. After that it stays loaded for 2 minutes.
 - **The tray menu opens behind the hidden icons window.** Drag Nova's icon out of the ^ area onto the taskbar, or turn on Python under Taskbar settings, Other system tray icons.
 - **Whisper runs on the CPU.** The log says which one it uses. To use an NVIDIA graphics card, install the extra NVIDIA files: `pip install nvidia-cublas-cu12 nvidia-cudnn-cu12`. Without them it still works, just slower.
 
@@ -285,11 +309,11 @@ If the file is missing or can't be loaded, Homegrown falls back to "Hey Jarvis" 
 
 - "Hey Nova" misses more often than "Hey Jarvis". "Hey Jarvis" and F9 always work as a backup.
 - Without Spotify Premium it cannot start a specific song by itself. It opens the search results and you click play.
-- Timers and reminders are saved in `alarms.json` and survive a restart. If one went off while Nova was closed (less than 12 hours ago), it is said right after starting.
+- Timers and reminders are saved in `alarms.json` and survive a restart. If one went off while Nova was closed (less than 12 hours ago), it is said right after starting. If one goes off while the PC sleeps, it is said when the PC wakes up.
 - Interrupting while it talks works best with headphones. With speakers, the mic can hear Nova's own voice.
 - It can open apps, but not click or type inside them. It can read your screen, but not control it.
 - Romanian and French work, but not as well as English. The Romanian voice sounds a bit robotic, and a 12B model makes small grammar mistakes in Romanian. Very short commands can be detected as the wrong language.
-- The first command after Nova has been idle for 10 minutes is slow (10 to 20 seconds), because the AI model has to load into the graphics card again. It unloads so your games get the VRAM back.
+- The first command after Nova has been idle for 2 minutes is slow (10 to 20 seconds), because the AI model has to load into the graphics card again. It unloads so your games get the VRAM back.
 - YouTube songs are the one feature that uses the internet: the search is sent to YouTube. Everything else stays on your PC.
 
 ## License

@@ -14,7 +14,7 @@ venv/
 # ...except small wake word models, which belong in the repo
 !wakewords/*.onnx
 # Your personal timers and reminders
-alarms.json
+alarms.json*
 # Which voice you picked
 voice.txt
 # Which personality you picked
@@ -22,4 +22,8 @@ personality.txt
 # Which language you picked
 language.txt
 # Your notes
-notes.json
+notes.json*
+notes.old.json
+# Secrets
+.env
+.env.*

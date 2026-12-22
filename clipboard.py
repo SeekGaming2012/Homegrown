@@ -10,6 +10,7 @@ from ctypes import wintypes
 import requests
 
 import config
+import gaming
 
 MAX_CHARS = 8000        # longer text is cut so it (and a translation of it) fits in the model's memory (~3 pages)
 CF_UNICODETEXT = 13
@@ -63,7 +64,7 @@ def set_text(text):
         _user32.CloseClipboard()
 
 
-def ask(task, language_name="English", options=None, keep_alive="10m"):
+def ask(task, language_name="English"):
     """Do the task (summarise, translate, explain...) with the copied text."""
     text = get_text().strip()
     if not text:
@@ -80,8 +81,7 @@ def ask(task, language_name="English", options=None, keep_alive="10m"):
               "then give the full translation and nothing else.")
     try:
         r = requests.post(config.OLLAMA_URL, timeout=180, json={
-            "model": config.MODEL_NAME, "stream": False, "think": False,
-            "keep_alive": keep_alive, "options": options or {},
+            **gaming.llm(), "stream": False, "think": False,
             "messages": [{"role": "user", "content": prompt}]})
         r.raise_for_status()
         answer = r.json()["message"]["content"].strip()

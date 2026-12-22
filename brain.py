@@ -2,6 +2,7 @@
 
 Test it on its own:  python brain.py
 """
+import datetime
 import json
 import re
 import time
@@ -12,6 +13,7 @@ import actions
 import clipboard
 import config
 import gamehelp
+import gaming
 import language
 import personality
 import phrases
@@ -21,7 +23,8 @@ SYSTEM_PROMPT = f"""You are {config.ASSISTANT_NAME}, a friendly voice assistant 
 Besides doing actions, you can chat, answer questions, explain things and tell stories or jokes.
 Keep normal answers short (1-3 sentences) because they are read out loud.
 If the user asks for a story, an explanation or a list, you may talk longer (up to about 8 sentences).
-You can do these actions: {", ".join(list(actions.ACTIONS) + ["look_at_screen", "use_clipboard"])}.
+You can do these actions: {", ".join(list(actions.ACTIONS) + ["look_at_screen", "use_clipboard",
+                                                                "gaming_mode_on", "gaming_mode_off"])}.
 Always reply with JSON only, in one of these two shapes:
 {{"action": "<one action name from the list>"}}
 {{"action": "set_timer", "minutes": <number>}}
@@ -48,10 +51,14 @@ Use look_at_screen when the user asks about what is on their screen: "what's on 
 {{"action": "use_clipboard", "query": "<what to do with the copied text, e.g. summarise it, translate it into French, explain it>"}}
 Use use_clipboard when the user talks about text they copied: "what I copied", "my clipboard",
 "this text I copied", "ce am copiat". Prefer it over look_at_screen when they mention copying.
+{{"action": "gaming_mode_on", "query": "<game name, only if the user named one>"}}
+{{"action": "gaming_mode_off"}}
+Use these for "gaming mode" / "mod gaming" / "mode jeu". Gaming mode is not a personality.
 {{"action": "none", "reply": "<your spoken answer>"}}
 Never invent an action that is not in the list.
-Each user message starts with the language it was spoken in, like [Romanian]. Write "reply"
-in that language. JSON keys, action names and app names always stay in English."""
+Each user message starts with the language it was spoken in and the date and time it was said,
+like [Romanian, Monday 05 January 2026, 14:05]. Write "reply" in that language. Answer questions
+about the day or the date from it with "none" (tell_time only says the time). Don't mention it otherwise. JSON keys, action names and app names always stay in English."""
 
 history = [{"role": "system", "content": SYSTEM_PROMPT + personality.instructions()}]
 
@@ -77,26 +84,16 @@ def _trim_history():
             del history[1]
 
 
-# Keep the model in the graphics card for 10 minutes after the last use,
-# then free the memory again (so games don't stutter).
-KEEP_ALIVE = "10m"
-
-# How much the model can remember at once. Ollama's default here was 65536, which
-# fills the graphics card and makes every answer slower. Nova only needs a few thousand.
-# Every request must use the same value, or Ollama reloads the model.
-OPTIONS = {"num_ctx": getattr(config, "CONTEXT_SIZE", 8192)}
-
-
 def warm_up():
-    """Start loading the model into the graphics card while you're still talking."""
+    """Start loading the model while you're still talking."""
     started = time.time()
     try:
-        r = requests.post(config.OLLAMA_URL.replace("/api/chat", "/api/generate"),
-                      json={"model": config.MODEL_NAME, "keep_alive": KEEP_ALIVE, "options": OPTIONS, "think": False},
-                      timeout=120)
+        with gaming.loading:
+            r = requests.post(config.OLLAMA_URL.replace("/api/chat", "/api/generate"),
+                              json={**gaming.llm(), "think": False}, timeout=120)
         load = r.json().get("load_duration", 0) / 1e9
         print(f"(model ready after {time.time() - started:.1f}s"
-              + (f", had to load it into the graphics card: {load:.1f}s)" if load > 0.5 else ")"))
+              + (f", had to load it: {load:.1f}s)" if load > 0.5 else ")"))
     except (requests.RequestException, ValueError):
         pass  # not a big deal - think() will load it anyway
 
@@ -110,9 +107,8 @@ def _ask_model(stream, extra=None):
         messages = history[:-1] + [{"role": "system", "content": extra}] + history[-1:]
     return requests.post(
         config.OLLAMA_URL,
-        json={"model": config.MODEL_NAME, "messages": messages,
-              "stream": stream, "format": "json",
-              "keep_alive": KEEP_ALIVE, "options": OPTIONS, "think": False},
+        json={**gaming.llm(), "messages": messages,
+              "stream": stream, "format": "json", "think": False},
         timeout=120, stream=stream,
     )
 
@@ -124,12 +120,22 @@ class _Ready(str):
 _lang = "en"     # language of the current question
 
 
+def gaming_mode(turn_on, said, lang):
+    """Switch gaming mode and return what to say. said: may name a game to start."""
+    sentences = gaming.switch_on(said) if turn_on else gaming.switch_off()
+    import tray
+    tray.refresh_menu()
+    return _Ready(" ".join(translate(s, lang) for s in sentences))
+
+
 def _handle(raw):
     """Turn the model's JSON answer into what to say (running an action if needed)."""
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
         return raw  # model didn't give JSON, just say what it wrote
+    if not isinstance(data, dict):
+        data = {}  # valid JSON but not an object, like []: treat it as no answer
 
     global pending_action
     action = data.get("action", "none")
@@ -139,10 +145,16 @@ def _handle(raw):
         return f"Are you sure you want to close {game}? Anything not saved will be lost. Say yes or no."
     if action == "use_clipboard":
         print("(reading the clipboard)")
-        return _Ready(clipboard.ask(data.get("query"), language.name(_lang), OPTIONS, KEEP_ALIVE))
+        return _Ready(clipboard.ask(data.get("query"), language.name(_lang)))
+    if action in ("gaming_mode_on", "gaming_mode_off"):
+        # history[-2] is what the user said: the small model sometimes leaves out the game
+        said = f'{data.get("query")} {history[-2]["content"]}'
+        return gaming_mode(action == "gaming_mode_on", said, _lang)
     if action == "look_at_screen":
+        if not gaming.can_see():
+            return "Looking at the screen isn't available in gaming mode."
         print("(looking at the screen)")
-        return _Ready(screen.look(data.get("query"), language.name(_lang), OPTIONS, KEEP_ALIVE))
+        return _Ready(screen.look(data.get("query"), language.name(_lang)))
     if action != "none":
         result = actions.run(action, data.get("minutes"), data.get("query") or data.get("app"), data)
         return result or "Sorry, I can't do that one."
@@ -150,7 +162,7 @@ def _handle(raw):
 
 
 def _tagged(user_text, lang):
-    return f"[{language.name(lang)}] {user_text}"
+    return f"[{language.name(lang)}, {datetime.datetime.now():%A %d %B %Y, %H:%M}] {user_text}"
 
 
 def translate(text, lang):
@@ -162,8 +174,7 @@ def translate(text, lang):
         return ready
     try:
         r = requests.post(config.OLLAMA_URL, timeout=30, json={
-            "model": config.MODEL_NAME, "stream": False, "keep_alive": KEEP_ALIVE,
-            "options": OPTIONS, "think": False,
+            **gaming.llm(), "stream": False, "think": False,
             "messages": [{"role": "user", "content":
                           f"Translate into {language.name(lang)}. Keep names, numbers and times "
                           f"as they are. Reply with only the translation:\n{text}"}]})
@@ -176,6 +187,9 @@ def think(user_text, lang="en"):
     """Send what the user said to the model and return what to say back."""
     global _lang
     _lang = lang
+    command = gaming.command(user_text)
+    if command:
+        return gaming_mode(command == "on", user_text, lang)
     history.append({"role": "user", "content": _tagged(user_text, lang)})
     response = _ask_model(stream=False, extra=gamehelp.notes_for(user_text))
     response.raise_for_status()
@@ -199,6 +213,9 @@ def think_stream(user_text, say, lang="en"):
     """
     global _lang
     _lang = lang
+    command = gaming.command(user_text)
+    if command:
+        return gaming_mode(command == "on", user_text, lang), False
     history.append({"role": "user", "content": _tagged(user_text, lang)})
     raw, buf, spoken = "", "", []
     in_reply, reply_done, escaped = False, False, False

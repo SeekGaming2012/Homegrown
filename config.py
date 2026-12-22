@@ -1,7 +1,7 @@
 """Settings you can change without touching the rest of the code."""
 
 # Where your model server runs. Ollama in WSL is usually reachable from Windows here.
-OLLAMA_URL = "http://localhost:11434/api/chat"
+OLLAMA_URL = "http://127.0.0.1:11434/api/chat"   # not "localhost": Windows tries IPv6 first, 2 s slower
 
 # Use a 12B model - the 35B one is too slow for talking back and forth.
 MODEL_NAME = "gemma4:12b"  # change to whatever `ollama list` shows
@@ -50,3 +50,18 @@ FOLLOW_UP_SECONDS = 0
 
 # How much text the AI model keeps in mind at once. Bigger uses more VRAM and is slower.
 CONTEXT_SIZE = 8192
+
+# Gaming mode ("gaming mode" / "gaming mode off"): Nova runs on the processor, so the
+# graphics card stays free for your game. The model must be in `ollama list`.
+GAMING_MODEL = "gemma4:e2b"
+GAMING_CPU_THREADS = 4          # more = faster answers, but less processor for the game
+GAMING_WHISPER_SIZE = "small"
+GAMING_OPEN_DISCORD = True      # open Discord when gaming mode starts
+GAMING_VOLUME = None            # Windows volume when it starts, 0 to 100. None = don't change
+
+# Windows only shows tray icons on the main monitor. True = Nova also draws its dot
+# on the taskbar of your other monitors (left-click = talk, right-click = menu).
+SECOND_TASKBAR_DOT = True
+# Room (in pixels) to leave between the clock and Nova's dot on the second taskbar,
+# for other apps that draw icons there too (Bluebatt with 2 icons = 64).
+SECOND_TASKBAR_DOT_GAP = 64

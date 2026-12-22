@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import time
+import traceback
 import unicodedata
 import winsound
 
@@ -39,6 +40,7 @@ import sounds
 import tray
 import config
 import ears
+import gaming
 import language
 from ears import _input_device, listen
 import mouth
@@ -110,18 +112,20 @@ def is_yes(reply, game=""):
 def confirm_pending(stream):
     """Listen for yes/no after an "are you sure?" question."""
     action, brain.pending_action = brain.pending_action, None
+    lang = ears.last_language          # of the command: a short "da" is easily heard as another language
     tray.set_state("listening")
     sounds.beep((880, 80))
     reply = listen(stream, wait_for_speech=5, on_recorded=_thinking_sound).lower()
     print("You:", reply or "(nothing)")
     if is_yes(reply, game=action.replace("close_game_", "").replace("_", " ")):
-        speak("Closing.")                  # instant feedback - closing can take a few seconds
+        speak(brain.translate("Closing.", lang), lang)   # instant feedback - closing can take a few seconds
         result = actions.run(action)
     else:
         result = "Okay, I'll leave it open."
+    result = brain.translate(result, lang)
     print(f"{config.ASSISTANT_NAME}:", result)
     tray.set_state("talking")
-    speak(result)
+    speak(result, lang)
 
 
 class _InterruptWatcher:
@@ -209,7 +213,8 @@ def _think_and_talk(heard):
     t.start()
     try:
         return brain.think_stream(heard, say, ears.last_language)
-    except _Interrupted:
+    except _Interrupted:             # answered, as far as the model knows: don't let it start again
+        brain.history.append({"role": "assistant", "content": '{"action": "none", "reply": "(interrupted)"}'})
         return "(interrupted)", True
     finally:
         sentences.put(None)      # no more sentences
@@ -227,6 +232,7 @@ def handle_command(stream):
     threading.Thread(target=brain.warm_up, daemon=True).start()  # load the model while you talk
     first = True
     while True:
+        brain.pending_action = None      # an "are you sure?" that was interrupted or failed is cancelled
         heard = listen(stream,
                        wait_for_speech=None if first else FOLLOW_UP_SECONDS,
                        on_recorded=_thinking_sound)
@@ -264,6 +270,21 @@ def handle_command(stream):
         tray.set_state("listening")
         sounds.beep((880, 80))       # short beep = you can say another command now
 
+
+def _command_failed():
+    """A command crashed: log the full error, say so, and go back to waiting."""
+    traceback.print_exc()
+    if brain.history[-1]["role"] == "user":   # never answered: don't let the model act on it later
+        brain.history.pop()
+    try:
+        mouth.STOP.clear()
+        tray.set_state("talking")
+        speak(brain.translate("Sorry, something went wrong.", ears.last_language), ears.last_language)
+    except Exception:                         # e.g. the voice itself is what's broken
+        traceback.print_exc()
+    tray.set_state("waiting")
+
+
 def run_forever():
     """Keep ONE mic stream open the whole time.
 
@@ -273,16 +294,16 @@ def run_forever():
     """
     last_device = "unset"
     while True:
-        if last_device is None:
-            # Windows only reports newly connected mics after a refresh
-            sd._terminate()
-            sd._initialize()
-        device = _input_device(refresh=(last_device is None))
-        if device != last_device:
-            name = sd.query_devices(device, "input")["name"]
-            print(f"Listening for the wake word on: {name}")
-            last_device = device
         try:
+            if last_device is None:
+                # Windows only reports newly connected mics after a refresh
+                sd._terminate()
+                sd._initialize()
+            device = _input_device(refresh=(last_device is None))
+            if device != last_device:
+                name = sd.query_devices(device, "input")["name"]
+                print(f"Listening for the wake word on: {name}")
+                last_device = device
             with sd.InputStream(samplerate=16000, channels=1, dtype="float32",
                                 blocksize=FRAME, device=device) as stream:
                 detector.reset()
@@ -305,7 +326,13 @@ def run_forever():
                     if score > THRESHOLD:
                         hits += 1
                         if hits >= HITS_NEEDED:
-                            handle_command(stream)
+                            try:
+                                with gaming.lock:      # the tray can't switch gaming mode halfway
+                                    handle_command(stream)
+                            except sd.PortAudioError:
+                                raise                # mic problem: reconnect below
+                            except Exception:
+                                _command_failed()
                             detector.reset()
                             hits, best = 0, 0.0
                             stream.read(stream.read_available or 1)  # drop audio from while it talked
@@ -315,8 +342,9 @@ def run_forever():
                                   f"mic level {level:.2f}, boost x{gain:.1f})")
                             best = 0.0
                         hits = 0
-        except sd.PortAudioError as e:   # e.g. headset switched off
+        except sd.PortAudioError as e:   # e.g. headset switched off, or no mic at all
             print(f"(mic problem: {e} - retrying)")
+            tray.set_state("waiting")
             last_device = None
             time.sleep(2)
 

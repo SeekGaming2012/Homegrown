@@ -4,6 +4,7 @@ Test it on its own:  python ears.py
 """
 import glob
 import os
+import re
 import site
 import sys
 import time
@@ -63,14 +64,44 @@ def load_best():
     print("(Whisper is running on the CPU)")
 
 
+_gaming = False     # is the small gaming mode Whisper loaded?
+
+
+def switch(gaming):
+    """Gaming mode: a small Whisper on the CPU. Otherwise the normal one.
+    If loading fails, the Whisper that was already working stays loaded."""
+    global _model, _on_gpu, _gaming
+    if gaming == _gaming:
+        return
+    before = _model, _on_gpu
+    try:
+        if gaming:
+            _model = WhisperModel(config.GAMING_WHISPER_SIZE, device="cpu", compute_type="int8",
+                                  cpu_threads=config.GAMING_CPU_THREADS)
+            _on_gpu = False
+        else:
+            load_best()
+    except Exception:
+        _model, _on_gpu = before
+        raise
+    _gaming = gaming
+
+
 last_language = "en"   # language of the last thing you said ("en", "ro", "fr")
+
+
+def _is_echo(text, hints):
+    """Hearing only noise, Whisper sometimes repeats its hint words as if you said them.
+    Only 7 words or more count: every single command in the hints is shorter than that."""
+    said, hint = (" ".join(re.findall(r"\w+", t.lower())) for t in (text, hints or ""))
+    return len(said.split()) >= 7 and said in hint
 
 
 def _transcribe(audio):
     # Hint words help Whisper spell names right (e.g. "FC 27" instead of "AC27")
     hints = getattr(config, "WHISPER_HINTS",
                     f"{getattr(config, 'WAKE_PHRASE', 'Hey Jarvis')}, open Claude, Spotify, Steam, Discord, "
-                    "Obsidian, Chrome, FC 27, Phasmophobia")
+                    "Obsidian, Chrome, FC 27, Phasmophobia, gaming mode off, stop gaming mode")
     global last_language
     chosen = language.setting()
     if chosen != "auto":
@@ -88,10 +119,14 @@ def _transcribe(audio):
               + f" -> {lang})")
     last_language = lang
     print(f"(language: {language.name(lang)})")
-    segments, _ = _model.transcribe(audio, language=lang,
-                                    initial_prompt=hints if lang == "en" else language.HINTS.get(lang),
+    hints = hints if lang == "en" else language.HINTS.get(lang)
+    segments, _ = _model.transcribe(audio, language=lang, initial_prompt=hints,
                                     vad_filter=True)  # skip silent parts
-    return " ".join(s.text for s in segments).strip()
+    text = " ".join(s.text for s in segments).strip()
+    if _is_echo(text, hints):
+        print(f"(Whisper repeated its hint words: {text!r} - ignored)")
+        return ""
+    return text
 
 
 # Names that are NOT real microphones (virtual devices, system mixers, line inputs)

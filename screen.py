@@ -9,6 +9,7 @@ import io
 import requests
 
 import config
+import gaming
 
 MAX_SIZE = 1600     # the screenshot is shrunk to this width/height: faster, still readable
 
@@ -22,7 +23,7 @@ def _screenshot_jpeg():
     return base64.b64encode(buffer.getvalue()).decode()
 
 
-def look(question, language_name="English", options=None, keep_alive="10m"):
+def look(question, language_name="English"):
     """Take a screenshot and answer the question about it, out loud-friendly."""
     try:
         image = _screenshot_jpeg()
@@ -35,8 +36,7 @@ def look(question, language_name="English", options=None, keep_alive="10m"):
               "out loud. No lists, no markdown. If you can't read something, say so.")
     try:
         r = requests.post(config.OLLAMA_URL, timeout=120, json={
-            "model": config.MODEL_NAME, "stream": False, "think": False,
-            "keep_alive": keep_alive, "options": options or {},
+            **gaming.llm(), "stream": False, "think": False,
             "messages": [{"role": "user", "content": prompt, "images": [image]}]})
         r.raise_for_status()
         return r.json()["message"]["content"].strip() or "I couldn't make sense of the screen."

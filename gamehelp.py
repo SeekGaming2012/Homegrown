@@ -11,6 +11,7 @@ knows the game is running without you naming it.
 """
 import glob
 import os
+import re
 import time
 
 FOLDER = "gamehelp"
@@ -64,16 +65,17 @@ def notes_for(user_text):
     games = _games()
     if not games:
         return None
-    said = " " + user_text.lower() + " "
+    said = user_text.lower()
     game = next((g for g, (names, _) in games.items()
-                 if any(name in said for name in names)), None)
-    if game is None and time.time() - _last_time < REMEMBER_FOR:
+                 if any(re.search(rf"\b{re.escape(name)}\b", said) for name in names)), None)
+    if game:
+        _last_game, _last_time = game, time.time()
+    elif time.time() - _last_time < REMEMBER_FOR:
         game = _last_game                         # "and what about the Demon?"
     if game is None:
         game = _running_game(list(games))
     if game is None:
         return None
-    _last_game, _last_time = game, time.time()
     print(f"(game helper: using {FOLDER}/{game}.md)")
     names, text = games[game]
     return (f"Notes about the game {names[0]} that the user is playing. Use them to answer "

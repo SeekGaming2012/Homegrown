@@ -102,9 +102,94 @@ def _personality_items():
             for name in personality.STYLES]
 
 
+def _toggle_gaming(icon, item):
+    """Switch gaming mode in the background. If you're talking to Nova, it waits until that's done."""
+    import brain
+    import ears
+    import gaming
+    import language
+    import mouth
+    turn_on = not gaming.on
+
+    def work():
+        with gaming.lock:
+            lang = language.setting()
+            lang = ears.last_language if lang == "auto" else lang
+            answer = brain.gaming_mode(turn_on, "", lang)
+            print(answer)
+            mouth.speak(answer, lang)
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def _gaming_is_on(item):
+    import gaming
+    return gaming.on
+
+
+def refresh_menu():
+    """Update the tick marks after something was changed by voice."""
+    if _icon is not None:
+        try:
+            _icon.update_menu()
+        except Exception:
+            pass  # never let the icon break the assistant
+
+
 def _quit(icon, item):
     icon.stop()
     os._exit(0)   # stops the whole assistant right away
+
+
+def _keep_menu_on_top():
+    """Windows 11 opens the hidden-icons window (the ^ next to the clock) above
+    everything, so the right-click menu ended up behind it. When Nova's menu
+    opens, close that window and put the menu on top."""
+    import ctypes
+    import time
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    my_pid = os.getpid()
+    HWND_TOPMOST, SW_HIDE = -1, 0
+    NO_MOVE_SIZE_ACTIVATE = 0x0001 | 0x0002 | 0x0010
+    OVERFLOW_CLASSES = ("TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow")
+    enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                    ctypes.c_int, ctypes.c_int, wintypes.UINT]
+
+    def my_menus():
+        found = []
+
+        def check(hwnd, _):
+            name = ctypes.create_unicode_buffer(16)
+            user32.GetClassNameW(hwnd, name, 16)
+            if name.value == "#32768" and user32.IsWindowVisible(hwnd):
+                pid = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if pid.value == my_pid:
+                    found.append(hwnd)
+            return True
+
+        user32.EnumWindows(enum_proc(check), 0)
+        return found
+
+    handled = set()
+    while True:
+        time.sleep(0.1)
+        try:
+            menus = my_menus()
+            new = [m for m in menus if m not in handled]
+            if new:
+                for cls in OVERFLOW_CLASSES:
+                    overflow = user32.FindWindowW(cls, None)
+                    if overflow and user32.IsWindowVisible(overflow):
+                        user32.ShowWindow(overflow, SW_HIDE)
+                for menu in new:
+                    user32.SetWindowPos(menu, HWND_TOPMOST, 0, 0, 0, 0, NO_MOVE_SIZE_ACTIVATE)
+            handled = set(menus)
+        except Exception:
+            time.sleep(5)      # never let this break the icon
 
 
 def start():
@@ -122,15 +207,37 @@ def start():
             pystray.MenuItem("Voice", pystray.Menu(_voice_items)),
             pystray.MenuItem("Personality", pystray.Menu(_personality_items)),
             pystray.MenuItem("Language", pystray.Menu(_language_items)),
+            pystray.MenuItem("Gaming mode", _toggle_gaming, checked=_gaming_is_on),
             pystray.MenuItem("Open log", _open_log),
             pystray.MenuItem(f"Quit {name}", _quit),
         ),
     )
     threading.Thread(target=_icon.run, daemon=True).start()
+    threading.Thread(target=_keep_menu_on_top, daemon=True).start()
+    try:
+        import taskbar_dot                  # the dot on your other monitors' taskbars
+        taskbar_dot.start()
+    except Exception as e:
+        print("(no dot on the second taskbar:", e, ")")
+
+
+def show_menu():
+    """Open the tray menu at the mouse (used by the dot on the second taskbar).
+    It asks pystray's own window to do it, exactly like a right-click on the tray icon."""
+    if _icon is None or not getattr(_icon, "_hwnd", None):
+        return
+    import ctypes
+    WM_NOTIFY, WM_RBUTTONUP = 0x400 + 11, 0x0205       # the message pystray listens for
+    ctypes.windll.user32.PostMessageW(_icon._hwnd, WM_NOTIFY, 0, WM_RBUTTONUP)
 
 
 def set_state(state):
     """Change the icon colour: "waiting", "listening", "thinking" or "talking"."""
+    try:
+        import taskbar_dot
+        taskbar_dot.set_state(state)
+    except Exception:
+        pass
     if _icon is None or state not in _images:
         return
     try:

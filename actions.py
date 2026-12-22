@@ -89,8 +89,9 @@ def _load_installed_apps():
     """Ask Windows for everything in the Start menu, including Store apps."""
     try:
         out = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", "Get-StartApps | ConvertTo-Json -Compress"],
-            capture_output=True, text=True, timeout=30, creationflags=0x08000000).stdout
+            ["powershell", "-NoProfile", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+             "Get-StartApps | ConvertTo-Json -Compress"],
+            capture_output=True, encoding="utf-8", timeout=30, creationflags=0x08000000).stdout
         data = json.loads(out) if out.strip() else []
     except Exception as e:
         print(f"(Could not read the Start menu apps: {e})")
@@ -168,11 +169,35 @@ def play_youtube(query=None):
     return f"Here are the YouTube results for {query}."
 
 
+# Asks Windows' media controls for Spotify and tells it to play. Prints True if that worked.
+_PLAY_SPOTIFY = r"""
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | ? { $_.Name -eq 'AsTask' -and
+    $_.GetParameters().Count -eq 1 -and
+    $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+function Await($op, $type) { $asTask.MakeGenericMethod($type).Invoke($null, @($op)).Result }
+$M = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime]
+$spotify = (Await ($M::RequestAsync()) $M).GetSessions() | ? { $_.SourceAppUserModelId -match 'spotify' } | select -First 1
+if ($spotify) { Await ($spotify.TryPlayAsync()) ([bool]) }
+"""
+
+
+def _play_spotify():
+    """Tell Spotify to play. Unlike the play/pause key, this never pauses it."""
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", _PLAY_SPOTIFY],
+                             capture_output=True, text=True, timeout=10, creationflags=0x08000000).stdout
+        return "True" in out
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def resume_spotify():
     """Open Spotify and continue whatever was playing last."""
     os.startfile("spotify:")
     time.sleep(4)          # give Spotify time to open
-    _media_key(0xB3)
+    if not _play_spotify():
+        _media_key(0xB3)   # Spotify isn't in Windows' media controls yet, so it isn't playing
     return "Playing your music."
 
 
@@ -197,51 +222,78 @@ def mute():
     return "Toggling mute."
 
 
+# ---- Saved lists (notes and alarms) ----
+def _load_list(path):
+    """The list saved in path, or [] if there is none yet. A damaged file is kept as path.bad.
+    Any other problem (e.g. no access) is an error, so the file is never overwritten by mistake."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            return data
+    except FileNotFoundError:
+        return []
+    except ValueError:
+        pass
+    os.replace(path, path + ".bad")
+    print(f"({path} was damaged - kept it as {path}.bad)")
+    return []
+
+
+def _save_list(path, data):
+    """Write a new file first and then swap it in, so a crash never leaves half a file."""
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(path + ".tmp", path)
+
+
 # ---- Saved alarms: timers and reminders survive a restart ----
 ALARMS_FILE = "alarms.json"
 _alarms_lock = threading.Lock()
+_alarms = []        # the ones this copy of Nova will ring
 
 
-def _read_alarms():
+def _schedule(alarm):
+    """Save an alarm (so a restart doesn't lose it) and let _alarm_loop ring it."""
+    with _alarms_lock:
+        _save_list(ALARMS_FILE, _load_list(ALARMS_FILE) + [alarm])
+        _alarms.append(alarm)
+
+
+def _ring(alarm):
     try:
-        with open(ALARMS_FILE, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return []
+        if alarm["kind"] == "timer":
+            _timer_done(alarm.get("minutes"))
+        else:
+            _say_reminder(alarm.get("text", ""), alarm.get("missed", False), alarm.get("lang", "en"))
+    except Exception as e:                   # e.g. the headphones just disconnected
+        print(f"(could not play a {alarm['kind']}: {e} - trying again in a minute)")
+        alarm["due"] = time.time() + 60
+        return
+    with _alarms_lock:                       # you heard it: now it can go
+        _alarms.remove(alarm)
+        _save_list(ALARMS_FILE, [a for a in _load_list(ALARMS_FILE) if a.get("id") != alarm.get("id")])
 
 
-def _write_alarms(alarms):
-    with open(ALARMS_FILE, "w", encoding="utf-8") as f:
-        json.dump(alarms, f, indent=1)
-
-
-def _schedule(alarm, save=True):
-    """Start the countdown for one alarm (and save it so a restart doesn't lose it)."""
-    seconds = max(0.0, alarm["due"] - time.time())
-    if save:
-        with _alarms_lock:
-            alarms = _read_alarms()
-            alarms.append(alarm)
-            _write_alarms(alarms)
-    t = threading.Timer(seconds, _fire, args=[alarm])
-    t.daemon = True
-    t.start()
-
-
-def _fire(alarm):
-    with _alarms_lock:                       # it's done - take it out of the file
-        _write_alarms([a for a in _read_alarms() if a.get("id") != alarm.get("id")])
-    if alarm["kind"] == "timer":
-        _timer_done(alarm.get("minutes"))
-    else:
-        _say_reminder(alarm.get("text", ""), alarm.get("missed", False))
+def _alarm_loop():
+    """Compare with the clock every second. One long countdown would stand still while the PC sleeps."""
+    tick = threading.Event()
+    while True:
+        tick.wait(1)
+        for alarm in [a for a in _alarms if a["due"] <= time.time()]:
+            try:
+                _ring(alarm)
+            except Exception as e:           # e.g. the file is locked: the other alarms must still ring
+                print(f"(could not update {ALARMS_FILE}: {e})")
 
 
 def load_saved_alarms():
     """At startup: restart the countdowns that were running before Nova was closed.
     Ones that went off while Nova was closed are said right away (if under 12 hours late)."""
     with _alarms_lock:
-        alarms = _read_alarms()
+        alarms = _load_list(ALARMS_FILE)
         now = time.time()
         keep = []
         for a in alarms:
@@ -251,9 +303,8 @@ def load_saved_alarms():
                 a["missed"] = True
                 a["due"] = now + 5            # say it shortly after starting
             keep.append(a)
-        _write_alarms(keep)
-    for a in keep:
-        _schedule(a, save=False)
+        _save_list(ALARMS_FILE, keep)
+        _alarms.extend(keep)
     if keep:
         print(f"(Loaded {len(keep)} saved timer(s)/reminder(s))")
 
@@ -284,17 +335,19 @@ def set_timer(minutes=None):
 
 
 # ---- Reminders ----
-def _say_reminder(text, missed=False):
+def _say_reminder(text, missed=False, lang="en"):
+    import brain
     import mouth                      # imported here so actions.py also works without a voice
     sounds.beep((1000, 200), (1300, 200), (1000, 200))
-    said = f"Missed reminder: {text}" if missed else f"Reminder: {text}"
+    said = brain.translate(f"Missed reminder: {text}" if missed else f"Reminder: {text}", lang)
     print(said)
     mouth.STOP.clear()
-    mouth.speak(said)
+    mouth.speak(said, lang)
 
 
 def set_reminder(data=None):
     """Remind you later, out loud. data has "text" and either "minutes" or "at" ("17:30")."""
+    import brain
     data = data or {}
     text = str(data.get("text") or "").strip() or "you asked me to remind you"
     seconds = None
@@ -319,7 +372,8 @@ def set_reminder(data=None):
         seconds = minutes * 60
         shown = int(minutes) if minutes == int(minutes) else minutes
         when = f"in {shown} minute" + ("" if shown == 1 else "s")
-    _schedule({"id": _new_id(), "kind": "reminder", "text": text, "due": time.time() + seconds})
+    _schedule({"id": _new_id(), "kind": "reminder", "text": text, "lang": brain._lang,
+               "due": time.time() + seconds})
     return f"Okay, I'll remind you {when}."
 
 
@@ -375,16 +429,7 @@ NOTES_FILE = "notes.json"      # your notes (not uploaded to GitHub)
 
 
 def _load_notes():
-    try:
-        with open(NOTES_FILE, encoding="utf-8") as f:
-            return [str(n) for n in json.load(f)]
-    except (OSError, ValueError):
-        return []
-
-
-def _save_notes(notes):
-    with open(NOTES_FILE, "w", encoding="utf-8") as f:
-        json.dump(notes, f, ensure_ascii=False, indent=1)
+    return [str(n) for n in _load_list(NOTES_FILE)]
 
 
 def add_note(text=None):
@@ -394,7 +439,7 @@ def add_note(text=None):
         return "What should I write down?"
     notes = _load_notes()
     notes.append(text)
-    _save_notes(notes)
+    _save_list(NOTES_FILE, notes)
     return f"Noted: {text}."
 
 
@@ -415,7 +460,7 @@ def delete_notes(query=None):
         return "You have no notes."
     q = str(query or "last").strip().lower()
     if q in ("all", "everything", "toate", "tout"):
-        _save_notes([])
+        os.replace(NOTES_FILE, "notes.old.json")     # kept, in case you were misunderstood
         return "All notes deleted."
     if q in ("last", "ultima", "ultimul", "dernière", "dernier"):
         gone = notes.pop()
@@ -426,7 +471,7 @@ def delete_notes(query=None):
             return f"I couldn't find a note about {query}."
         gone = found[0]
         notes.remove(gone)
-    _save_notes(notes)
+    _save_list(NOTES_FILE, notes)
     return f"Deleted the note: {gone}."
 
 ACTIONS = {
@@ -480,24 +525,27 @@ def _steam_game_folder(app_id):
 
 
 _exe_cache = {}
+# Helper programs that other games have too, so they don't show which game is running
+_NOT_THE_GAME = ("crash", "anticheat", "installer", "cleanup", "touchup")
 
 
 def _game_exe_names(folder):
-    """All .exe file names inside the game's folder (cached after the first look)."""
+    """The game's own .exe file names in its folder (cached after the first look)."""
     if folder not in _exe_cache:
         names = set()
         for root, _dirs, files in os.walk(folder):
             if "redist" in root.lower():          # skip installers like vcredist
                 continue
-            names.update(f.lower() for f in files if f.lower().endswith(".exe"))
+            names.update(f.lower() for f in files if f.lower().endswith(".exe")
+                         and not any(w in f.lower() for w in _NOT_THE_GAME))
         _exe_cache[folder] = names
     return _exe_cache[folder]
 
 
 def _running_exes():
     """Names of all running programs (tasklist is fast and needs no admin rights)."""
-    out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True,
-                         creationflags=0x08000000).stdout
+    out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, encoding="oem",
+                         errors="replace", creationflags=0x08000000).stdout
     return {line.split('","')[0].strip('"').lower() for line in out.splitlines() if line}
 
 
@@ -519,10 +567,10 @@ def running_game(game_ids=None):
 
 
 def _close_programs_in(folder):
-    """Ask the game's programs to close; force them after 8 seconds. False = not running."""
+    """Ask the game's programs to close; force them after 8 seconds. Returns what to say."""
     running = _game_exe_names(folder) & _running_exes()
     if not running:
-        return False
+        return "That game isn't running."
     no_window = 0x08000000
     for exe in running:                                   # polite close, like clicking X
         subprocess.run(["taskkill", "/IM", exe], capture_output=True, creationflags=no_window)
@@ -530,10 +578,11 @@ def _close_programs_in(folder):
         time.sleep(0.5)
         running &= _running_exes()
         if not running:
-            return True
+            return "Game closed."
     for exe in running:                                   # still open -> force it
         subprocess.run(["taskkill", "/F", "/IM", exe], capture_output=True, creationflags=no_window)
-    return True
+    time.sleep(1)
+    return "I couldn't close the game." if running & _running_exes() else "Game closed."
 
 
 def _make_game_closer(name, app_id):
@@ -541,9 +590,7 @@ def _make_game_closer(name, app_id):
         folder = _steam_game_folder(app_id)
         if not folder:
             return "I couldn't find where that game is installed."
-        if _close_programs_in(folder):
-            return "Game closed."
-        return "That game isn't running."
+        return _close_programs_in(folder)
     return close
 
 
@@ -594,4 +641,8 @@ def _prepare_game_closers():
 
 threading.Thread(target=_prepare_game_closers, daemon=True).start()
 threading.Thread(target=_load_installed_apps, daemon=True).start()
-load_saved_alarms()
+try:
+    load_saved_alarms()
+except OSError as e:       # e.g. no access to the file: Nova still works
+    print(f"(Could not load the saved timers and reminders: {e})")
+threading.Thread(target=_alarm_loop, daemon=True).start()

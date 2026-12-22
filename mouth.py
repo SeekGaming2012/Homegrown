@@ -3,6 +3,7 @@
 Test it on its own:  python mouth.py
 """
 import glob
+import io
 import os
 import threading
 import wave
@@ -16,7 +17,6 @@ import sounds
 
 _voice = None
 _voice_path = None
-OUT_FILE = "reply.wav"
 VOICE_CHOICE_FILE = "voice.txt"    # remembers which voice you picked (not uploaded to GitHub)
 
 _ACCENTS = {"en_US": "American", "en_GB": "British", "ro_RO": "Romanian", "fr_FR": "French"}
@@ -87,19 +87,22 @@ def _voice_for(lang):
 # Set this to make Nova stop talking right away (wake.py does that when you
 # say the wake word while it's talking). Cleared again before the next answer.
 STOP = threading.Event()
+_making_speech = threading.Lock()     # Piper makes one sentence at a time (a reminder can come during an answer)
 
 
 def speak(text, lang="en"):
     """Say text out loud. Returns False if it was interrupted."""
     if STOP.is_set():
         return False
-    voice = _voice_for(lang)
-    with wave.open(OUT_FILE, "wb") as wav_file:
+    sound = io.BytesIO()
+    with _making_speech, wave.open(sound, "wb") as wav_file:
+        voice = _voice_for(lang)
         if hasattr(voice, "synthesize_wav"):    # newer piper-tts
             voice.synthesize_wav(text, wav_file)
         else:                                   # older piper-tts
             voice.synthesize(text, wav_file)
-    with wave.open(OUT_FILE, "rb") as w:
+    sound.seek(0)
+    with wave.open(sound, "rb") as w:
         rate = w.getframerate()
         audio = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
     return sounds.play(audio.astype(np.float32) / 32768, rate, STOP)
