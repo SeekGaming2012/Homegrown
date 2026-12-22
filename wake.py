@@ -5,8 +5,10 @@ Test it:          python wake.py
 Run it hidden:    pythonw wake.py   (no terminal window)
 """
 import os
+import re
 import sys
 import time
+import unicodedata
 import winsound
 
 # Always work from this project's folder (needed when started from the Startup folder)
@@ -80,8 +82,29 @@ def _done_sound():
     sounds.beep((660, 70), (440, 110))   # falling tone = back to waiting for "Hey Jarvis"
 
 
-YES_WORDS = ("yes", "yeah", "yep", "sure", "do it", "close it", "confirm",
-             "da", "sigur", "închide", "inchide", "oui", "ferme")
+# "Are you sure?" closes a game and loses unsaved progress, so only a clear yes counts:
+# the reply needs a yes word, and every other word must be a harmless one from OK_WORDS.
+# Anything else ("I'm not sure", "yes, but wait", a misheard word) leaves the game open.
+# Written without accents, because is_yes() removes them.
+YES_WORDS = set("yes yeah yep yup sure confirm close "
+                "da sigur inchide confirm "
+                "oui ouais ferme".split())
+OK_WORDS = set("i m am it the game please do ok okay now go ahead just that and nova "
+               "te rog jocul l il o acum sunt bine "
+               "le la jeu s te plait vas y je suis bien".split())
+
+
+def is_yes(reply, game=""):
+    """True only for a clear yes, in English, Romanian or French."""
+    def words(text):
+        text = unicodedata.normalize("NFD", text.lower())
+        text = "".join(c for c in text if not unicodedata.combining(c))
+        return set(re.findall(r"[a-z0-9]+", text))
+
+    said = words(reply)
+    if "?" in reply or not said <= YES_WORDS | OK_WORDS | words(game):
+        return False
+    return bool(said & YES_WORDS) or {"do", "it"} <= said
 
 
 def confirm_pending(stream):
@@ -91,7 +114,7 @@ def confirm_pending(stream):
     sounds.beep((880, 80))
     reply = listen(stream, wait_for_speech=5, on_recorded=_thinking_sound).lower()
     print("You:", reply or "(nothing)")
-    if any(w in reply for w in YES_WORDS) and not {"no", "nu", "non"} & set(reply.split()):
+    if is_yes(reply, game=action.replace("close_game_", "").replace("_", " ")):
         speak("Closing.")                  # instant feedback - closing can take a few seconds
         result = actions.run(action)
     else:
