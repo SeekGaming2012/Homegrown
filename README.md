@@ -6,6 +6,8 @@ Say "Hey Nova" (or press F9), give a command, and it answers out loud. Everythin
 
 https://github.com/user-attachments/assets/3ce1812d-eb7a-459b-854a-74f783d613d4
 
+**Found a bug?** [Report it here](https://github.com/SeekGaming2012/Homegrown/issues/new) and include your Windows version, your Ollama model and the last lines of `homegrown.log` (remove anything private first).
+
 ## What it can do
 
 | Say something like | What happens |
