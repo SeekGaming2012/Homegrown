@@ -102,29 +102,61 @@ def _personality_items():
             for name in personality.STYLES]
 
 
-def _toggle_gaming(icon, item):
-    """Switch gaming mode in the background. If you're talking to Nova, it waits until that's done."""
-    import brain
+def _stop_qwen():
+    """Ask in a window if the coding model may be stopped, if it's working on something."""
+    import coding
+    import ctypes
+    if not coding.busy():
+        return True
+    YES_NO, WARNING, NO_IS_DEFAULT, ON_TOP, YES = 0x4, 0x30, 0x100, 0x40000, 6
+    return ctypes.windll.user32.MessageBoxW(
+        None, "Qwen is still working. Are you sure?", getattr(config, "ASSISTANT_NAME", "Homegrown"),
+        YES_NO | WARNING | NO_IS_DEFAULT | ON_TOP) == YES
+
+
+def _switch_mode(switch, stops_coding):
+    """Switch a mode in the background. If you're talking to Nova, it waits until that's done.
+    switch(language) does it and returns what to say."""
     import ears
     import gaming
     import language
     import mouth
-    turn_on = not gaming.on
 
     def work():
+        if stops_coding and not _stop_qwen():
+            return
         with gaming.lock:
             lang = language.setting()
             lang = ears.last_language if lang == "auto" else lang
-            answer = brain.gaming_mode(turn_on, "", lang)
+            answer = switch(lang)
             print(answer)
             mouth.speak(answer, lang)
 
     threading.Thread(target=work, daemon=True).start()
 
 
+def _toggle_gaming(icon, item):
+    import brain
+    import gaming
+    turn_on = not gaming.on
+    _switch_mode(lambda lang: brain.gaming_mode(turn_on, "", lang, sure=True), turn_on and gaming.coding)
+
+
 def _gaming_is_on(item):
     import gaming
     return gaming.on
+
+
+def _toggle_coding(icon, item):
+    import brain
+    import gaming
+    turn_on = not gaming.coding
+    _switch_mode(lambda lang: brain.coding_mode(turn_on, lang, sure=True), not turn_on)
+
+
+def _coding_is_on(item):
+    import gaming
+    return gaming.coding
 
 
 def refresh_menu():
@@ -208,6 +240,7 @@ def start():
             pystray.MenuItem("Personality", pystray.Menu(_personality_items)),
             pystray.MenuItem("Language", pystray.Menu(_language_items)),
             pystray.MenuItem("Gaming mode", _toggle_gaming, checked=_gaming_is_on),
+            pystray.MenuItem("Coding mode", _toggle_coding, checked=_coding_is_on),
             pystray.MenuItem("Open log", _open_log),
             pystray.MenuItem(f"Quit {name}", _quit),
         ),

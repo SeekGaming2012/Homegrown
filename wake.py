@@ -110,7 +110,7 @@ def is_yes(reply, game=""):
 
 
 def confirm_pending(stream):
-    """Listen for yes/no after an "are you sure?" question."""
+    """Listen for yes/no after an "are you sure?" question (closing a game, or stopping a busy Qwen)."""
     action, brain.pending_action = brain.pending_action, None
     lang = ears.last_language          # of the command: a short "da" is easily heard as another language
     tray.set_state("listening")
@@ -119,7 +119,9 @@ def confirm_pending(stream):
     print("You:", reply or "(nothing)")
     if is_yes(reply, game=action.replace("close_game_", "").replace("_", " ")):
         speak(brain.translate("Closing.", lang), lang)   # instant feedback - closing can take a few seconds
-        result = actions.run(action)
+        result = brain.confirmed(action, lang)
+    elif action in ("coding_mode_off", "gaming_mode_on"):
+        result = "Okay, coding mode stays on."
     else:
         result = "Okay, I'll leave it open."
     result = brain.translate(result, lang)
@@ -223,8 +225,9 @@ def _think_and_talk(heard):
 
 def _warm_up():
     """Load the model while you talk, unless you're playing: then only a sentence that needs it loads it.
+    Never in coding mode.
     Runs in its own thread, so looking for the game never delays the beep or the recording."""
-    if not gaming.on and not actions.running_game():
+    if not gaming.on and not gaming.coding and not actions.running_game():
         brain.warm_up()
 
 
@@ -336,7 +339,7 @@ def run_forever():
                         hits += 1
                         if hits >= HITS_NEEDED:
                             try:
-                                with gaming.lock:      # the tray can't switch gaming mode halfway
+                                with gaming.lock:      # the tray can't switch modes halfway
                                     handle_command(stream)
                             except sd.PortAudioError:
                                 raise                # mic problem: reconnect below

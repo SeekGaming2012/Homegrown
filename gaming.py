@@ -14,13 +14,21 @@ import config
 import language
 
 on = False
+coding = False                 # coding mode (coding.py): then no AI model may be loaded here
 
 lock = threading.RLock()       # held during a whole voice command, so the tray can't switch halfway
 loading = threading.Lock()     # held while a model loads, so a late warm-up can't bring the 12B back
 
 
+class NoModel(requests.RequestException):
+    """Coding mode is on: the graphics card and the memory belong to LM Studio."""
+
+
 def llm():
-    """Which model to use and how. EVERY request to Ollama must include this."""
+    """Which model to use and how. EVERY request to Ollama must include this.
+    In coding mode it refuses, so nothing can load a model then."""
+    if coding:
+        raise NoModel("no AI model in coding mode")
     # Ollama's default num_ctx here was 65536, which fills the graphics card and makes every
     # answer slower. All requests must use the same options, or Ollama reloads the model.
     options = {"num_ctx": getattr(config, "CONTEXT_SIZE", 8192)}
@@ -64,8 +72,8 @@ def _switch_whisper(gaming):
     ears.switch(gaming)
 
 
-def _open_discord():
-    answer = actions.open_app("Discord")
+def _open_app(name):
+    answer = actions.open_app(name)
     if not answer.startswith("Opening"):
         raise RuntimeError(answer)
 
@@ -88,7 +96,7 @@ def _try(problems, problem, func, *args):
         func(*args)
         return True
     except Exception as e:
-        print(f"(gaming mode: {problem} {e})")
+        print(f"({problem} {e})")
         problems.append(problem)
         return False
 
@@ -107,7 +115,7 @@ def switch_on(said=""):
                  _switch_whisper, True)
         if not was_on:
             if config.GAMING_OPEN_DISCORD:
-                _try(problems, "I couldn't open Discord.", _open_discord)
+                _try(problems, "I couldn't open Discord.", _open_app, "Discord")
             if config.GAMING_VOLUME is not None:
                 _try(problems, "I couldn't set the volume.", _set_volume, config.GAMING_VOLUME)
         game = _game_in(said)
@@ -125,7 +133,7 @@ def switch_off():
             if on and _try(problems, "I couldn't load the normal model.", _switch_model, False):
                 _try(problems, "I couldn't unload the small model.",
                      lambda: _ollama("/api/generate", model=config.GAMING_MODEL, keep_alive=0))
-        if not on:
+        if not on and not coding:
             _try(problems, "I couldn't switch Whisper, so I'm keeping the one I had.",
                  _switch_whisper, False)
         return [f"Gaming mode is {'on' if on else 'off'}."] + problems
@@ -149,11 +157,16 @@ _OTHER_WORDS = set("open up of i said on turn start enable activate switch to pl
 def command(text):
     """ "on" or "off" for a clear "gaming mode" command (English, Romanian, French), or
     None for anything else: then the AI model decides, like for any other sentence."""
-    plain = language.plain(text)
-    rest, found = re.subn(_MODE, " ", plain)
     games = {w for g in actions.GAMES for w in g.split("_") + [g.replace("_", "")]}
+    return mode_command(text, _MODE, on, games)
+
+
+def mode_command(text, mode, is_on, extra_words):
+    """The same for any mode. mode: its names, as a pattern. extra_words: also fine in the sentence."""
+    plain = language.plain(text)
+    rest, found = re.subn(mode, " ", plain)
     words = set(rest.split())
-    if not found or not words <= _OFF_WORDS | _OTHER_WORDS | games:
+    if not found or not words <= _OFF_WORDS | _OTHER_WORDS | extra_words:
         return None
-    misheard_off = on and plain.split()[-1] in _SOUNDS_LIKE_OFF     # it's already on, so not "on"
+    misheard_off = is_on and plain.split()[-1] in _SOUNDS_LIKE_OFF     # it's already on, so not "on"
     return "off" if words & _OFF_WORDS or misheard_off else "on"

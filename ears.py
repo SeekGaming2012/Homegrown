@@ -65,11 +65,11 @@ def load_best():
     print("(Whisper is running on the CPU)")
 
 
-_gaming = False     # is the small gaming mode Whisper loaded?
+_gaming = False     # is the small Whisper (gaming and coding mode) loaded?
 
 
 def switch(gaming):
-    """Gaming mode: a small Whisper on the CPU. Otherwise the normal one.
+    """Gaming mode and coding mode: a small Whisper on the CPU. Otherwise the normal one.
     If loading fails, the Whisper that was already working stays loaded."""
     global _model, _on_gpu, _gaming
     if gaming == _gaming:
@@ -102,7 +102,8 @@ def _transcribe(audio):
     # Hint words help Whisper spell names right (e.g. "FC 27" instead of "AC27")
     hints = getattr(config, "WHISPER_HINTS",
                     f"{getattr(config, 'WAKE_PHRASE', 'Hey Jarvis')}, open Claude, Spotify, Steam, Discord, "
-                    "Obsidian, Chrome, FC 27, Phasmophobia, gaming mode off, stop gaming mode")
+                    "Obsidian, Chrome, FC 27, Phasmophobia, gaming mode off, stop gaming mode, "
+                    "coding mode on, coding mode off")
     global last_language
     chosen = language.setting()
     if chosen != "auto":

@@ -13,9 +13,11 @@ CHOICE_FILE = "language.txt"
 
 # Example sentences that help Whisper spell each language properly (with ă, î, ș, ț, é...)
 HINTS = {"ro": "Salut, Nova. Deschide Spotify. Spune-mi o glumă. Pune o melodie pe YouTube. "
-               "Setează un cronometru de cinci minute. Cât e ceasul? Mulțumesc! Oprește modul gaming.",
+               "Setează un cronometru de cinci minute. Cât e ceasul? Mulțumesc! Oprește modul gaming. "
+               "Pornește modul coding.",
          "fr": "Salut, Nova. Ouvre Spotify. Raconte-moi une blague. Mets une chanson sur YouTube. "
-               "Règle un minuteur de cinq minutes. Quelle heure est-il ? Merci ! Arrête le mode jeu."}
+               "Règle un minuteur de cinq minutes. Quelle heure est-il ? Merci ! Arrête le mode jeu. "
+               "Active le mode code."}
 
 
 def plain(text):

@@ -1,0 +1,644 @@
+"""Tests for coding mode. Run:  python -m unittest -v test_coding
+
+Uses the fakes from test_nova.py and test_gaming.py, plus a fake lms (LM Studio's command line tool).
+"""
+import importlib.util
+import inspect
+import os
+import re
+import subprocess
+import threading
+import unittest
+from json import dumps
+from unittest import mock
+
+import requests
+
+import test_gaming
+import test_nova
+from test_gaming import BIG, SMALL
+from test_nova import _fake
+
+QWEN = "qwen/test"
+
+
+def setUpModule():
+    global actions, brain, clipboard, coding, commands, config, ears, gaming, phrases, screen, wake
+    test_gaming.setUpModule()
+    wake = test_nova.wake
+    import actions, brain, clipboard, coding, commands, config, ears, gaming, phrases, screen  # noqa: E401
+
+
+class FakeLmStudio:
+    """LM Studio and its lms program. It behaves like the real one (0.4.32) did on 26 December 2026."""
+
+    def __init__(self):
+        self.installed = [QWEN, "other/model"]
+        self.loaded, self.status = [], "idle"
+        self.open = self.window = self.serving = False
+        self.opening = 0                    # how many more times lms can't reach it yet
+        self.opens_slowly = 2
+        self.serves_by_itself = True        # a setting in LM Studio
+        self.started_hidden = False         # lms had to start it, so there is no window
+        self.calls, self.closing = [], []
+        self.no_lms = self.stuck = False
+        self.errors = {}                    # "load" -> (what lms writes when it fails)
+        self.loading = threading.Event()    # lms load is running
+        self.finish = threading.Event()     # let it finish
+        self.finish.set()
+
+    def exes(self):
+        return {"lm studio.exe", "explorer.exe", "code.exe"} if self.open else {"explorer.exe", "code.exe"}
+
+    def open_window(self):
+        if not self.open:
+            self.opening, self.serving = self.opens_slowly, self.serves_by_itself
+        self.open = self.window = True
+
+    def taskkill(self, command, **kwargs):
+        if command[0] == "taskkill":
+            self.closing.append(" ".join(command))
+            self.window = False             # a polite close only hides it in the tray
+            if "/F" in command and not self.stuck:
+                self.open = self.serving = False
+                self.loaded.clear()
+        return mock.Mock(stdout="")
+
+    def model(self, name):
+        return {"modelKey": name, "identifier": name, "status": self.status, "queued": 0}
+
+    def run(self, args):
+        """Returns (exit code, output)."""
+        command = args[0]
+        if command in self.errors:
+            return 1, self.errors[command]
+        if args[:2] == ["daemon", "status"]:
+            ready = self.open and not self.opening
+            self.opening = max(0, self.opening - 1)
+            return 0, dumps({"status": "running" if ready else "not-running"})
+        if args[:2] == ["server", "status"]:
+            return 0, dumps({"running": self.serving})
+        if not self.open or self.opening:   # every other command starts it if it can't reach it
+            self.started_hidden = self.open = True
+            self.opening, self.serving = 0, self.serves_by_itself
+        if args[:2] == ["server", "start"]:
+            self.serving = True
+        elif args[:2] == ["server", "stop"]:
+            self.serving = False
+        elif command == "ls":
+            return 0, dumps([self.model(m) for m in self.installed])
+        elif command == "ps":
+            return 0, dumps([self.model(m) for m in self.loaded])
+        elif command == "unload":
+            self.loaded[:] = [] if args[1] == "--all" else [m for m in self.loaded if m != args[1]]
+        elif command == "load":
+            self.loaded.append(args[1])
+        return 0, ""
+
+    def popen(self, command, stdout=None, **kwargs):
+        if self.no_lms:
+            raise FileNotFoundError("lms")
+        args = command[1:]
+        self.calls.append(" ".join(args))
+        process = mock.Mock(returncode=0)
+
+        def wait(timeout=None):
+            if process.kill.called:
+                return 1
+            if args[0] == "load":
+                self.loading.set()
+                if not self.finish.wait(0.01):
+                    raise subprocess.TimeoutExpired("lms", timeout)
+            process.returncode, text = self.run(args)
+            stdout.write(text.encode())
+
+        process.wait = wait
+        return process
+
+
+class CodingTest(test_gaming.GamingTest):
+    def setUp(self):
+        super().setUp()
+        self.lm = FakeLmStudio()
+        self.said = []
+        gaming.coding, coding._job = False, None
+        brain.pending_action = None
+        for patch in (
+                mock.patch.multiple(config, CODING_MODEL=QWEN, CODING_CONTEXT=1000, CODING_GPU=0.4,
+                                    CODING_APPS=[]),
+                mock.patch.object(coding, "TRY_AGAIN", 0.01),
+                mock.patch.object(coding.time, "sleep", lambda seconds: None),
+                mock.patch.object(requests, "get", self.ollama_ps),
+                mock.patch.object(subprocess, "Popen", self.lm.popen),
+                mock.patch.object(actions, "_running_exes", self.lm.exes),
+                mock.patch.object(subprocess, "run", self.lm.taskkill),
+                mock.patch.object(wake.mouth, "speak", lambda text, lang="en": self.said.append(text))):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.addCleanup(self.stop_everything)
+
+    def stop_everything(self):
+        if coding._job:
+            coding._job.set()
+        self.wait()
+        gaming.coding, gaming.on, coding._job = False, False, None
+
+    def ollama_ps(self, url, **kwargs):
+        self.assertTrue(url.endswith("/api/ps"))
+        if self.ollama.down:
+            raise requests.ConnectionError("ollama is off")
+        return mock.Mock(json=lambda: {"models": [{"name": m} for m in self.ollama.loaded]})
+
+    def open_app(self, name):
+        if name == "LM Studio":
+            self.lm.open_window()
+        return super().open_app(name)
+
+    def wait(self):
+        """Until the background part of "coding mode on" is done."""
+        for t in threading.enumerate():
+            if getattr(t, "_target", None) is coding._start:
+                t.join(10)
+                self.assertFalse(t.is_alive(), "coding mode hangs")
+
+    def turn_on(self, text="Coding mode on", lang="en"):
+        answer = self.say(text, lang)
+        self.wait()
+        return answer
+
+    def check_coding(self):
+        self.assertTrue(gaming.coding)
+        self.assertFalse(gaming.on)
+        self.assertEqual(self.ollama.loaded, {})
+        self.assertEqual(self.lm.loaded, [QWEN])
+        self.assertTrue(self.lm.serving)
+        self.assertEqual((ears._model.size, ears._model.device), ("small", "cpu"))
+
+    def check_normal(self, lm_open=False):
+        """Nothing of coding mode is left, and gemma isn't loaded yet."""
+        self.assertFalse(gaming.coding)
+        self.assertIsNone(coding._job)
+        self.assertEqual(self.lm.open, lm_open)
+        self.assertNotIn(QWEN, self.lm.loaded)
+        self.assertEqual(self.ollama.loaded, {})
+        self.assertFalse(ears._gaming)
+        self.assertTrue(ears._on_gpu)
+        self.assertEqual(self.say("Hello"), "Hi.")          # and now it is loaded again
+        self.assertEqual(list(self.ollama.loaded), [BIG])
+
+
+class Switching(CodingTest):
+    def test_on(self):
+        self.lm.finish.clear()
+        self.assertEqual(self.say("Coding mode on."), "Starting coding mode.")
+        self.assertTrue(self.lm.loading.wait(5))
+        self.assertEqual(self.said, [])                     # not before the model has really loaded
+        self.assertEqual(self.say("Coding mode on"), "Starting coding mode.")
+        self.assertRegex(self.say("What time is it?"), r"^It's \d\d:\d\d\.$")
+        self.lm.finish.set()
+        self.wait()
+        self.assertEqual(self.said, ["Coding mode is on."])
+        self.check_coding()
+        self.assertEqual(self.opened, ["LM Studio"])        # and nothing else
+        self.assertTrue(self.lm.window)
+        self.assertFalse(self.lm.started_hidden)
+        self.assertNotIn("server start", self.lm.calls)     # that would change its network setting
+        self.assertIn(f"load {QWEN} --context-length 1000 --gpu 0.4 --yes", self.lm.calls)
+        self.assertEqual(self.say("Coding mode on"), "Coding mode is on.")
+        self.assertEqual(self.lm.loaded, [QWEN])            # still only once
+
+    def test_off(self):
+        self.turn_on()
+        self.opened.clear()
+        self.assertEqual(self.say("Coding mode off"), "Coding mode is off.")
+        self.assertIn("unload --all", self.lm.calls)
+        self.assertIn("server stop", self.lm.calls)
+        self.assertEqual(self.lm.closing, ["taskkill /IM LM Studio.exe", "taskkill /F /T /IM LM Studio.exe"])
+        self.assertEqual(self.opened, [])
+        self.assertEqual(ears._model.device, "cuda")
+        self.check_normal()
+
+    def test_off_after_a_restart(self):
+        self.lm.open, self.lm.loaded = True, [QWEN]
+        self.ollama.loaded.clear()
+        self.assertEqual(self.say("Coding mode off"), "Coding mode is off.")
+        self.check_normal()
+
+    def test_off_when_nothing_is_on(self):
+        self.ollama.loaded.clear()
+        self.assertEqual(self.say("Coding mode off"), "Coding mode is off.")
+        self.assertEqual(self.lm.calls, [])                 # lms would start LM Studio
+        self.check_normal()
+
+    def test_off_while_loading(self):
+        self.lm.finish.clear()
+        self.say("Coding mode on")
+        self.assertTrue(self.lm.loading.wait(5))
+        self.lm.status = "loading"
+        self.assertEqual(self.say("Coding mode off"), "Coding mode is off.")     # without a question
+        self.wait()
+        self.assertEqual(self.said, [])
+        self.check_normal()
+
+    def test_off_and_on_again_while_loading(self):
+        self.lm.finish.clear()
+        self.say("Coding mode on")
+        self.assertTrue(self.lm.loading.wait(5))
+        self.say("Coding mode off")
+        self.lm.finish.set()
+        self.turn_on()
+        self.assertEqual(self.said, ["Coding mode is on."])
+        self.check_coding()
+
+    def test_model_already_loaded_is_kept_and_others_go(self):
+        self.lm.open, self.lm.serving, self.lm.loaded = True, True, ["other/model", QWEN]
+        self.turn_on()
+        self.check_coding()
+        self.assertFalse([c for c in self.lm.calls if c.startswith(("load", "server start"))])
+
+    def test_lm_studio_already_runs_hidden(self):
+        """It starts hidden with Windows, or you closed its window and it is still in the tray."""
+        self.lm.open = self.lm.serving = True
+        self.turn_on()
+        self.assertTrue(self.lm.window)
+        self.check_coding()
+
+    def test_lm_studio_does_not_start_its_server(self):
+        self.lm.serves_by_itself = False
+        self.turn_on()
+        self.assertIn("server start", self.lm.calls)
+        self.check_coding()
+
+    def test_off_while_lm_studio_is_opening(self):
+        self.lm.opens_slowly = 10 ** 9
+        self.say("Coding mode on")
+        for _ in range(500):
+            if self.lm.open:
+                break
+            threading.Event().wait(0.01)
+        self.assertEqual(self.say("Coding mode off"), "Coding mode is off.")
+        self.wait()
+        self.assertEqual(self.said, [])
+        self.check_normal()
+
+    def test_other_apps_from_the_settings(self):
+        config.CODING_APPS = ["Editor", "Shell"]
+        self.turn_on()
+        self.assertEqual(self.opened, ["Editor", "Shell", "LM Studio"])
+        self.check_coding()
+
+    def test_ollama_not_running(self):
+        self.ollama.down = True
+        self.ollama.loaded.clear()
+        self.turn_on()
+        self.check_coding()
+
+
+class TwoModes(CodingTest):
+    def test_gaming_to_coding(self):
+        self.say("Gaming mode")
+        with mock.patch.object(gaming, "_switch_model", side_effect=AssertionError("loaded a model")):
+            self.turn_on()
+        self.check_coding()
+
+    def test_coding_to_gaming(self):
+        self.turn_on()
+        self.opened.clear()
+        self.assertEqual(self.say("Gaming mode for Phasmophobia"), "Gaming mode is on. Starting the game.")
+        self.assertFalse(gaming.coding)
+        self.assertFalse(self.lm.open)
+        self.check(on=True)
+
+    def test_gaming_off_changes_nothing_in_coding_mode(self):
+        self.turn_on()
+        self.assertEqual(self.say("Gaming mode off"), "Gaming mode is off.")
+        self.check_coding()
+
+    def test_coding_off_changes_nothing_in_gaming_mode(self):
+        self.say("Gaming mode")
+        self.assertEqual(self.say("Coding mode off"), "Coding mode is off.")
+        self.check(on=True)
+
+
+class NoOllamaModel(CodingTest):
+    def test_every_path(self):
+        self.turn_on()
+        self.ollama.chats.clear()
+        with mock.patch.object(actions, "running_game", return_value=None):
+            wake._warm_up()
+        brain.warm_up()
+        self.assertEqual(brain.translate("Something not in phrases.py.", "ro"), "Something not in phrases.py.")
+        with mock.patch.object(clipboard, "get_text", return_value="copied"), \
+                mock.patch.object(screen, "_screenshot_jpeg", return_value="jpg"):
+            clipboard.ask("summarise")
+            screen.look("what is this")
+        with self.assertRaises(requests.RequestException):
+            brain._ask_model(stream=False)
+        self.assertEqual((self.ollama.loaded, self.ollama.chats), ({}, []))
+
+    def test_questions_are_refused(self):
+        self.turn_on()
+        history = list(brain.history)
+        for text, lang, answer in (
+                ("What is the capital of France?", "en", "I can't answer questions in coding mode."),
+                ("What's on my screen?", "en", "I can't answer questions in coding mode."),
+                ("Summarise what I copied", "en", "I can't answer questions in coding mode."),
+                ("Spune-mi o glumă", "ro", "Nu pot răspunde la întrebări în modul coding."),
+                ("Raconte une blague", "fr", "Je ne peux pas répondre aux questions en mode code.")):
+            self.assertEqual(self.say(text, lang), answer)
+            self.assertEqual(brain.think(text, lang), answer)
+        self.assertEqual(brain.history, history)
+        self.assertEqual((self.ollama.loaded, self.ollama.chats), ({}, []))
+
+    def test_instant_commands_still_work(self):
+        self.turn_on()
+        with mock.patch.dict(actions._installed_apps, {"discord": ("Discord", "d")}, clear=True):
+            for text in ("Next song", "Pause", "Turn it up", "What timers do I have?", "Open Discord",
+                         "Cât e ceasul?"):
+                self.assertNotIn("coding mode", self.say(text), text)
+        self.assertIn("shell:AppsFolder\\d", self.lm.calls)
+        self.assertEqual(self.ollama.loaded, {})
+
+    def test_warm_up_that_was_already_loading(self):
+        """The wake word starts loading gemma just before you say "coding mode on"."""
+        busy, go = threading.Event(), threading.Event()
+        post = self.ollama.post
+
+        def slow(url, json=None, **kwargs):
+            if json.get("keep_alive") != 0:
+                busy.set()
+                go.wait(5)
+            return post(url, json, **kwargs)
+
+        with mock.patch.object(requests, "post", slow):
+            warm_up = threading.Thread(target=brain.warm_up)
+            warm_up.start()
+            busy.wait(5)
+            self.say("Coding mode on")
+            self.assertFalse(self.lm.loading.wait(0.3))     # first gemma has to be gone
+            go.set()
+            warm_up.join(5)
+            self.wait()
+        self.check_coding()
+
+
+class Failures(CodingTest):
+    def fails(self, sentence, lm_open=False):
+        self.assertEqual(self.turn_on(), "Starting coding mode.")
+        self.assertEqual(self.said, [f"Coding mode is off. {sentence}"])
+        self.check_normal(lm_open)
+
+    def test_no_lms(self):
+        self.lm.no_lms = True
+        self.fails("I couldn't find the lms program from LM Studio.")
+
+    def test_lm_studio_does_not_open(self):
+        self.lm.opens_slowly = 10 ** 9
+        with mock.patch.object(coding, "OPEN_TIMEOUT", 0.05):
+            self.fails("I couldn't start LM Studio.")
+
+    def test_lm_studio_not_in_the_start_menu(self):
+        with mock.patch.object(actions, "open_app", return_value="I couldn't find an app called LM Studio."):
+            self.turn_on()
+        self.assertEqual(self.said, ["Coding mode is on. I couldn't open LM Studio."])
+        self.assertTrue(self.lm.started_hidden)             # it works, but without a window
+        self.check_coding()
+
+    def test_model_missing(self):
+        self.lm.installed.remove(QWEN)
+        self.fails("I couldn't find the coding model in LM Studio.")
+
+    def test_your_own_model_stays_loaded(self):
+        self.lm.installed.remove(QWEN)
+        self.lm.open, self.lm.loaded = True, ["other/model"]
+        self.fails("I couldn't find the coding model in LM Studio.", lm_open=True)
+        self.assertEqual(self.lm.loaded, ["other/model"])
+
+    def test_not_enough_memory(self):
+        self.lm.errors["load"] = "Model loading was stopped due to insufficient system resources."
+        self.fails("There isn't enough memory for the coding model.")
+
+    def test_load_fails(self):
+        self.lm.errors["load"] = "Something else."
+        self.fails("I couldn't load the coding model.")
+
+    def test_load_says_ok_but_nothing_is_loaded(self):
+        run = self.lm.run
+        self.lm.run = lambda args: (0, "") if args[0] == "load" else run(args)
+        self.fails("I couldn't load the coding model.")
+
+    def test_load_takes_forever(self):
+        self.lm.finish.clear()
+        with mock.patch.object(coding, "LOAD_TIMEOUT", 0.05):
+            self.fails("I couldn't load the coding model.")
+
+    def test_open_lm_studio_stays_open(self):
+        self.lm.open = True
+        self.lm.loaded = []
+        run = self.lm.run
+
+        def half_loaded(args):
+            result = run(args)
+            return (1, "out of memory") if args[0] == "load" else result
+
+        self.lm.run = half_loaded
+        self.fails("There isn't enough memory for the coding model.", lm_open=True)
+        self.assertFalse(self.lm.serving)                   # Nova started the server, so it stops it
+
+    def test_ollama_keeps_the_model(self):
+        self.ollama.broken_unload = True
+        self.turn_on()
+        self.assertEqual(self.said, ["Coding mode is off. I couldn't unload the normal model."])
+        self.assertFalse(gaming.coding)
+        self.assertEqual(self.lm.calls, [])
+        self.assertIs(ears._model, self.normal_whisper)
+
+    def test_whisper_fails(self):
+        self.broken_whisper = {"cpu"}
+        self.turn_on()
+        self.assertEqual(self.said, ["Coding mode is off. I couldn't switch Whisper, so I'm keeping the one I had."])
+        self.assertEqual(self.lm.calls, [])
+        self.assertIs(ears._model, self.normal_whisper)
+
+    def test_app_missing_is_not_a_reason_to_stop(self):
+        config.CODING_APPS = ["Editor"]
+        with mock.patch.object(actions, "open_app", lambda name: self.open_app(name) if name == "LM Studio"
+                               else f"I couldn't find an app called {name}."):
+            self.turn_on()
+        self.assertEqual(self.said, ["Coding mode is on. I couldn't open Editor."])
+        self.check_coding()
+
+    def test_lm_studio_does_not_close(self):
+        self.turn_on()
+        self.lm.stuck = True
+        self.assertEqual(self.say("Coding mode off"), "Coding mode is off. I couldn't close LM Studio.")
+        self.check_normal(lm_open=True)
+
+
+class QwenIsWorking(CodingTest):
+    """The real voice loop from wake.py: you say something, and maybe answer the question."""
+    QUESTION = "Qwen is still working. Are you sure?"
+
+    def setUp(self):
+        super().setUp()
+        self.turn_on()
+        self.lm.status = "generating"
+        self.said.clear()
+        for patch in (mock.patch.object(wake, "speak", lambda text, lang="en": self.said.append(text)),
+                      mock.patch.object(wake, "_InterruptWatcher", mock.MagicMock()),
+                      mock.patch.object(wake, "listen", lambda *a, **k: self.replies.pop(0))):
+            patch.start()
+            self.addCleanup(patch.stop)
+        wake.mouth.STOP.clear()
+
+    def hear(self, *replies):
+        self.replies = list(replies)
+        with gaming.lock:
+            wake.handle_command(None)
+        self.assertEqual(self.replies, [])
+
+    def test_yes(self):
+        self.hear("Coding mode off", "Yes.")
+        self.assertEqual(self.said, [self.QUESTION, "Closing.", "Coding mode is off."])
+        self.check_normal()
+
+    def test_anything_else_keeps_it_on(self):
+        for reply in ("No", "", "I'm not sure", "Yes, but wait", "Coding mode off", "Yes?"):
+            with self.subTest(reply=reply):
+                self.said.clear()
+                self.hear("Coding mode off", reply)
+                self.assertEqual(self.said, [self.QUESTION, "Okay, coding mode stays on."])
+                self.check_coding()
+
+    def test_not_generating_no_question(self):
+        self.lm.status = "idle"
+        self.hear("Coding mode off")
+        self.assertEqual(self.said, ["Coding mode is off."])
+        self.check_normal()
+
+    def test_reading_the_question_counts_as_working(self):
+        self.lm.status = "processingPrompt"
+        self.hear("Coding mode off", "no")
+        self.check_coding()
+
+    def test_lms_does_not_answer(self):
+        self.lm.errors["ps"] = "no connection"
+        self.hear("Coding mode off", "no")
+        self.assertEqual(self.said[0], self.QUESTION)
+        self.assertTrue(gaming.coding)
+
+    def test_gaming_mode_yes(self):
+        self.opened.clear()
+        self.hear("Gaming mode for Phasmophobia", "Yes")
+        self.assertEqual(self.said, [self.QUESTION, "Closing.", "Gaming mode is on. Starting the game."])
+        self.assertEqual(self.opened, ["Discord", "phasmophobia"])      # it still knows the game
+        self.assertFalse(self.lm.open)
+        self.check(on=True)
+
+    def test_gaming_mode_no(self):
+        self.hear("Gaming mode", "No")
+        self.assertEqual(self.said, [self.QUESTION, "Okay, coding mode stays on."])
+        self.check_coding()
+
+    def test_gaming_mode_not_generating(self):
+        self.lm.status = "idle"
+        self.hear("Gaming mode")
+        self.assertEqual(self.said, ["Gaming mode is on."])
+        self.check(on=True)
+
+    def test_in_romanian(self):
+        ears.last_language = "ro"
+        self.hear("Oprește modul coding", "da")
+        self.assertEqual(self.said, ["Qwen încă lucrează. Ești sigur?", "Închid.", "Modul coding este oprit."])
+
+
+class Words(CodingTest):
+    def test_commands(self):
+        for text, wanted in {
+                "Coding mode": "on", "Coding mode on.": "on", "Turn on coding mode, please.": "on",
+                "Code mode on": "on", "Coating mode on": "on", "Codeine mode on": "on", "Coding mode own": "on",
+                "Coding mode off.": "off", "Turn off coding mode": "off", "Quoting mode off": "off",
+                "Stop code mode": "off",
+                "Modul coding": "on", "Pornește modul de programare": "on", "Activează modul codare": "on",
+                "Oprește modul coding": "off", "Dezactivează modul de cod": "off",
+                "Mode code": "on", "Active le mode code, s'il te plaît": "on", "Mode programmation": "on",
+                "Arrête le mode code": "off", "Désactive le mode coding": "off",
+                "Gaming mode": None, "Pirate mode": None, "What is coding mode?": None,
+                "Don't turn on coding mode": None, "Open VS Code": None, "": None}.items():
+            with self.subTest(text=text):
+                self.assertEqual(coding.command(text), wanted)
+                if wanted:
+                    self.assertEqual(commands.match(text), {"action": f"coding_mode_{wanted}"})
+
+    def test_misheard_off(self):
+        for text in ("Coding mode open", "I said coding mode up", "Coding mode of."):
+            self.assertEqual(coding.command(text), "on", text)       # it's off: this can only mean "on"
+            with mock.patch.object(gaming, "coding", True):
+                self.assertEqual(coding.command(text), "off", text)
+
+    def test_romanian_and_french_without_a_model(self):
+        self.assertEqual(self.turn_on("Pornește modul coding", "ro"), "Pornesc modul coding.")
+        self.assertEqual(self.said, ["Modul coding este pornit."])
+        self.assertEqual(self.say("Arrête le mode code", "fr"), "Le mode code est désactivé.")
+        self.assertEqual(self.ollama.chats, [])
+
+    def test_every_sentence_is_translated(self):
+        found = set(re.findall(r'"(I couldn\'t [^"{]+\.|There isn\'t [^"]+\.)"', inspect.getsource(coding)))
+        self.assertEqual(len(found), 9)
+        for text in found | {"I couldn't open Terminal.", "Starting coding mode.", "Coding mode is on.",
+                             "Coding mode is off.", "Okay, coding mode stays on.", self.QUESTION,
+                             "I can't answer questions in coding mode."}:
+            for lang in ("ro", "fr"):
+                self.assertTrue(phrases.lookup(text, lang), text)
+
+    QUESTION = QwenIsWorking.QUESTION
+
+
+class Tray(CodingTest):
+    def setUp(self):
+        super().setUp()
+        _fake("pystray")
+        _fake("PIL", Image=mock.Mock(), ImageDraw=mock.Mock())
+        spec = importlib.util.spec_from_file_location("real_tray", os.path.join(test_nova.HERE, "tray.py"))
+        self.tray = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.tray)
+        box = mock.patch("ctypes.windll.user32.MessageBoxW", return_value=7)     # 7 = No
+        self.box = box.start()
+        self.addCleanup(box.stop)
+
+    def click(self, toggle):
+        before = set(threading.enumerate())
+        toggle(None, None)
+        for t in set(threading.enumerate()) - before:
+            t.join(10)
+        self.wait()
+
+    def ticks(self):
+        return self.tray._coding_is_on(None), self.tray._gaming_is_on(None)
+
+    def test_menu_item(self):
+        self.assertEqual(self.ticks(), (False, False))
+        self.click(self.tray._toggle_coding)
+        self.assertEqual(self.ticks(), (True, False))
+        self.assertEqual(self.said, ["Starting coding mode.", "Coding mode is on."])
+        self.click(self.tray._toggle_gaming)
+        self.assertEqual(self.ticks(), (False, True))
+        self.click(self.tray._toggle_coding)
+        self.assertEqual(self.ticks(), (True, False))
+        self.click(self.tray._toggle_coding)
+        self.assertEqual(self.ticks(), (False, False))
+        self.box.assert_not_called()
+
+    def test_qwen_is_working(self):
+        self.click(self.tray._toggle_coding)
+        self.lm.status = "generating"
+        for toggle in (self.tray._toggle_coding, self.tray._toggle_gaming):
+            self.click(toggle)
+            self.assertEqual(self.ticks(), (True, False))
+        self.box.return_value = 6                           # Yes
+        self.click(self.tray._toggle_coding)
+        self.assertEqual(self.ticks(), (False, False))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -11,6 +11,7 @@ import requests
 
 import actions
 import clipboard
+import coding
 import commands
 import config
 import gamehelp
@@ -25,7 +26,8 @@ Besides doing actions, you can chat, answer questions, explain things and tell s
 Keep normal answers short (1-3 sentences) because they are read out loud.
 If the user asks for a story, an explanation or a list, you may talk longer (up to about 8 sentences).
 You can do these actions: {", ".join(list(actions.ACTIONS) + ["look_at_screen", "use_clipboard",
-                                                                "gaming_mode_on", "gaming_mode_off"])}.
+                                                                "gaming_mode_on", "gaming_mode_off",
+                                                                "coding_mode_on", "coding_mode_off"])}.
 Always reply with JSON only, in one of these two shapes:
 {{"action": "<one action name from the list>"}}
 {{"action": "set_timer", "minutes": <number>}}
@@ -62,6 +64,9 @@ Use use_clipboard when the user talks about text they copied: "what I copied", "
 {{"action": "gaming_mode_on", "query": "<game name, only if the user named one>"}}
 {{"action": "gaming_mode_off"}}
 Use these for "gaming mode" / "mod gaming" / "mode jeu". Gaming mode is not a personality.
+{{"action": "coding_mode_on"}}
+{{"action": "coding_mode_off"}}
+Use these only when the user asks for "coding mode" / "mod coding" / "mode code". It is not a personality either.
 {{"action": "none", "reply": "<your spoken answer>"}}
 Never invent an action that is not in the list.
 Your earlier actions can have a "result": what was said to the user. Use it for follow-up questions, never write it.
@@ -76,8 +81,9 @@ def apply_personality():
     """Use the newly chosen personality from the next answer on."""
     history[0] = {"role": "system", "content": SYSTEM_PROMPT + personality.instructions()}
 
-# An action waiting for "yes" (e.g. closing a game). wake.py asks and runs it.
+# An action waiting for "yes" (e.g. closing a game). wake.py asks and runs it with confirmed().
 pending_action = None
+_pending_said = ""     # what you said, if that is needed again after the "yes"
 
 # How many recent messages Nova remembers (you + Nova together).
 # Older ones are forgotten, so answers don't get slower the longer Nova runs.
@@ -129,12 +135,52 @@ class _Ready(str):
 _lang = "en"     # language of the current question
 
 
-def gaming_mode(turn_on, said, lang):
-    """Switch gaming mode and return what to say. said: may name a game to start."""
-    sentences = gaming.switch_on(said) if turn_on else gaming.switch_off()
+def _mode_switched(sentences, lang):
+    """Update the ticks in the tray menu and return what to say."""
     import tray
     tray.refresh_menu()
     return _Ready(" ".join(translate(s, lang) for s in sentences))
+
+
+def _ask_first(action, said=""):
+    global pending_action, _pending_said
+    pending_action, _pending_said = action, said
+    return "Qwen is still working. Are you sure?"
+
+
+def gaming_mode(turn_on, said, lang, sure=False):
+    """Switch gaming mode and return what to say. said: may name a game to start.
+    sure: don't ask if coding mode may be turned off while its model is working."""
+    problems = []
+    if turn_on and gaming.coding:          # only one of the two modes can be on
+        if not sure and coding.busy():
+            return _ask_first("gaming_mode_on", said)
+        problems = coding.switch_off(whisper=False)[1:]
+    sentences = gaming.switch_on(said) if turn_on else gaming.switch_off()
+    return _mode_switched(sentences + problems, lang)
+
+
+def coding_mode(turn_on, lang, sure=False):
+    """Switch coding mode and return what to say. When it's ready, Nova says so by itself."""
+    def ready(sentences):
+        import mouth                       # imported here so brain.py also works without a voice
+        answer = _mode_switched(sentences, lang)
+        print(f"{config.ASSISTANT_NAME}:", answer)
+        mouth.STOP.clear()
+        mouth.speak(answer, lang)
+
+    if not turn_on and not sure and coding.busy():
+        return _ask_first("coding_mode_off")
+    return _mode_switched(coding.switch_on(ready) if turn_on else coding.switch_off(), lang)
+
+
+def confirmed(action, lang):
+    """You said yes: do the action that was waiting, and return what to say."""
+    if action == "gaming_mode_on":
+        return gaming_mode(True, _pending_said, lang, sure=True)
+    if action == "coding_mode_off":
+        return coding_mode(False, lang, sure=True)
+    return actions.run(action)
 
 
 def _handle(raw):
@@ -159,6 +205,8 @@ def _handle(raw):
         # history[-2] is what the user said: the small model sometimes leaves out the game
         said = f'{data.get("query")} {history[-2]["content"]}'
         return gaming_mode(action == "gaming_mode_on", said, _lang)
+    if action in ("coding_mode_on", "coding_mode_off"):
+        return coding_mode(action == "coding_mode_on", _lang)
     if action == "look_at_screen":
         if not gaming.can_see():
             return "Looking at the screen isn't available in gaming mode."
@@ -215,12 +263,13 @@ was_instant = False     # did the last command run without the model? (for the l
 
 def _instant(user_text, lang):
     """Run a clear, simple command without the model (see commands.py). None = ask the model.
+    In coding mode there is no model to ask, so anything else is refused here.
     The model sees it in the history as its own action, so "and what did I ask?" still works."""
     global was_instant
     data = commands.match(user_text)
-    was_instant = data is not None
-    if not was_instant:
-        return None
+    was_instant = data is not None or gaming.coding
+    if data is None:
+        return translate("I can't answer questions in coding mode.", lang) if gaming.coding else None
     raw = json.dumps(data, ensure_ascii=False)
     history.append({"role": "user", "content": _tagged(user_text, lang)})
     history.append({"role": "assistant", "content": raw})

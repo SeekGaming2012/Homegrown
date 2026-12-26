@@ -7,6 +7,7 @@ All patterns are written without accents and punctuation, because language.plain
 import re
 
 import actions
+import coding
 import gaming
 import language
 
@@ -190,6 +191,9 @@ def match(text):
     mode = gaming.command(text)
     if mode:
         return {"action": f"gaming_mode_{mode}"}
+    mode = coding.command(text)
+    if mode:
+        return {"action": f"coding_mode_{mode}"}
     said = language.plain(text)
     while _BEFORE.match(said):
         said = said[_BEFORE.match(said).end():]
