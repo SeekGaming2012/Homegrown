@@ -28,6 +28,7 @@ https://github.com/user-attachments/assets/3ce1812d-eb7a-459b-854a-74f783d613d4
 | "Change your voice" / "Use Amy's voice" / "Which voices do you have?" | Switches between the voices you downloaded |
 | "Pirate mode" / "Commentator mode" / "Butler mode" / "Back to normal" | Changes how Nova talks |
 | "Gaming mode" / "Gaming mode for Phasmophobia" / "Gaming mode off" | Keeps the graphics card free for your game (see "Gaming mode") |
+| "Coding mode on" / "Coding mode off" | Gives the graphics card to a big coding model in LM Studio (see "Coding mode") |
 | "Deschide Spotify" / "Ouvre Spotify" | Speaks Romanian and French too: answers in the language you use |
 | "Note that I need to buy milk" / "Read my notes" / "Delete the note about milk" | Keeps notes for you, saved on your PC |
 | "In Phasmophobia, which ghost has orbs, spirit box and D.O.T.S.?" | Answers game questions from your own notes files (see "Game helper") |
@@ -58,6 +59,7 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `phrases.py` | Nova's short confirmations written out in Romanian and French, so they are said instantly |
 | `gamehelp.py` + `gamehelp/` | The game helper and one notes file per game |
 | `gaming.py` | Gaming mode, and which AI model every request uses |
+| `coding.py` | Coding mode: starts and stops the coding model in LM Studio |
 | `screen.py` | Takes a screenshot when you ask about your screen |
 | `clipboard.py` | Reads the text you copied and puts the answer back |
 | `config.py` | Settings: model, mic, voice, wake word, hotkey, assistant name |
@@ -83,7 +85,7 @@ A small round icon next to the clock shows what Nova is doing:
 | Yellow | Thinking |
 | Blue | Talking |
 
-Right-click it to change the voice, personality or language, switch gaming mode, open the log or quit Nova. If you don't see it, click the small arrow (^) next to the clock. To always show it: Taskbar settings, Other system tray icons, turn on Python.
+Right-click it to change the voice, personality or language, switch gaming mode or coding mode, open the log or quit Nova. If you don't see it, click the small arrow (^) next to the clock. To always show it: Taskbar settings, Other system tray icons, turn on Python.
 
 ## Requirements
 
@@ -176,6 +178,10 @@ python mouth.py    # check that you hear it talk
 | `GAMING_WHISPER_SIZE` | Whisper size in gaming mode (default `"small"`) |
 | `GAMING_OPEN_DISCORD` | `True` opens Discord when gaming mode starts |
 | `GAMING_VOLUME` | Windows volume when gaming mode starts, `0` to `100`. `None` (default) = don't change it |
+| `CODING_MODEL` | The LM Studio model for coding mode, exactly as `lms ls` shows it (default `"qwen/qwen3.6-35b-a3b"`) |
+| `CODING_CONTEXT` | How much code the coding model keeps in mind (default `65536`). Bigger uses more memory |
+| `CODING_GPU` | Part of the coding model on the graphics card, `0` to `1` (default `0.4`) |
+| `CODING_APPS` | Other apps to open with coding mode, by their Start menu names, like `["Visual Studio Code"]`. `[]` (default) = only LM Studio |
 | `WAKE_WORD` | `"wakewords/hey_nova.onnx"` (default, included), `"hey_jarvis"` (built in), or your own trained model |
 | `WAKE_PHRASE` | How the wake word is written in messages, like `"Hey Nova"` |
 | `EXTRA_WAKE_WORDS` | Backup wake words that also work, default `["hey_jarvis"]`. `[]` turns them off |
@@ -238,7 +244,7 @@ To add a game, make a new `.md` file in `gamehelp` with a `names:` line and your
 
 ## Instant commands
 
-Clear, simple commands run without the AI model, so they are fast and also work when Ollama is off: pause, play, next, previous, volume, mute, the time, "open <app>", gaming mode, and listing or cancelling timers and reminders. They work in English, Romanian and French.
+Clear, simple commands run without the AI model, so they are fast and also work when Ollama is off: pause, play, next, previous, volume, mute, the time, "open <app>", gaming mode, coding mode, and listing or cancelling timers and reminders. They work in English, Romanian and French.
 
 The whole sentence has to be the command (a "please" is fine). "Pause the music" is instant, but "pause the music in ten minutes" goes to the AI model. "Open <app>" is instant when you say the app's exact Start menu name, one of the short names in `actions.py`, or a game from `GAMES`.
 
@@ -265,6 +271,26 @@ To use another one, change `GAMING_MODEL` in `config.py`. If it can't see images
 **Check it:** ask Nova something in gaming mode, then run `ollama ps` in PowerShell. It should show only the small model, with `100% CPU`.
 
 The small model makes more mistakes than the big one, especially with game questions. Whisper `small` also understands Romanian and French less well. If a step fails, Nova says which one and keeps using what still works.
+
+## Coding mode
+
+Say "coding mode on" and Nova gets the PC ready for coding with a big local model in [LM Studio](https://lmstudio.ai). It turns gaming mode off, unloads its own AI models, moves Whisper to the processor, opens LM Studio with its server on, and loads the model. Nova says "Starting coding mode" right away and "Coding mode is on" when the model has really loaded, which can take a few minutes.
+
+While it is on, only instant commands work. For anything else Nova says "I can't answer questions in coding mode", because its own AI model would take the graphics card back. Setting a new timer or reminder also needs the AI model, so do that before you start. Listing and cancelling them works.
+
+Say "coding mode off" to unload the model, stop the server and close LM Studio, even if you opened LM Studio yourself. Your other programs stay open. Nova's own model loads again the next time you use it. If the model is still working on an answer, Nova first asks "Qwen is still working. Are you sure?" and only goes on after a clear yes. Turning on gaming mode also turns coding mode off, with the same question.
+
+It also works in Romanian ("modul coding", "oprește modul coding") and French ("mode code", "arrête le mode code"), and in the tray menu. After a restart of Nova it is always off, but LM Studio keeps running: say "coding mode off" to close it.
+
+You need LM Studio with its `lms` command line tool, and the model from `CODING_MODEL`. If that model is already loaded, Nova uses it as it is, with the context it was loaded with. Other models in LM Studio are unloaded.
+
+The default settings are for a 12 GB graphics card and 32 GB of memory. On our test PC (RTX 5070) they use 11.4 of 12.2 GB on the graphics card, Windows included, and 12 GB of normal memory. Lower `CODING_GPU` if your other programs need the graphics card. To see an estimate for other numbers without loading the model:
+
+```
+lms load qwen/qwen3.6-35b-a3b --estimate-only --context-length 65536 --gpu 0.4
+```
+
+If a step fails, Nova says what went wrong, unloads what it had loaded and works normally again. The details are in `homegrown.log`.
 
 ## Languages
 
