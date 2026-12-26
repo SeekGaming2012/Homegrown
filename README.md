@@ -1,12 +1,10 @@
 # Homegrown
 
-Your own offline voice assistant for Windows. Local AI, no cloud.
+Your own offline voice assistant for Windows. Local AI, no cloud AI.
 
-Say "Hey Nova" (or press F9), give a command, and it answers out loud. Everything runs on your own PC: the speech recognition, the AI model and the voice. Nothing you say is sent to the internet.
+Say "Hey Nova" (or press F9), give a command, and it answers out loud. Everything runs on your own PC: the speech recognition, the AI model and the voice. Your voice never leaves your PC. Only song searches go online: Nova sends the song name to YouTube, or opens it as a search in Spotify.
 
 https://github.com/user-attachments/assets/3ce1812d-eb7a-459b-854a-74f783d613d4
-
-**Found a bug?** [Report it here](https://github.com/SeekGaming2012/Homegrown/issues/new) and include your Windows version, your Ollama model and the last lines of `homegrown.log` (remove anything private first).
 
 ## What it can do
 
@@ -70,7 +68,7 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 |---|---|
 | High beep | It heard "Hey Nova". Say your command |
 | Low "bloop" | It got your command and is thinking |
-| Short beep after the answer | You can say another command without "Hey Nova" (5 seconds) |
+| Short beep after the answer | You can say another command without "Hey Nova". Off by default, turn it on with `FOLLOW_UP_SECONDS` in `config.py` |
 | Falling tone | Done. Back to waiting for "Hey Nova" |
 | Three beeps | A timer or reminder went off |
 
@@ -160,7 +158,7 @@ python mouth.py    # check that you hear it talk
    ```
 4. Name it Homegrown.
 
-`pythonw` runs it without a terminal window. Messages and errors are written to `homegrown.log` in the project folder. To stop it, right-click the tray icon and choose Quit. Only one copy can run at a time.
+`pythonw` runs it without a terminal window. Messages and errors are written to `homegrown.log` in the project folder. That includes what you say and what Nova answers. The file stays on your PC but is never cleared by itself, so quit Nova and delete it whenever you want. To stop it, right-click the tray icon and choose Quit. Only one copy can run at a time.
 
 ## Settings (config.py)
 
@@ -331,9 +329,8 @@ If the file is missing or can't be loaded, Homegrown falls back to "Hey Jarvis" 
 - It can open apps, but not click or type inside them. It can read your screen, but not control it.
 - Romanian and French work, but not as well as English. The Romanian voice sounds a bit robotic, and a 12B model makes small grammar mistakes in Romanian. Very short commands can be detected as the wrong language.
 - The first question after Nova has been idle for 2 minutes is slow (10 to 20 seconds), because the AI model has to load into the graphics card again. It unloads so your games get the VRAM back. Instant commands are not affected.
-- YouTube songs are the one feature that uses the internet: the search is sent to YouTube. Everything else stays on your PC.
+- Song searches use the internet: the song name goes to YouTube or Spotify. The first start also downloads the Whisper and wake word models. Your voice, questions, notes, screenshots and clipboard stay on your PC.
 
 ## License
 
 MIT
-
