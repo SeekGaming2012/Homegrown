@@ -248,7 +248,7 @@ def start():
     threading.Thread(target=_icon.run, daemon=True).start()
     threading.Thread(target=_keep_menu_on_top, daemon=True).start()
     try:
-        import taskbar_dot                  # the dot on your other monitors' taskbars
+        import taskbar_dot                  # the dot on other monitors' taskbars, or next to Smooth
         taskbar_dot.start()
     except Exception as e:
         print("(no dot on the second taskbar:", e, ")")

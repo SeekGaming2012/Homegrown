@@ -59,9 +59,18 @@ GAMING_WHISPER_SIZE = "small"
 GAMING_OPEN_DISCORD = True      # open Discord when gaming mode starts
 GAMING_VOLUME = None            # Windows volume when it starts, 0 to 100. None = don't change
 
+# Coding mode ("coding mode on" / "coding mode off"): Nova unloads its own AI models and loads a
+# big coding model in LM Studio. The model name must be exactly as in `lms ls`.
+# To try other numbers without loading anything: lms load <model> --estimate-only -c 65536 --gpu 0.4
+CODING_MODEL = "qwen/qwen3.6-35b-a3b"
+CODING_CONTEXT = 65536          # how much code it keeps in mind. Bigger uses more memory
+CODING_GPU = 0.4                # part of the model on the graphics card, 0 to 1 (0.4 fills 11 of 12 GB, with Windows)
+CODING_APPS = []                # other apps to open too, by Start menu name, like ["Visual Studio Code"]
+
 # Windows only shows tray icons on the main monitor. True = Nova also draws its dot
 # on the taskbar of your other monitors (left-click = talk, right-click = menu).
+# If Smooth replaces your taskbar, the dot sits left of Smooth's bar on every monitor.
 SECOND_TASKBAR_DOT = True
 # Room (in pixels) to leave between the clock and Nova's dot on the second taskbar,
-# for other apps that draw icons there too (Bluebatt with 2 icons = 64).
+# for other apps that draw icons there too (Bluebatt with 2 icons = 64). Not used with Smooth.
 SECOND_TASKBAR_DOT_GAP = 64
