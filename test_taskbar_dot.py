@@ -4,12 +4,16 @@ The numbers are from a real PC: a 4K main monitor at 150%, and a Full HD one to 
 Nothing appears on the screen, and it doesn't matter whether Smooth is running.
 """
 import ctypes
+import math
+import time
+import tkinter
 import unittest
 from unittest import mock
 
 import taskbar_dot
 
 LEFT, MAIN = (-1920, 0, 0, 1080), (0, 0, 3840, 2160)
+SHIFT, PANEL = (19, 1), (15, 0.78)       # Smooth's own springs, from its source (crates/motion)
 
 
 class SmoothSpots(unittest.TestCase):
@@ -18,7 +22,7 @@ class SmoothSpots(unittest.TestCase):
         self.islands = {11: [(0, 51), (136, 51), (601, 54)],                # window -> (left, reach)
                         12: [(0, 77), (204, 77), (902, 81)]}
         self.trays = {21: "explorer", 22: "smooth"}                         # window -> its program
-        self.look = mock.Mock(side_effect=lambda bar, line, height=0: self.islands[bar])
+        self.look = mock.Mock(side_effect=lambda shape, line, height=0: self.islands[shape])
         windows = mock.Mock()
         windows.GetWindowRect.side_effect = self.get_rect
         for name, fake in {
@@ -26,6 +30,7 @@ class SmoothSpots(unittest.TestCase):
                 "_monitors": lambda: [(LEFT, LEFT, False, 1.0), (MAIN, MAIN, True, 1.5)],
                 "_windows": lambda cls, title=None: self.bars if cls == "SmoothShell" else self.trays,
                 "_process": lambda window: self.trays.get(window, "smooth"),
+                "_shape": lambda window: window,
                 "_islands": self.look}.items():
             patch = mock.patch.object(taskbar_dot, name, fake)
             patch.start()
@@ -37,18 +42,18 @@ class SmoothSpots(unittest.TestCase):
         return True
 
     def test_left_of_the_bar_on_every_monitor(self):
-        self.assertEqual(taskbar_dot._smooth_spots(), {LEFT: (-1689 - 48, 11, 40, -1689 + 14),
-                                                       MAIN: (827 - 72, 17, 60, 827 + 21)})
+        self.assertEqual(taskbar_dot._smooth_spots(), {LEFT: (-1689 - 48, 11, 40, -1689 + 14, SHIFT),
+                                                       MAIN: (827 - 72, 17, 60, 827 + 21, SHIFT)})
 
     def test_bar_at_the_bottom(self):
         self.bars = {12: (485, 1097, 3357, 2160)}
-        self.assertEqual(taskbar_dot._smooth_spots(), {MAIN: (485 - 72, 2160 - 77, 60, 485 + 21)})
+        self.assertEqual(taskbar_dot._smooth_spots(), {MAIN: (485 - 72, 2160 - 77, 60, 485 + 21, SHIFT)})
         self.look.assert_called_once_with(12, 46, 2160 - 1097)
 
     def test_first_island_is_open_as_a_panel(self):
         self.islands[12] = [(0, 700), (612, 77), (902, 81)]
         # Left of the panel, but not as high as the panel, and with the colours of a normal island.
-        self.assertEqual(taskbar_dot._smooth_spots()[MAIN], (827 - 72, 17, 60, 827 + 612 + 21))
+        self.assertEqual(taskbar_dot._smooth_spots()[MAIN], (827 - 72, 17, 60, 827 + 612 + 21, PANEL))
 
     def test_windows_taskbar(self):
         self.trays = {21: "explorer"}                 # smooth --try: the tray icons stay with Windows
@@ -80,7 +85,7 @@ class Islands(unittest.TestCase):
             gdi32.CombineRgn(shape, shape, part, OR)
             gdi32.DeleteObject(part)
         user32.SetWindowRgn(window, shape, False)     # from here on the shape belongs to Windows
-        return taskbar_dot._islands(window, 31, *args)
+        return taskbar_dot._islands(taskbar_dot._shape(window), 31, *args)
 
     def test_islands_with_a_wider_panel_below_them(self):
         self.assertEqual(self.look(self.ROW + [(5, 61, 400, 600)]), [(40, 51), (176, 51), (317, 54)])
@@ -96,12 +101,78 @@ class Islands(unittest.TestCase):
         self.assertEqual(self.look([]), [])
 
 
+class Spring(unittest.TestCase):
+    def test_in_step_with_smooth(self):
+        for ms in 30, 100, 200, 400:                  # how much of the way is left, by Smooth's formula
+            t = 19 * ms / 1000
+            place, _ = taskbar_dot._spring(1000, 0, 0, *SHIFT, ms)
+            self.assertAlmostEqual(place, 1000 * (1 + t) * math.exp(-t), delta=10)
+
+    def test_a_panel_swings_a_bit_and_then_rests(self):
+        path = [taskbar_dot._spring(1000, 0, 0, *PANEL, ms)[0] for ms in range(0, 1000, 5)]
+        self.assertAlmostEqual(min(path), -20, delta=3)
+        self.assertAlmostEqual(path[-1], 0, delta=1)
+
+    def test_a_new_goal_on_the_way(self):             # goes on from where it is, as fast as it was
+        place, speed = taskbar_dot._spring(0, 0, 100 + 50j, *SHIFT, 80)
+        after = taskbar_dot._spring(place, speed, 0, *SHIFT, 1)[0]
+        self.assertLess(abs(after - place), 1)
+        self.assertGreater(after.real, place.real)
+        self.assertLess(abs(taskbar_dot._spring(place, speed, 0, *SHIFT, 1000)[0]), 0.01)
+
+
+class Flight(unittest.TestCase):
+    """The whole dot from start to end, only without its windows."""
+
+    def test_it_comes_and_follows_and_leaves(self):
+        steps = [{MAIN: (755, 17, 60, 848, SHIFT)}, {MAIN: (655, 17, 60, 748, SHIFT)}, {}]
+        path = []                                     # everywhere the bubble was drawn, None = nowhere
+        end = time.perf_counter() + 10
+
+        def smooth():                                 # the bar does the next step when the bubble is there
+            if path and steps[0] and path[-1] == steps[0][MAIN][:2]:
+                steps.pop(0)
+            if path and path[-1] is None or time.perf_counter() > end:
+                tkinter._default_root.quit()
+            return steps[0]
+
+        def show(window, pixels, width, x, y, monitor):
+            room = (width - 60) // 2                  # for the shadow
+            path.append((x + room, y + room) if width > 1 else None)
+
+        with mock.patch("tkinter.Toplevel"), mock.patch.multiple(
+                taskbar_dot, _smooth_spots=smooth, _show=show, _windows=lambda *_: [], _pace=lambda: 1,
+                _screen_colour=lambda x, y: (20, 15, 15)):
+            taskbar_dot._run()
+        tkinter._default_root.destroy()
+
+        self.assertIsNone(path[-1])
+        first, last = path[0], path[-2]
+        came, left = path.index((755, 17)), path.index((655, 17))
+        for x, y in first, last:                      # over the top edge of the screen
+            self.assertLess(y + 60, 0)
+        shift = [x for x, y in path[came:left + 1] if y == 17]
+        self.assertEqual(len(shift), left + 1 - came)             # straight on
+        self.assertEqual(shift, sorted(shift, reverse=True))      # and never back
+        self.assertGreater(len(set(shift)), 5)                    # and not in one jump
+
+
 class Picture(unittest.TestCase):
     def pixel(self, picture, x, y):                   # from the middle, as (red, green, blue, alpha)
         pixels, width = picture
         at = 4 * ((width // 2 + y) * width + width // 2 + x)
         blue, green, red, alpha = pixels[at:at + 4]
         return red, green, blue, alpha
+
+    def test_nothing_of_it_on_the_next_monitor(self):
+        LAYERED, POPUP = 0x80000, 0x80000000
+        window = ctypes.windll.user32.CreateWindowExW(LAYERED, "STATIC", None, POPUP, 0, 0, 0, 0,
+                                                      None, None, None, None)
+        self.addCleanup(ctypes.windll.user32.DestroyWindow, window)
+        for at, place in {(500, 500): (500, 500, 600, 600), (500, -40): (500, 0, 600, 60),
+                          (-30, 2100): (0, 2100, 70, 2160)}.items():
+            taskbar_dot._show(window, bytes(4 * 100 * 100), 100, *at, MAIN)
+            self.assertEqual(taskbar_dot._rect(window), place)
 
     def test_only_the_dot(self):
         picture = taskbar_dot._picture((40, 200, 90), 32)

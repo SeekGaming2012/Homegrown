@@ -90,7 +90,7 @@ Right-click it to change the voice, personality or language, switch gaming mode 
 
 Windows only shows tray icons on the main monitor, so Nova draws the same dot on the taskbar of your other monitors. Left-click it to talk, right-click it for the menu.
 
-**With [Smooth](https://github.com/fursonek/smooth) instead of the Windows taskbar**, Nova notices by itself and puts the dot left of Smooth's bar, on every monitor, in a bubble that looks like the rest of the bar. It moves along with the bar and hides when the bar hides. Close Smooth and everything is back on the normal taskbar. To turn these dots off, set `SECOND_TASKBAR_DOT = False` in `config.py`.
+**With [Smooth](https://github.com/fursonek/smooth) instead of the Windows taskbar**, Nova notices by itself and puts the dot left of Smooth's bar, on every monitor, in a bubble that looks like the rest of the bar. It glides along when the bar moves, and it leaves and comes back together with the bar. Close Smooth and everything is back on the normal taskbar. To turn these dots off, set `SECOND_TASKBAR_DOT = False` in `config.py`.
 
 ## Requirements
 
