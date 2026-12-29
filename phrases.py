@@ -6,6 +6,7 @@ translated by the model, so nothing breaks if a sentence is missing.
 
 To add a language: add its code to each line (and to LANGUAGES in language.py).
 """
+import calendar
 import re
 
 
@@ -32,8 +33,9 @@ def _fr_minutes(n):
     return "une minute" if n == 1 else f"{n} minutes"
 
 
-_UNITS = {"ro": {"hour": ("o oră", "ore"), "minute": ("un minut", "minute"), "second": ("o secundă", "secunde")},
-          "fr": {"hour": ("une heure", "heures"), "minute": ("une minute", "minutes"),
+_UNITS = {"ro": {"day": ("o zi", "zile"), "hour": ("o oră", "ore"), "minute": ("un minut", "minute"),
+                 "second": ("o secundă", "secunde")},
+          "fr": {"day": ("un jour", "jours"), "hour": ("une heure", "heures"), "minute": ("une minute", "minutes"),
                  "second": ("une seconde", "secondes")}}
 
 
@@ -44,7 +46,14 @@ def _spans(text, lang):
         if lang == "ro":
             return _ro_count(n, single, many)
         return single if n == 1 else f"{n} {many}"
-    return re.sub(r"(\d+) (hour|minute|second)s?", one, text).replace(" and ", {"ro": " și ", "fr": " et "}[lang])
+    return re.sub(r"(\d+) (day|hour|minute|second)s?", one, text).replace(" and ", {"ro": " și ", "fr": " et "}[lang])
+
+
+_DATES = {lang: dict(zip([*calendar.day_name, *calendar.month_name[1:]], names.split())) for lang, names in {
+    "ro": "luni marți miercuri joi vineri sâmbătă duminică ianuarie februarie martie aprilie mai iunie iulie "
+          "august septembrie octombrie noiembrie decembrie",
+    "fr": "lundi mardi mercredi jeudi vendredi samedi dimanche janvier février mars avril mai juin juillet "
+          "août septembre octobre novembre décembre"}.items()}
 
 
 # (English pattern, {language: answer}). {0} is the part in brackets: an app name,
@@ -56,6 +65,13 @@ PHRASES = [
                                  "fr": "J'ouvre {0}."}),
     (r"Sorry, something went wrong\.", {"ro": "Scuze, ceva nu a mers bine.",
                                         "fr": "Désolé, quelque chose s'est mal passé."}),
+    (r"Sorry, I didn't catch that\.", {"ro": "Scuze, nu am înțeles.",
+                                       "fr": "Désolé, je n'ai pas compris."}),
+    (r"Hmm, I'm not sure\.",    {"ro": "Hmm, nu știu sigur.",
+                                 "fr": "Hmm, je ne sais pas trop."}),
+    (r"I couldn't put this answer on your clipboard\.",
+                                {"ro": "Nu am putut pune răspunsul în clipboard.",
+                                 "fr": "Je n'ai pas pu mettre cette réponse dans le presse-papiers."}),
     (r"Done\.",                 {"ro": "Gata.",
                                  "fr": "C'est fait."}),
     (r"Skipping\.",             {"ro": "Trec la următoarea.",
@@ -97,15 +113,24 @@ PHRASES = [
                                  "fr": lambda n: f"Minuteur réglé pour {_fr_minutes(n)}."}),
     (r"When should I remind you\?", {"ro": "Când să-ți amintesc?",
                                      "fr": "Quand est-ce que je dois te le rappeler ?"}),
-    (r"I can only set reminders up to 24 hours ahead\.",
-                                {"ro": "Pot pune mementouri doar pentru următoarele 24 de ore.",
-                                 "fr": "Je peux programmer des rappels seulement dans les 24 heures."}),
-    (r"Okay, I'll remind you in ([\d.]+) minutes?\.",
-                                {"ro": lambda n: f"Bine, îți amintesc peste {_ro_minutes(n)}.",
-                                 "fr": lambda n: f"D'accord, je te le rappelle dans {_fr_minutes(n)}."}),
+    (r"I can only set reminders up to a year ahead\.",
+                                {"ro": "Pot pune mementouri cu cel mult un an înainte.",
+                                 "fr": "Je peux programmer des rappels jusqu'à un an à l'avance."}),
+    (r"Okay, I'll remind you in (.+)\.",
+                                {"ro": lambda left: f"Bine, îți amintesc peste {_spans(left, 'ro')}.",
+                                 "fr": lambda left: f"D'accord, je te le rappelle dans {_spans(left, 'fr')}."}),
     (r"Okay, I'll remind you at (\d+:\d+)\.",
                                 {"ro": "Bine, îți amintesc la ora {0}.",
                                  "fr": "D'accord, je te le rappelle à {0}."}),
+    (r"Okay, I'll remind you tomorrow at (\d+:\d+)\.",
+                                {"ro": "Bine, îți amintesc mâine la ora {0}.",
+                                 "fr": "D'accord, je te le rappelle demain à {0}."}),
+    (r"Okay, I'll remind you on (\w+) (\d+) (\w+) at (\d+:\d+)\.",
+                                {"ro": lambda day, n, month, time: f"Bine, îți amintesc {_DATES['ro'][day]}, "
+                                                                   f"{n} {_DATES['ro'][month]}, la ora {time}.",
+                                 "fr": lambda day, n, month, time: f"D'accord, je te le rappelle {_DATES['fr'][day]} "
+                                                                   f"{'1er' if n == '1' else n} "
+                                                                   f"{_DATES['fr'][month]} à {time}."}),
     (r"You have no timers\.",   {"ro": "Nu ai niciun cronometru.",
                                  "fr": "Tu n'as aucun minuteur."}),
     (r"You have no reminders\.", {"ro": "Nu ai niciun memento.",
@@ -157,6 +182,9 @@ PHRASES = [
     (r"I couldn't find a note about (.+)\.",
                                 {"ro": "Nu am găsit nicio notiță despre {0}.",
                                  "fr": "Je n'ai pas trouvé de note sur {0}."}),
+    (r"There is more than one, so I didn't delete anything: (.+)\.",
+                                {"ro": "Sunt mai multe, așa că nu am șters nimic: {0}.",
+                                 "fr": "Il y en a plusieurs, alors je n'ai rien supprimé : {0}."}),
     (r"Starting the game\.",    {"ro": "Pornesc jocul.",
                                  "fr": "Je lance le jeu."}),
     (r"Game closed\.",          {"ro": "Am închis jocul.",

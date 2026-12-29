@@ -13,7 +13,7 @@ import sounddevice as sd
 
 RATE = 22050
 WAKE_UP_SILENCE = 0.8   # seconds of near-silence before a sound if the headphones may be asleep
-TAIL_SILENCE = 0.5      # seconds of silence after every sound, so nothing gets cut off
+TAIL_SILENCE = 0.5      # seconds of silence after a sound, so the next one doesn't cut it off
 ASLEEP_AFTER = 2.0      # headphones may be asleep after this many seconds of quiet
 VOLUME = 0.35
 
@@ -22,8 +22,9 @@ _last_end = 0.0
 _cache = {}
 
 
-def play(audio, rate, stop_event=None):
-    """Play float audio (-1..1). Waits until done. Returns False if stop_event cut it off."""
+def play(audio, rate, stop_event=None, tail=TAIL_SILENCE):
+    """Play float audio (-1..1) and `tail` seconds of silence. Waits until done.
+    Returns False if stop_event cut it off."""
     global _last_end
     with _lock:
         if time.time() - _last_end > ASLEEP_AFTER:
@@ -33,8 +34,8 @@ def play(audio, rate, stop_event=None):
             audio = np.concatenate([lead, audio.astype(np.float32)])
         # A short quiet tail: Windows still has the last bit of sound in its buffers when
         # playback "ends", and the next sound would cut it off. Now it only cuts the tail.
-        tail = np.zeros(int(rate * TAIL_SILENCE), dtype=np.float32)
-        sd.play(np.concatenate([audio.astype(np.float32), tail]), rate)
+        silence = np.zeros(int(rate * tail), dtype=np.float32)
+        sd.play(np.concatenate([audio.astype(np.float32), silence]), rate)
         finished = True
         while sd.get_stream().active:
             if stop_event is not None and stop_event.is_set():
@@ -60,9 +61,9 @@ def _make_tones(tones):
     return np.concatenate(parts).astype(np.float32)
 
 
-def beep(*tones):
+def beep(*tones, tail=TAIL_SILENCE):
     """Play one or more (frequency, milliseconds) tones, e.g. beep((880, 150))."""
     key = tuple(tones)
     if key not in _cache:
         _cache[key] = _make_tones(tones)
-    play(_cache[key], RATE)
+    play(_cache[key], RATE, tail=tail)

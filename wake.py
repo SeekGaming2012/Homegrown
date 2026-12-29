@@ -5,12 +5,9 @@ Test it:          python wake.py
 Run it hidden:    pythonw wake.py   (no terminal window)
 """
 import os
-import re
 import sys
 import time
 import traceback
-import unicodedata
-import winsound
 
 # Always work from this project's folder (needed when started from the Startup folder)
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
@@ -74,9 +71,18 @@ except Exception as e:   # e.g. a name that isn't a built-in wake word
 FOLLOW_UP_SECONDS = getattr(config, "FOLLOW_UP_SECONDS", 0)   # 0 = only listen after the wake word
 
 
+def _listening_sound(ms):
+    """High beep = I'm listening. What you say before this returns is lost, so the silence after it is short."""
+    tray.set_state("listening")
+    sounds.beep((880, ms), tail=0.1)
+
+
 def _thinking_sound():
+    """You stopped talking."""
+    hotkey.pressed.clear()           # pressed while you were talking: Nova was listening already
     tray.set_state("thinking")
-    sounds.beep((500, 90))           # low "bloop" = got it, thinking
+    # Low "bloop" = got it, thinking. In the background, so Whisper doesn't wait for it.
+    threading.Thread(target=sounds.beep, args=((500, 90),), daemon=True).start()
 
 
 def _done_sound():
@@ -87,7 +93,7 @@ def _done_sound():
 # "Are you sure?" closes a game and loses unsaved progress, so only a clear yes counts:
 # the reply needs a yes word, and every other word must be a harmless one from OK_WORDS.
 # Anything else ("I'm not sure", "yes, but wait", a misheard word) leaves the game open.
-# Written without accents, because is_yes() removes them.
+# Written without accents, because language.plain() removes them.
 YES_WORDS = set("yes yeah yep yup sure confirm close "
                 "da sigur inchide confirm "
                 "oui ouais ferme".split())
@@ -98,13 +104,8 @@ OK_WORDS = set("i m am it the game please do ok okay now go ahead just that and 
 
 def is_yes(reply, game=""):
     """True only for a clear yes, in English, Romanian or French."""
-    def words(text):
-        text = unicodedata.normalize("NFD", text.lower())
-        text = "".join(c for c in text if not unicodedata.combining(c))
-        return set(re.findall(r"[a-z0-9]+", text))
-
-    said = words(reply)
-    if "?" in reply or not said <= YES_WORDS | OK_WORDS | words(game):
+    said = set(language.plain(reply).split())
+    if "?" in reply or not said <= YES_WORDS | OK_WORDS | set(language.plain(game).split()):
         return False
     return bool(said & YES_WORDS) or {"do", "it"} <= said
 
@@ -113,8 +114,7 @@ def confirm_pending(stream):
     """Listen for yes/no after an "are you sure?" question (closing a game, or stopping a busy Qwen)."""
     action, brain.pending_action = brain.pending_action, None
     lang = ears.last_language          # of the command: a short "da" is easily heard as another language
-    tray.set_state("listening")
-    sounds.beep((880, 80))
+    _listening_sound(80)
     reply = listen(stream, wait_for_speech=5, on_recorded=_thinking_sound).lower()
     print("You:", reply or "(nothing)")
     if is_yes(reply, game=action.replace("close_game_", "").replace("_", " ")):
@@ -128,6 +128,17 @@ def confirm_pending(stream):
     print(f"{config.ASSISTANT_NAME}:", result)
     tray.set_state("talking")
     speak(result, lang)
+
+
+def _score(audio, level):
+    """How much this sounds like the wake word (0 to 1). level: how loud it was before this.
+    Quiet mics are boosted first. Returns the score, the new level and the boost."""
+    audio = np.squeeze(audio)
+    # Aim for loud speech around half of full volume
+    level = max(level * 0.995, float(np.abs(audio).max()))
+    gain = min(8.0, max(1.0, 0.5 / level)) if level > 0.003 else 1.0   # only boost, never turn down
+    pcm = (np.clip(audio * gain, -1, 1) * 32767).astype(np.int16)
+    return max(detector.predict(pcm).values()), level, gain
 
 
 class _InterruptWatcher:
@@ -151,11 +162,7 @@ class _InterruptWatcher:
             except Exception as e:
                 print(f"(interrupt watcher stopped: {e})")
                 return
-            audio = np.squeeze(audio)
-            level = max(level * 0.995, float(np.abs(audio).max()))
-            gain = min(8.0, max(1.0, 0.5 / level)) if level > 0.003 else 1.0
-            pcm = (np.clip(audio * gain, -1, 1) * 32767).astype(np.int16)
-            score = max(detector.predict(pcm).values())
+            score, level, _ = _score(audio, level)
             if hotkey.pressed.is_set():          # the hotkey also interrupts
                 hotkey.pressed.clear()
                 score = 1.0
@@ -237,8 +244,7 @@ def handle_command(stream):
     After answering it keeps listening a few seconds for a follow-up,
     so you don't have to say "Hey Jarvis" again for every command.
     """
-    tray.set_state("listening")
-    sounds.beep((880, 150))          # high beep = I'm listening
+    _listening_sound(150)
     threading.Thread(target=_warm_up, daemon=True).start()
     first = True
     while True:
@@ -250,7 +256,8 @@ def handle_command(stream):
             if first:
                 print("(heard nothing useful)")
                 tray.set_state("talking")
-                speak(language.sorry(), "en" if language.setting() == "auto" else language.setting())
+                lang = "en" if language.setting() == "auto" else language.setting()
+                speak(brain.translate("Sorry, I didn't catch that.", lang), lang)
             _done_sound()
             return
         print("You:", heard)
@@ -270,8 +277,7 @@ def handle_command(stream):
         if mouth.STOP.is_set():              # you said the wake word while it talked
             mouth.STOP.clear()
             first = True                     # listen for a fresh command
-            tray.set_state("listening")
-            sounds.beep((880, 150))
+            _listening_sound(150)
             continue
         if brain.pending_action:           # it asked "are you sure?"
             confirm_pending(stream)
@@ -279,8 +285,7 @@ def handle_command(stream):
             _done_sound()
             return
         first = False
-        tray.set_state("listening")
-        sounds.beep((880, 80))       # short beep = you can say another command now
+        _listening_sound(80)         # short beep = you can say another command now
 
 
 def _command_failed():
@@ -323,12 +328,7 @@ def run_forever():
                 while device is not None or i < int(5 / 0.08):   # fallback mic: re-check every 5 s
                     i += 1
                     audio, _ = stream.read(FRAME)
-                    audio = np.squeeze(audio)
-                    # Auto-boost quiet mics: aim for loud speech around half of full volume
-                    level = max(level * 0.995, float(np.abs(audio).max()))
-                    gain = min(8.0, max(1.0, 0.5 / level)) if level > 0.003 else 1.0   # only boost, never turn down
-                    pcm = (np.clip(audio * gain, -1, 1) * 32767).astype(np.int16)
-                    score = max(detector.predict(pcm).values())
+                    score, level, gain = _score(audio, level)
                     if score > 0.2:
                         best = max(best, score)
                     if hotkey.pressed.is_set():          # hotkey = same as saying the wake word

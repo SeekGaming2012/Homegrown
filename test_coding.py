@@ -333,7 +333,7 @@ class NoOllamaModel(CodingTest):
             clipboard.ask("summarise")
             screen.look("what is this")
         with self.assertRaises(requests.RequestException):
-            brain._ask_model(stream=False)
+            brain._ask_model()
         self.assertEqual((self.ollama.loaded, self.ollama.chats), ({}, []))
 
     def test_questions_are_refused(self):
@@ -346,7 +346,6 @@ class NoOllamaModel(CodingTest):
                 ("Spune-mi o glumă", "ro", "Nu pot răspunde la întrebări în modul coding."),
                 ("Raconte une blague", "fr", "Je ne peux pas répondre aux questions en mode code.")):
             self.assertEqual(self.say(text, lang), answer)
-            self.assertEqual(brain.think(text, lang), answer)
         self.assertEqual(brain.history, history)
         self.assertEqual((self.ollama.loaded, self.ollama.chats), ({}, []))
 

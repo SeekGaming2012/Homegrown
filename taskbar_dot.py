@@ -23,6 +23,7 @@ from ctypes import wintypes
 import numpy as np
 
 import config
+from tray import COLOURS
 
 SLOT = 32                 # like a tray icon at 100% scale: 32 px slot
 DOT = 16                  # the dot itself
@@ -31,9 +32,6 @@ SECONDS_WIDTH = 24        # extra room when the clock shows seconds
 ISLAND = 40               # how high Smooth's islands are...
 ISLAND_EDGE = 11          # ...and how far from the edge of the screen
 SHIFTING, PANEL_OPEN, LEAVING = (19, 1), (15, 0.78), (24, 1)     # (strength, damping), see _spring
-
-COLOURS = {"waiting": (150, 150, 150), "listening": (40, 200, 90),
-           "thinking": (240, 190, 30), "talking": (60, 140, 240)}
 
 _state = "waiting"
 user32 = ctypes.windll.user32

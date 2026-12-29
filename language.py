@@ -11,8 +11,11 @@ import config
 LANGUAGES = {"en": "English", "ro": "Romanian", "fr": "French"}   # what Nova supports
 CHOICE_FILE = "language.txt"
 
-# Example sentences that help Whisper spell each language properly (with ă, î, ș, ț, é...)
-HINTS = {"ro": "Salut, Nova. Deschide Spotify. Spune-mi o glumă. Pune o melodie pe YouTube. "
+# Whisper gets these to spell names right ("FC 27" instead of "AC27"), and each language (with ă, î, ș, ț, é...)
+HINTS = {"en": f"{getattr(config, 'WAKE_PHRASE', 'Hey Jarvis')}, open Claude, Spotify, Steam, Discord, "
+               "Obsidian, Chrome, FC 27, Phasmophobia, gaming mode off, stop gaming mode, "
+               "coding mode on, coding mode off",
+         "ro": "Salut, Nova. Deschide Spotify. Spune-mi o glumă. Pune o melodie pe YouTube. "
                "Setează un cronometru de cinci minute. Cât e ceasul? Mulțumesc! Oprește modul gaming. "
                "Pornește modul coding.",
          "fr": "Salut, Nova. Ouvre Spotify. Raconte-moi une blague. Mets une chanson sur YouTube. "
@@ -47,14 +50,3 @@ def set_setting(value):
 
 def name(code):
     return LANGUAGES.get(code, "English")
-
-
-SORRY = {"en": "Sorry, I didn't catch that.",
-         "ro": "Scuze, nu am înțeles.",
-         "fr": "Désolé, je n'ai pas compris."}
-
-
-def sorry():
-    """ "I didn't catch that" in the locked language (English when automatic)."""
-    chosen = setting()
-    return SORRY.get(chosen, SORRY["en"])

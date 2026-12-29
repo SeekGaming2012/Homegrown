@@ -24,6 +24,8 @@ language.txt
 # Your notes
 notes.json*
 notes.old.json
+# Claude Code's own files, with whole copies of this project
+.claude/
 # Secrets
 .env
 .env.*

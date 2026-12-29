@@ -32,7 +32,8 @@ Always reply with JSON only, in one of these two shapes:
 {{"action": "<one action name from the list>"}}
 {{"action": "set_timer", "minutes": <number>}}
 {{"action": "set_reminder", "minutes": <number>, "text": "<what to remind about>"}}
-{{"action": "set_reminder", "at": "<HH:MM, 24-hour clock>", "text": "<what to remind about>"}}
+{{"action": "set_reminder", "at": "<HH:MM, 24-hour clock>", "date": "<YYYY-MM-DD>", "text": "<what to remind about>"}}
+Leave out "date" if the user didn't say a day. Look the date up in the calendar.
 Use set_reminder when the user wants to be reminded of something (a timer only beeps).
 {{"action": "list_alarms", "kind": "<timer or reminder>"}}
 Use list_alarms when the user asks which timers or reminders are set, or how much time is left.
@@ -87,7 +88,7 @@ _pending_said = ""     # what you said, if that is needed again after the "yes"
 
 # How many recent messages Nova remembers (you + Nova together).
 # Older ones are forgotten, so answers don't get slower the longer Nova runs.
-MAX_MESSAGES = getattr(config, "MAX_HISTORY_MESSAGES", 20)
+MAX_MESSAGES = 20
 
 
 def _trim_history():
@@ -110,21 +111,30 @@ def warm_up():
         print(f"(model ready after {time.time() - started:.1f}s"
               + (f", had to load it: {load:.1f}s)" if load > 0.5 else ")"))
     except (requests.RequestException, ValueError):
-        pass  # not a big deal - think() will load it anyway
+        pass  # not a big deal - think_stream() will load it anyway
 
 
-def _ask_model(stream, extra=None):
+def _calendar():
+    """Today and the next 7 days. The model can't work out the date of "Friday", but it can look it up."""
+    # Not "the day after tomorrow/poimâine": with "tomorrow" next to it, the model takes poimâine for tomorrow
+    names = ["today/azi/aujourd'hui = ", "tomorrow/mâine/demain = ", "poimâine/après-demain = "]
+    today = datetime.date.today()
+    return "\nCalendar: " + ", ".join(f"{name}{today + datetime.timedelta(days=n):%A %Y-%m-%d}"
+                                      for n, name in enumerate(names + [""] * 5)) + "."
+
+
+def _ask_model(extra=None):
     """extra: background info (like game notes) for this question only. It is put
     just before the question and not kept, so it doesn't fill up the history."""
     _trim_history()
-    messages = history
+    messages = [{"role": "system", "content": history[0]["content"] + _calendar()}] + history[1:]
     if extra:
-        messages = history[:-1] + [{"role": "system", "content": extra}] + history[-1:]
+        messages.insert(-1, {"role": "system", "content": extra})
     return requests.post(
         config.OLLAMA_URL,
         json={**gaming.llm(), "messages": messages,
-              "stream": stream, "format": "json", "think": False},
-        timeout=120, stream=stream,
+              "stream": True, "format": "json", "think": False},
+        timeout=120, stream=True,
     )
 
 
@@ -188,12 +198,14 @@ def _handle(raw):
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
-        return raw  # model didn't give JSON, just say what it wrote
+        data = {"reply": raw.strip()}  # model didn't give JSON, just say what it wrote
     if not isinstance(data, dict):
         data = {}  # valid JSON but not an object, like []: treat it as no answer
 
     global pending_action
     action = data.get("action", "none")
+    if isinstance(action, dict):  # {"action": {"none": "It's Tuesday."}}, sometimes when you ask the date
+        data, action = {"reply": action.get("none")}, "none"
     if action in actions.NEEDS_CONFIRM:
         pending_action = action
         game = action.replace("close_game_", "").replace("_", " ")
@@ -214,12 +226,17 @@ def _handle(raw):
         return _Ready(screen.look(data.get("query"), language.name(_lang)))
     if action == "cancel_alarm" and not commands.says_all(history[-2]["content"]):
         data.pop("all", None)                # the model sometimes adds it for "cancel the timer"
+    if action == "delete_notes":
+        said = history[-2]["content"]
+        data["all"] = commands.says_all_notes(said)     # the model also writes "all" for "delete the note"
+        if not data.get("query"):                       # and the small one often doesn't write which note
+            data["query"] = "last" if re.search(r"\b(last|ultim|dernier)", language.plain(said)) else "all"
     if action != "none":
         result = actions.run(action, data.get("minutes"), data.get("query") or data.get("app"), data)
         if isinstance(result, list):         # several sentences: each has its own ready translation
             return _Ready(" ".join(translate(s, _lang) for s in result))
         return result or "Sorry, I can't do that one."
-    return data.get("reply", "Hmm, I'm not sure.")
+    return _Ready(data["reply"]) if data.get("reply") else "Hmm, I'm not sure."
 
 
 def _tagged(user_text, lang):
@@ -234,12 +251,8 @@ def translate(text, lang):
     if ready:
         return ready
     try:
-        r = requests.post(config.OLLAMA_URL, timeout=30, json={
-            **gaming.llm(), "stream": False, "think": False,
-            "messages": [{"role": "user", "content":
-                          f"Translate into {language.name(lang)}. Keep names, numbers and times "
-                          f"as they are. Reply with only the translation:\n{text}"}]})
-        return r.json()["message"]["content"].strip() or text
+        return gaming.ask(f"Translate into {language.name(lang)}. Keep names, numbers and times "
+                          f"as they are. Reply with only the translation:\n{text}", timeout=30) or text
     except Exception:
         return text
 
@@ -282,31 +295,17 @@ def _instant(user_text, lang):
     return answer
 
 
-def think(user_text, lang="en"):
-    """Send what the user said to the model and return what to say back."""
-    global _lang
-    _lang = lang
-    answer = _instant(user_text, lang)
-    if answer is not None:
-        return answer
-    history.append({"role": "user", "content": _tagged(user_text, lang)})
-    response = _ask_model(stream=False, extra=gamehelp.notes_for(user_text))
-    response.raise_for_status()
-    raw = response.json()["message"]["content"]
-    history.append({"role": "assistant", "content": raw})
-    return _act(raw, lang)
-
-
-_ESCAPES = {"n": " ", "t": " ", '"': '"', "\\": "\\", "/": "/"}
-_SENTENCE_END = re.compile(r"[.!?](\s)")
+# JSON text up to its closing quote. Half a code, like "\u01" from "\u0103" (ă), is left for later.
+_JSON_TEXT = re.compile(r'(?:[^"\\]|\\u[0-9a-fA-F]{4}|\\[^u])*')
+_SENTENCE_END = re.compile(r"[.!?]\s")
 
 
 def think_stream(user_text, say, lang="en"):
-    """Like think(), but for normal answers it starts talking after the FIRST sentence.
+    """Send what the user said to the model. It starts talking after the FIRST sentence.
 
     The model writes its answer piece by piece. As soon as a whole sentence of
     the "reply" is there, say(sentence) is called, while the rest is still being
-    written. Actions (open app, timer, ...) work exactly like think().
+    written. Actions (open app, timer, ...) are done when the model has finished.
 
     Returns (answer_text, already_spoken).
     """
@@ -316,61 +315,44 @@ def think_stream(user_text, say, lang="en"):
     if answer is not None:
         return answer, False
     history.append({"role": "user", "content": _tagged(user_text, lang)})
-    raw, buf, spoken = "", "", []
-    in_reply, reply_done, escaped = False, False, False
+    raw, spoken = "", []
+    start = None                 # where the text of the "reply" starts in raw
+    text, said = "", 0           # that text so far, and how much of it was said
 
-    with _ask_model(stream=True, extra=gamehelp.notes_for(user_text)) as response:
+    with _ask_model(extra=gamehelp.notes_for(user_text)) as response:
         response.raise_for_status()
         for line in response.iter_lines():
             if not line:
                 continue
             chunk = json.loads(line)
-            piece = chunk.get("message", {}).get("content", "")
-            raw += piece
+            if "error" in chunk:                 # Ollama stopped halfway
+                raise RuntimeError(chunk["error"])
+            raw += chunk.get("message", {}).get("content", "")
 
-            new_text = ""
-            if not in_reply:
+            if start is None:
                 m = re.search(r'"reply"\s*:\s*"', raw)
                 if m and '"none"' in raw[:m.start()]:   # it's a normal answer, not an action
-                    in_reply = True
-                    new_text = raw[m.end():]
-            elif not reply_done:
-                new_text = piece
-
-            for ch in new_text:                      # read the reply text, character by character
-                if reply_done:
-                    break
-                if escaped:
-                    buf += _ESCAPES.get(ch, ch)
-                    escaped = False
-                elif ch == "\\":
-                    escaped = True
-                elif ch == '"':
-                    reply_done = True
-                else:
-                    buf += ch
-
-            while True:                              # say every finished sentence right away
-                m = _SENTENCE_END.search(buf)
-                if not m:
-                    break
-                sentence, buf = buf[:m.end()].strip(), buf[m.end():]
-                if sentence:
-                    spoken.append(sentence)
-                    say(sentence)
+                    start = m.end()
+            if start is not None:
+                # From the start each time: a smiley is two codes, and the second one may come later
+                text = json.loads(f'"{_JSON_TEXT.match(raw, start)[0]}"', strict=False)
+                while m := _SENTENCE_END.search(text, said):     # say every finished sentence right away
+                    spoken.append(" ".join(text[said:m.end()].split()))
+                    said = m.end()
+                    say(spoken[-1])
 
             if chunk.get("done"):
                 break
 
     history.append({"role": "assistant", "content": raw})
-    if in_reply:
-        if buf.strip():
-            spoken.append(buf.strip())
-            say(buf.strip())
-        return " ".join(spoken) or "Hmm, I'm not sure.", True
+    if start is not None:
+        if text[said:].strip():
+            spoken.append(" ".join(text[said:].split()))
+            say(spoken[-1])
+        return " ".join(spoken) or translate("Hmm, I'm not sure.", lang), bool(spoken)
     return _act(raw, lang), False
 
 if __name__ == "__main__":
     print(f"Type to {config.ASSISTANT_NAME} (Ctrl+C to quit)")
     while True:
-        print(f"{config.ASSISTANT_NAME}:", think(input("You: ")))
+        print(f"{config.ASSISTANT_NAME}:", think_stream(input("You: "), lambda sentence: None)[0])

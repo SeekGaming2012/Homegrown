@@ -19,7 +19,7 @@ https://github.com/user-attachments/assets/3ce1812d-eb7a-459b-854a-74f783d613d4
 | "Set a timer for 10 minutes" | Beeps when the time is up |
 | "What timers do I have?" / "How long is left on my timer?" / "What reminders do I have?" | Lists them with the time left |
 | "Cancel the 10 minute timer" / "Cancel the reminder about pills" / "Cancel all timers" | Cancels them and says which ones |
-| "Remind me in 20 minutes to take out the trash" / "Remind me at 17:30 to call grandma" | Beeps and says the reminder out loud |
+| "Remind me in 20 minutes to take out the trash" / "Remind me at 17:30 to call grandma" / "Remind me on Friday at 9 to pay the rent" | Beeps and says the reminder out loud |
 | "Open FC 27" / "Open Phasmophobia" | Launches the game through Steam |
 | "Close FC 27" | Asks "are you sure?" first. Say yes and it closes the game (unsaved progress is lost) |
 | "What time is it?" | Tells the time |
@@ -155,6 +155,12 @@ python ears.py     # check that it understands you
 python mouth.py    # check that you hear it talk
 ```
 
+To run the automatic tests (they use fakes, so nothing is opened, played or deleted):
+
+```
+python -m unittest
+```
+
 ### Start it automatically with Windows
 
 1. Press Windows key + R, type `shell:startup` and press Enter.
@@ -225,7 +231,7 @@ Switch by saying "change your voice" or "use Ryan's voice", or in the tray icon 
 
 ## Notes, screen and clipboard
 
-**Notes.** "Note that...", "read my notes", "delete the last note", "delete all my notes". They are saved in `notes.json` on your PC (never uploaded to GitHub) and survive a restart. After "delete all my notes", the old ones are still in `notes.old.json`, in case Nova misunderstood you.
+**Notes.** "Note that...", "read my notes", "delete the last note", "delete the note about milk", "delete all my notes". If several notes match, Nova lists them and deletes nothing. They are saved in `notes.json` on your PC (never uploaded to GitHub) and survive a restart. After "delete all my notes", the old ones are still in `notes.old.json`, in case Nova misunderstood you.
 
 **Screen.** "What's on my screen?", "what does this error say?", "translate this page". Nova takes one screenshot, only when you ask, and sends it to your local model. It is not saved. This needs a model that can see images: run `ollama show <your model>` and look for `vision` under Capabilities (`gemma4:12b` has it). Small text is sometimes misread, and games in exclusive fullscreen can give a black screenshot (borderless windowed works).
 
@@ -275,7 +281,7 @@ To use another one, change `GAMING_MODEL` in `config.py`. If it can't see images
 
 **Check it:** ask Nova something in gaming mode, then run `ollama ps` in PowerShell. It should show only the small model, with `100% CPU`.
 
-The small model makes more mistakes than the big one, especially with game questions. Whisper `small` also understands Romanian and French less well. If a step fails, Nova says which one and keeps using what still works.
+The small model makes more mistakes than the big one, especially with game questions and with the day of a reminder ("on Monday"). Nova says the day back, so check that it's right. Whisper `small` also understands Romanian and French less well. If a step fails, Nova says which one and keeps using what still works.
 
 ## Coding mode
 
@@ -355,7 +361,8 @@ If the file is missing or can't be loaded, Homegrown falls back to "Hey Jarvis" 
 
 - "Hey Nova" misses more often than "Hey Jarvis". "Hey Jarvis" and F9 always work as a backup.
 - Without Spotify Premium it cannot start a specific song by itself. It opens the search results and you click play.
-- Timers and reminders are saved in `alarms.json` and survive a restart. If one went off while Nova was closed (less than 12 hours ago), it is said right after starting. If one goes off while the PC sleeps, it is said when the PC wakes up.
+- Reminders can be set up to a year ahead, timers up to 10 hours.
+- Timers and reminders are saved in `alarms.json` and survive a restart. If one went off while Nova was closed (less than 12 hours ago), it is said right after starting. If one goes off while the PC sleeps, it is said when the PC wakes up. If one goes off while you're talking to Nova, it comes right after the answer.
 - Interrupting while it talks works best with headphones. With speakers, the mic can hear Nova's own voice.
 - It can open apps, but not click or type inside them. It can read your screen, but not control it.
 - Romanian and French work, but not as well as English. The Romanian voice sounds a bit robotic, and a 12B model makes small grammar mistakes in Romanian. Very short commands can be detected as the wrong language.

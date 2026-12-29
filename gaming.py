@@ -39,10 +39,16 @@ def llm():
             "options": options, "keep_alive": "2m"}
 
 
-def _ollama(path, **body):
-    r = requests.post(config.OLLAMA_URL.replace("/api/chat", path), json=body, timeout=120)
+def _ollama(path, timeout=120, **body):
+    r = requests.post(config.OLLAMA_URL.replace("/api/chat", path), json=body, timeout=timeout)
     r.raise_for_status()
     return r.json()
+
+
+def ask(prompt, timeout=120, **extra):
+    """One question that isn't part of the conversation. Returns the whole answer."""
+    return _ollama("/api/chat", timeout, **llm(), stream=False, think=False,
+                   messages=[{"role": "user", "content": prompt, **extra}])["message"]["content"].strip()
 
 
 def can_see():

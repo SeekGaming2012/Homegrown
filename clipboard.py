@@ -5,11 +5,9 @@
 so you can paste it (Ctrl+V). Everything stays on your PC.
 """
 import ctypes
+import time
 from ctypes import wintypes
 
-import requests
-
-import config
 import gaming
 
 MAX_CHARS = 8000        # longer text is cut so it (and a translation of it) fits in the model's memory (~3 pages)
@@ -28,10 +26,19 @@ _kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
 _kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
 
 
+def _open():
+    """Only one program at a time can have the clipboard open, so keep trying for half a second."""
+    for _ in range(10):
+        if _user32.OpenClipboard(None):
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def get_text():
     """The text on the clipboard, or "" if there is none (e.g. you copied a picture)."""
-    if not _user32.OpenClipboard(None):
-        return ""
+    if not _open():
+        raise OSError("another program keeps the clipboard open")
     try:
         handle = _user32.GetClipboardData(CF_UNICODETEXT)
         if not handle:
@@ -46,7 +53,7 @@ def get_text():
 
 
 def set_text(text):
-    """Put text on the clipboard, so you can paste it with Ctrl+V."""
+    """Put text on the clipboard, so you can paste it with Ctrl+V. Returns False if that didn't work."""
     data = ctypes.create_unicode_buffer(text)
     size = ctypes.sizeof(data)
     handle = _kernel32.GlobalAlloc(GMEM_MOVEABLE, size)
@@ -55,7 +62,7 @@ def set_text(text):
     pointer = _kernel32.GlobalLock(handle)
     ctypes.memmove(pointer, data, size)
     _kernel32.GlobalUnlock(handle)
-    if not _user32.OpenClipboard(None):
+    if not _open():
         return False
     try:
         _user32.EmptyClipboard()
@@ -80,16 +87,15 @@ def ask(task, language_name="English"):
               "Keep it short (at most 5 sentences) unless the task is a translation; "
               "then give the full translation and nothing else.")
     try:
-        r = requests.post(config.OLLAMA_URL, timeout=180, json={
-            **gaming.llm(), "stream": False, "think": False,
-            "messages": [{"role": "user", "content": prompt}]})
-        r.raise_for_status()
-        answer = r.json()["message"]["content"].strip()
+        answer = gaming.ask(prompt, timeout=180)
     except Exception as e:
         print("(clipboard question failed:", e, ")")
         return "I couldn't work on what you copied right now."
     if not answer:
         return "I couldn't make sense of what you copied."
-    set_text(answer)            # so you can paste the summary or translation
-    print(f"(clipboard: {len(text)} characters{' (cut)' if cut else ''}, answer copied back)")
+    copied = set_text(answer)   # so you can paste the summary or translation
+    print(f"(clipboard: {len(text)} characters{' (cut)' if cut else ''}, answer {'' if copied else 'NOT '}copied back)")
+    if not copied:
+        import brain            # imported here because brain.py imports this file
+        answer += " " + brain.translate("I couldn't put this answer on your clipboard.", brain._lang)
     return answer

@@ -6,7 +6,6 @@ To add a new action: write a small function and add it to ACTIONS.
 import ctypes
 import datetime
 import difflib
-import glob
 import json
 import os
 import re
@@ -14,7 +13,6 @@ import subprocess
 import threading
 import time
 import urllib.parse
-import winsound
 
 import language
 import sounds
@@ -264,7 +262,7 @@ def _schedule(alarm):
 
 
 def _ring(alarm):
-    if alarm not in _alarms:                 # cancelled while another one was ringing
+    if alarm not in _alarms:                 # cancelled while it had to wait
         return
     try:
         if alarm["kind"] == "timer":
@@ -287,8 +285,10 @@ def _alarm_loop():
     while True:
         tick.wait(1)
         for alarm in [a for a in _alarms if a["due"] <= time.time()]:
+            import gaming                    # imported here because gaming.py imports this file
             try:
-                _ring(alarm)
+                with gaming.lock:            # not while you're talking to Nova: the mic would hear it
+                    _ring(alarm)
             except Exception as e:           # e.g. the file is locked: the other alarms must still ring
                 print(f"(could not update {ALARMS_FILE}: {e})")
 
@@ -350,35 +350,41 @@ def _say_reminder(text, missed=False, lang="en"):
 
 
 def set_reminder(data=None):
-    """Remind you later, out loud. data has "text" and either "minutes" or "at" ("17:30")."""
+    """Remind you later, out loud. data has "text" and either "minutes" or "at" ("17:30").
+    With "at" there is also a "date" ("2027-01-15") if you said a day."""
     import brain
     data = data or {}
     text = str(data.get("text") or "").strip() or "you asked me to remind you"
-    seconds = None
+    now = datetime.datetime.now()
+    due = when = None
     if data.get("at"):
         try:
-            h, m = (int(x) for x in str(data["at"]).split(":")[:2])
-            now = datetime.datetime.now()
-            target = now.replace(hour=h, minute=m, second=0, microsecond=0)
-            if target <= now:
+            day, _, clock = str(data["at"]).rpartition("T")    # the model sometimes writes "2027-01-15T17:30"
+            h, m = (int(x) for x in clock.split(":")[:2])
+            day = day or data.get("date")
+            day = datetime.date.fromisoformat(day) if day else now.date()
+            target = datetime.datetime.combine(day, datetime.time(h, m))
+            if target <= now and day == now.date():
                 target += datetime.timedelta(days=1)   # "at 8:00" when it's already 9 -> tomorrow
-            seconds = (target - now).total_seconds()
-            when = f"at {target.strftime('%H:%M')}"
+            due = target.timestamp()                   # not now + seconds: the clocks may change before then
+            when = f"at {target:%H:%M}"
+            days = (target.date() - now.date()).days
+            if days:                                   # Nova says the day, so you hear it if it's wrong
+                when = ("tomorrow " if days == 1 else f"on {target:%A} {target.day} {target:%B} ") + when
         except (ValueError, TypeError):
             pass
-    if seconds is None:
+    if due is None:
         try:
-            minutes = float(data.get("minutes"))
+            due = now.timestamp() + float(data.get("minutes")) * 60
         except (TypeError, ValueError):
             return "When should I remind you?"
-        if not 0 < minutes <= 24 * 60:
-            return "I can only set reminders up to 24 hours ahead."
-        seconds = minutes * 60
-        shown = int(minutes) if minutes == int(minutes) else minutes
-        when = f"in {shown} minute" + ("" if shown == 1 else "s")
-    _schedule({"id": _new_id(), "kind": "reminder", "text": text, "lang": brain._lang,
-               "due": time.time() + seconds})
-    return f"Okay, I'll remind you {when}."
+    seconds = due - now.timestamp()
+    if seconds <= 0:
+        return "When should I remind you?"
+    if seconds > 366 * 24 * 3600:                      # Nova doesn't say the year
+        return "I can only set reminders up to a year ahead."
+    _schedule({"id": _new_id(), "kind": "reminder", "text": text, "lang": brain._lang, "due": due})
+    return f"Okay, I'll remind you {when or 'in ' + _span(seconds)}."
 
 
 # ---- List and cancel timers and reminders ----
@@ -387,7 +393,8 @@ def _span(seconds):
     seconds = max(1, round(seconds))
     if seconds >= 300:
         seconds = round(seconds / 60) * 60
-    parts = ((seconds // 3600, "hour"), (seconds // 60 % 60, "minute"), (seconds % 60, "second"))
+    parts = ((seconds // 86400, "day"), (seconds // 3600 % 24, "hour"), (seconds // 60 % 60, "minute"),
+             (seconds % 60, "second"))
     return " ".join(f"{n} {unit}" + ("" if n == 1 else "s") for n, unit in parts if n)
 
 
@@ -534,22 +541,26 @@ def read_notes():
     return f"You have {len(notes)} notes. {listed}."
 
 
-def delete_notes(query=None):
-    """query: "all", "last", or words from the note to delete."""
+def delete_notes(query=None, said_all=True):
+    """query: "all", "last", or words from the note to delete. If it isn't clear which one, delete nothing.
+    said_all: False if "all" is only what the model made of it, and you didn't say it."""
     notes = _load_notes()
     if not notes:
         return "You have no notes."
-    q = str(query or "last").strip().lower()
+    q = str(query or "").strip(" .").lower() or "last"
     if q in ("all", "everything", "toate", "tout"):
-        os.replace(NOTES_FILE, "notes.old.json")     # kept, in case you were misunderstood
-        return "All notes deleted."
+        if said_all:
+            os.replace(NOTES_FILE, "notes.old.json")     # kept, in case you were misunderstood
+            return "All notes deleted."
+        q = ""                                       # fits every note, so only a single one gets deleted
     if q in ("last", "ultima", "ultimul", "dernière", "dernier"):
         gone = notes.pop()
     else:
-        found = [n for n in notes if q in n.lower()] or \
-            difflib.get_close_matches(q, notes, n=1, cutoff=0.5)
+        found = [n for n in notes if n.lower() == q] or [n for n in notes if q in n.lower()]
         if not found:
             return f"I couldn't find a note about {query}."
+        if len(set(found)) > 1:
+            return f"There is more than one, so I didn't delete anything: {', '.join(found)}."
         gone = found[0]
         notes.remove(gone)
     _save_list(NOTES_FILE, notes)
@@ -668,7 +679,7 @@ def _close_programs_in(folder):
     return "I couldn't close the game." if running & _running_exes() else "Game closed."
 
 
-def _make_game_closer(name, app_id):
+def _make_game_closer(app_id):
     def close():
         folder = _steam_game_folder(app_id)
         if not folder:
@@ -691,7 +702,7 @@ def _make_game_launcher(app_id):
 for _name, _app_id in GAMES.items():
     if _app_id:  # skip games without an ID yet
         ACTIONS[f"open_game_{_name}"] = _make_game_launcher(_app_id)
-        ACTIONS[f"close_game_{_name}"] = _make_game_closer(_name, _app_id)
+        ACTIONS[f"close_game_{_name}"] = _make_game_closer(_app_id)
         NEEDS_CONFIRM.add(f"close_game_{_name}")
 
 
@@ -706,8 +717,9 @@ def run(name, minutes=None, query=None, data=None):
         return func(minutes)
     if name == "add_note":
         return func((data or {}).get("text") or query)
-    if name in ("play_song", "open_app", "play_youtube", "change_voice", "change_personality",
-                "delete_notes"):
+    if name == "delete_notes":
+        return func(query, (data or {}).get("all") is not False)
+    if name in ("play_song", "open_app", "play_youtube", "change_voice", "change_personality"):
         return func(query)
     return func()
 

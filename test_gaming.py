@@ -237,7 +237,6 @@ class EveryRequestUsesTheRightModel(GamingTest):
         self.ollama.chats.clear()
         brain.warm_up()
         self.say("Hello")
-        brain.think("Hello")
         brain.translate("Something not in phrases.py.", "ro")
         self.ollama.answer = "Some text."
         with mock.patch.object(clipboard, "get_text", return_value="copied"), \
@@ -246,7 +245,7 @@ class EveryRequestUsesTheRightModel(GamingTest):
             clipboard.ask("summarise")
             screen.look("what is this")
         self.ollama.answer = '{"action": "none", "reply": "Hi."}'
-        self.assertEqual(len(self.ollama.chats), 5)
+        self.assertEqual(len(self.ollama.chats), 4)
         return self.ollama.chats
 
     def test_all_requests(self):

@@ -120,6 +120,13 @@ def says_all(text):
                or re.fullmatch(_KIND, w) and _PLURAL.fullmatch(w) for w in language.plain(text).split())
 
 
+def says_all_notes(text):
+    """Did you say "all", with nothing after it? "All my notes about milk" are not all of them."""
+    return bool(re.search(r"\b(all|every|everything|toate|tot|toutes|tous|tout)( of)?( my| the| mes| les)?"
+                          r"( them| notes?| notitele| notele)?( mele)?( please| te rog| s il te plait)?$",
+                          language.plain(text)))
+
+
 def _minutes(number, unit):
     n = int(number) if number.isdigit() else _NUMBERS[number]
     return n / 60 if unit.startswith("sec") else n * 60 if unit[0] in "ho" else n

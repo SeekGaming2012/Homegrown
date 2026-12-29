@@ -4,6 +4,7 @@ Everything real is faked: mic, Whisper, Piper, Ollama, tray icon and Windows. No
 opened or closed, and the tests work in a temporary folder, away from your notes and timers.
 """
 import contextlib
+import ctypes
 import importlib.util
 import io
 import os
@@ -65,6 +66,7 @@ def _load_wake():
     _fake("sounds", beep=mock.Mock())
     _fake("tray", set_state=mock.Mock(), start=mock.Mock())
     _fake("hotkey", pressed=threading.Event(), start=mock.Mock())
+    sys.modules.pop("ears", None)        # or it keeps the fakes from an earlier test file
 
     spec = importlib.util.spec_from_file_location("wake", os.path.join(HERE, "wake.py"))
     module = importlib.util.module_from_spec(spec)
@@ -108,6 +110,7 @@ class NovaTest(unittest.TestCase):
         self.interrupt_on = None     # say the wake word while Nova speaks this text
         self.speak_error = None      # (text, error): fail when saying this text
         self.model = {}              # what you say -> raw model answer, or an error to raise
+        self.real_watcher = wake._InterruptWatcher
         brain.pending_action = None
         del brain.history[1:]
         wake.mouth.STOP.clear()
@@ -174,7 +177,7 @@ class NovaTest(unittest.TestCase):
         answer = self.model[question]
         if isinstance(answer, Exception):
             raise answer
-        line = {"message": {"content": answer}, "done": True}
+        line = answer if isinstance(answer, dict) else {"message": {"content": answer}, "done": True}
         response.iter_lines.return_value = [dumps(line)]
         return response
 
@@ -257,13 +260,27 @@ class Bug2OneErrorStopsNova(NovaTest):
             self.check_next_command_works("Open Spotify", error="no spotify")
         self.assertIn("Sorry, something went wrong.", self.said)
 
-    def test_json_that_is_not_an_object(self):
-        for raw in ("[]", "5", "null", '"hi"'):
-            with self.subTest(raw=raw):
-                self.said.clear()
-                self.model["Hello"] = raw
-                self.check_next_command_works("Hello", error=None)
-                self.assertEqual(self.said[0], "Hmm, I'm not sure.")
+    def test_ollama_stops_halfway(self):
+        self.model["Hello"] = {"error": "out of memory"}
+        self.check_next_command_works("Hello", error="out of memory")
+        self.assertEqual(self.said[0], "Sorry, something went wrong.")
+
+    def test_never_silent_after_an_odd_answer(self):
+        for raw in ("[]", "5", "null", '"hi"', "",
+                    '{"action": "none", "reply": ""}', '{"action": "none", "reply": null}'):
+            for lang, said in (("en", "Hmm, I'm not sure."), ("ro", "Hmm, nu știu sigur.")):
+                with self.subTest(raw=raw, lang=lang):
+                    self.said.clear()
+                    wake.ears.last_language = lang
+                    self.model["Hello"] = raw
+                    self.nova_hears("Hello")
+                    self.assertEqual(self.said, [said])
+
+    def test_answer_in_the_wrong_place(self):
+        """What the real model often wrote when it was asked for the date."""
+        self.model["What's the date today?"] = '{"action": {"none": "It\'s Tuesday."}}'
+        self.check_next_command_works("What's the date today?", error=None)
+        self.assertEqual(self.said[0], "It's Tuesday.")
 
     def test_error_message_fails_too(self):
         self.model["Hello"] = requests.ConnectionError("ollama is off")
@@ -343,6 +360,113 @@ class SavedFiles(NovaTest):
         self.assertEqual(actions._load_notes(), [])
         self.assertIn("milk", self.read("notes.old.json"))
 
+    def test_delete_one_note(self):
+        milk, allergy, mom = "buy milk", "milk allergy test on Friday", "call mom"
+        several = "There is more than one, so I didn't delete anything: buy milk, milk allergy test on Friday."
+        for notes, query, answer, left in (
+                ([milk, mom], "milk", "Deleted the note: buy milk.", [mom]),
+                ([milk, mom], "Call mom.", "Deleted the note: call mom.", [milk]),
+                ([milk, mom], "last", "Deleted the note: call mom.", [milk]),
+                ([milk, mom], None, "Deleted the note: call mom.", [milk]),
+                ([milk], "buy eggs", "I couldn't find a note about buy eggs.", [milk]),     # only looks like it
+                ([mom], "call bob", "I couldn't find a note about call bob.", [mom]),
+                ([milk, allergy], "milk", several, [milk, allergy]),
+                ([milk, "milk"], "milk", "Deleted the note: milk.", [milk]),                # exactly this one
+                ([milk, milk], "milk", "Deleted the note: buy milk.", [milk]),              # the same one twice
+                ([], "milk", "You have no notes.", [])):
+            with self.subTest(notes=notes, query=query):
+                actions._save_list("notes.json", notes)
+                self.assertEqual(actions.delete_notes(query), answer)
+                self.assertEqual(actions._load_notes(), left)
+                for lang in ("ro", "fr"):
+                    self.assertTrue(brain.phrases.lookup(answer, lang))
+
+    def test_deletes_only_the_notes_you_said(self):
+        """The real models write "all" for "delete the note", and the small one often doesn't write which note."""
+        every, nothing = '{"action": "delete_notes", "query": "all"}', '{"action": "delete_notes"}'
+        both, ask = ["milk", "call mom"], "There is more than one, so I didn't delete anything: milk, call mom."
+        for notes, you, model, nova, left in (
+                (both, "Delete the note", every, ask, both),
+                (both, "Delete the note", nothing, ask, both),
+                (["milk"], "Delete the note", every, "Deleted the note: milk.", []),
+                (both, "Delete the last note", nothing, "Deleted the note: call mom.", ["milk"]),
+                (both, "Delete all my notes about milk", every, ask, both),
+                (both, "Delete all my notes", every, "All notes deleted.", []),
+                (both, "Delete all my notes", nothing, "All notes deleted.", [])):
+            with self.subTest(notes=notes, you=you, model=model):
+                self.model[you] = model
+                actions._save_list("notes.json", notes)
+                self.assertEqual(brain.think_stream(you, None)[0], nova)
+                self.assertEqual(actions._load_notes(), left)
+        for you in ("Please delete all of my notes.", "Delete them all", "Șterge toate notițele mele, te rog",
+                    "Șterge-le pe toate", "Supprime toutes mes notes, s'il te plaît."):
+            self.assertTrue(brain.commands.says_all_notes(you), you)
+        for you in ("Delete my notes", "Delete all milk notes", "Delete everything about milk from my notes",
+                    "Șterge toate notițele despre lapte", "Supprime toutes les notes sur le lait"):
+            self.assertFalse(brain.commands.says_all_notes(you), you)
+
+    def test_reminder_on_the_right_day(self):
+        """The next morning the clocks change in Europe, which made it ring an hour late."""
+        class Clock(actions.datetime.datetime):
+            @classmethod
+            def now(cls):
+                return cls(2027, 3, 27, 22, 0)          # a Saturday
+
+        ask, too_far = "When should I remind you?", "I can only set reminders up to a year ahead."
+        for data, answer, due in (
+                ({"at": "22:30"}, "at 22:30", (3, 27, 22, 30)),
+                ({"at": "22:30", "date": "2027-03-27"}, "at 22:30", (3, 27, 22, 30)),
+                ({"at": "8:00"}, "tomorrow at 08:00", (3, 28, 8, 0)),
+                ({"at": "08:00", "date": "2027-03-27"}, "tomorrow at 08:00", (3, 28, 8, 0)),     # too late for today
+                ({"at": "08:00", "date": "2027-03-28"}, "tomorrow at 08:00", (3, 28, 8, 0)),
+                ({"at": "09:00", "date": "2027-04-01"}, "on Thursday 1 April at 09:00", (4, 1, 9, 0)),
+                ({"at": "2027-04-01T09:00"}, "on Thursday 1 April at 09:00", (4, 1, 9, 0)),
+                ({"at": "soon, Thursday"}, ask, None),
+                ({"minutes": 90}, "in 1 hour 30 minutes", (3, 27, 23, 30)),
+                ({"at": "soon", "minutes": 20}, "in 20 minutes", (3, 27, 22, 20)),
+                ({"minutes": 0}, ask, None),
+                ({"date": "2027-04-01"}, ask, None),
+                ({"at": "09:00", "date": "friday"}, ask, None),
+                ({"at": "09:00", "date": "2027-03-26"}, ask, None),
+                ({"at": "09:00", "date": "2028-06-01"}, too_far, None),
+                ({"minutes": 1e6}, too_far, None)):
+            saved = []
+            with self.subTest(data=data), mock.patch.object(actions.datetime, "datetime", Clock), \
+                    mock.patch.object(actions, "_schedule", saved.append):
+                answer = f"Okay, I'll remind you {answer}." if due else answer
+                self.assertEqual(actions.set_reminder({"text": "pay the rent", **data}), answer)
+                self.assertEqual([Clock.fromtimestamp(a["due"]) for a in saved], [Clock(2027, *due)] if due else [])
+                for lang in ("ro", "fr"):
+                    self.assertTrue(brain.phrases.lookup(answer, lang))
+        friday = "Okay, I'll remind you on Friday 1 January at 09:00."
+        self.assertEqual(brain.phrases.lookup(friday, "ro"), "Bine, îți amintesc vineri, 1 ianuarie, la ora 09:00.")
+        self.assertEqual(brain.phrases.lookup(friday, "fr"),
+                         "D'accord, je te le rappelle vendredi 1er janvier à 09:00.")
+        left = f"Reminder, rent: {actions._span(3 * 86400 + 3600)} left."
+        self.assertEqual(left, "Reminder, rent: 3 days 1 hour left.")
+        self.assertEqual(brain.phrases.lookup(left, "ro"), "Memento, rent: peste 3 zile o oră.")
+
+    def test_model_can_look_up_the_date(self):
+        day = mock.Mock(wraps=actions.datetime.date, today=lambda: actions.datetime.datetime(2026, 12, 29).date())
+        with mock.patch.object(brain.datetime, "date", day), mock.patch.object(requests, "post") as post:
+            brain.history.append({"role": "user", "content": "[English] Remind me on Friday"})
+            brain._ask_model(extra="Game notes")
+        first, extra, question = post.call_args.kwargs["json"]["messages"]
+        for part in ("today/azi/aujourd'hui = Tuesday 2026-12-29", "poimâine/après-demain = Thursday 2026-12-31",
+                     ", Friday 2027-01-01", ", Tuesday 2027-01-05."):
+            self.assertIn(part, first["content"])
+        self.assertEqual((extra["content"], question["content"]), ("Game notes", "[English] Remind me on Friday"))
+        self.assertNotIn("Calendar:", brain.history[0]["content"])           # or tomorrow it would still say today
+
+    def test_alarm_waits_until_you_are_done_talking(self):
+        import gaming
+        rang = threading.Event()
+        with mock.patch.object(actions, "_ring", lambda alarm: (actions._alarms.clear(), rang.set())):
+            with gaming.lock:                     # held during a whole voice command
+                actions._schedule({"id": "1", "kind": "timer", "minutes": 1, "due": 0})
+                self.assertFalse(rang.wait(1.5))  # Nova looks every second
+            self.assertTrue(rang.wait(5))
+
     def test_reminder_that_fails_is_tried_again(self):
         alarm = {"id": "1", "kind": "reminder", "text": "pills", "due": 9e9}     # far away: the loop leaves it alone
         actions._schedule(alarm)
@@ -361,7 +485,7 @@ class SavedFiles(NovaTest):
         with mock.patch.object(brain, "_lang", "ro"), \
                 mock.patch.object(wake.mouth, "speak", side_effect=lambda *a: rang.set()) as speak:
             self.assertEqual(actions.set_reminder({"minutes": 0.001, "text": "gunoiul"}),
-                             "Okay, I'll remind you in 0.001 minutes.")
+                             "Okay, I'll remind you in 1 second.")
             self.assertTrue(rang.wait(5))
         speak.assert_called_once_with("Memento: gunoiul", "ro")
         for _ in range(100):                      # the loop still has to take it out of the file
@@ -433,6 +557,13 @@ class AuditFixes(NovaTest):
             for command in re.split(r"[.?!]", language.HINTS[lang]):
                 self.assertFalse(echo(command, language.HINTS[lang]), command)
 
+    def test_nothing_heard(self):
+        for setting, sorry in (("auto", "Sorry, I didn't catch that."), ("ro", "Scuze, nu am înțeles.")):
+            with self.subTest(setting=setting), mock.patch.object(language, "setting", return_value=setting):
+                self.said.clear()
+                self.nova_hears("")
+                self.assertEqual(self.said, [sorry])
+
     def test_no_microphone_at_all(self):
         self.model = {"What time is it?": TIME}
         found = [PortAudioError("Error querying device -1"), {"name": "Fake mic"}]
@@ -471,6 +602,143 @@ class AuditFixes(NovaTest):
             self.assertIn("phasmophobia", gamehelp.notes_for("And the Demon?"))
             clock.return_value += 9 * 60           # 18 minutes after the game was named
             self.assertIsNone(gamehelp.notes_for("What is the capital of France?"))
+
+    def test_only_a_clear_yes(self):
+        for reply in ("Yes.", "Yeah, sure", "Yes, please close it", "Do it", "Yes, close FC 27",
+                      "Da.", "Da, închide-l", "Sigur, închide jocul",
+                      "Oui !", "Oui, vas-y", "Ferme le jeu, s'il te plaît"):
+            self.assertTrue(wake.is_yes(reply, "fc 27"), reply)
+        for reply in ("", "No", "Okay", "Please", "Yes?", "Are you sure?", "Yes, but wait", "Yes, no", "I'm not sure",
+                      "Don't close it", "Sure, after I save", "Close Discord", "Yes, close Phasmophobia",
+                      "Nu", "Nu închide", "Nu sunt sigur", "Da, dar stai puțin",
+                      "Non", "Ne ferme pas", "Je ne suis pas sûr", "Oui, mais attends"):
+            self.assertFalse(wake.is_yes(reply, "fc 27"), reply)
+
+    def test_only_the_wake_word_is_cut_off(self):
+        for heard, command in {
+                "Nova, what time is it?": "what time is it?", "Hey Nova, open Spotify.": "open Spotify.",
+                "Hey, Nova. Pause": "Pause", "Hey Jarvis, stop": "stop", "Hey Nova!": "",
+                "Novak Djokovic, how old is he?": "Novak Djokovic, how old is he?",
+                "Nova's voice is too quiet": "Nova's voice is too quiet", "Open Nova Launcher": "Open Nova Launcher",
+                "Thank you.": "", "Thank you, stop": "Thank you, stop"}.items():     # Whisper hears that in silence
+            self.assertEqual(wake.ears._clean(heard), command)
+
+    def test_f9_while_you_talk(self):
+        """Nova is listening already, so it means nothing. Just after that, it stops the answer."""
+        self.addCleanup(wake.hotkey.pressed.clear)
+
+        def speak(text, lang="en"):
+            wake.mouth.STOP.wait(0.5)             # time to be interrupted
+            self.speak(text, lang)
+
+        for too_early, replies in ((True, ["What time is it?"]), (False, ["What time is it?", "stop"])):
+            def listen(stream, wait_for_speech=None, on_recorded=None):
+                if too_early:
+                    wake.hotkey.pressed.set()
+                on_recorded()
+                if not too_early:
+                    wake.hotkey.pressed.set()
+                return self.listen(stream)
+
+            self.replies = list(replies)
+            self.said.clear()
+            with self.subTest(too_early=too_early), mock.patch.object(wake, "listen", listen), \
+                    mock.patch.object(wake, "speak", speak), \
+                    mock.patch.object(wake, "_InterruptWatcher", self.real_watcher), \
+                    mock.patch.object(wake.detector, "predict", lambda pcm: {"hey_nova": 0.0}):
+                wake.handle_command(FakeStream())
+                self.assertEqual(len(self.said), 1 if too_early else 0)
+                self.assertEqual(self.replies, [])
+
+    def test_listens_soon_after_every_beep(self):
+        """Nova hears nothing until the beep returns, and that includes the silence after it."""
+        silences = []
+
+        def listen(*args, **kwargs):
+            silences.append(wake.sounds.beep.call_args.kwargs.get("tail", 0.5))
+            return self.listen(*args, **kwargs)
+
+        self.model = {"Close FC 27": CLOSE}
+        self.interrupt_on = "Skipping"
+        with mock.patch.object(wake, "listen", listen), mock.patch.object(wake, "FOLLOW_UP_SECONDS", 5):
+            self.nova_hears("Next song", "Close FC 27", "No", "")
+        # after the wake word, an interruption, "are you sure?" and an answer
+        self.assertEqual(silences, [0.1] * 4)
+
+    def test_silence_after_a_sound(self):
+        spec = importlib.util.spec_from_file_location("real_sounds", os.path.join(HERE, "sounds.py"))
+        sounds = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sounds)
+        played = []
+        sounds.sd = mock.Mock(play=lambda audio, rate: played.append(round(len(audio) / rate, 2)),
+                              get_stream=lambda: mock.Mock(active=False))
+        sounds._last_end = sounds.time.time()     # the headphones are awake
+        sounds.beep((880, 100))
+        sounds.beep((880, 100), tail=0.1)
+        self.assertEqual(played, [0.6, 0.2])
+
+    def test_thinking_sound_holds_nothing_up(self):
+        order, go, before = [], threading.Event(), set(threading.enumerate())
+        with mock.patch.object(wake.sounds, "beep", lambda *tones: (go.wait(5), order.append("beep"))):
+            wake._thinking_sound()
+            order.append("Whisper starts")
+            go.set()
+            for t in set(threading.enumerate()) - before:
+                t.join(5)
+        self.assertEqual(order, ["Whisper starts", "beep"])
+
+    def test_streamed_answer_with_codes_for_letters(self):
+        """JSON may write "ă" as \\u0103 and a smiley as two of those, and they can arrive in pieces."""
+        raw = dumps({"action": "none", "reply": 'Bună ziua! Zi "Nova"?\nE în C:\\Nova 😀. Gata'})
+        self.assertIn(r"\u0103", raw)
+        for size in (1, 5, len(raw)):
+            pieces, said = [], []
+
+            def lines():
+                for i in range(0, len(raw), size):
+                    pieces.append(raw[i:i + size])
+                    yield dumps({"message": {"content": pieces[-1]}})
+
+            response = mock.MagicMock(iter_lines=lines)
+            response.__enter__.return_value = response
+            with self.subTest(size=size), mock.patch.object(requests, "post", return_value=response):
+                answer = brain.think_stream("Salut", lambda sentence: said.append((sentence, len(pieces))), "ro")
+                self.assertEqual([s for s, _ in said], ["Bună ziua!", 'Zi "Nova"?', "E în C:\\Nova 😀.", "Gata"])
+                self.assertEqual(answer, ('Bună ziua! Zi "Nova"? E în C:\\Nova 😀. Gata', True))
+                if size == 1:
+                    self.assertLess(said[0][1], len(pieces) / 2)      # it talks while the model still writes
+
+    def test_windows_default_mic_is_opened_only_once(self):
+        """With INPUT_DEVICE = None, all sound was restarted every 5 seconds."""
+        seconds_16 = [{"hey_nova": 0.0}] * 200
+        with mock.patch.object(wake.config, "INPUT_DEVICE", None), \
+                mock.patch.object(wake.ears, "_cached_device", "unset"), \
+                mock.patch.object(wake, "_input_device", wake.ears._input_device), \
+                mock.patch.object(wake.sd, "query_devices", lambda *a, **k: {"name": "Default mic", "index": 3}), \
+                mock.patch.object(wake.sd, "_terminate") as restart, \
+                mock.patch.object(wake.sd, "InputStream", side_effect=FakeStream) as opened, \
+                mock.patch.object(wake.detector, "predict", side_effect=seconds_16 + [KeyboardInterrupt]), \
+                self.assertRaises(KeyboardInterrupt):
+            wake.run_forever()
+        restart.assert_not_called()
+        self.assertEqual([call.kwargs["device"] for call in opened.call_args_list], [3])
+
+    def test_clipboard_that_another_program_has_open(self):
+        clipboard, copied = brain.clipboard, ctypes.create_unicode_buffer("copied")
+        with mock.patch.object(clipboard, "_user32") as windows, mock.patch.object(clipboard, "_kernel32") as memory:
+            windows.GetClipboardData.return_value = memory.GlobalLock.return_value = ctypes.addressof(copied)
+            windows.OpenClipboard.side_effect = [0, 0, 1]
+            self.assertEqual(clipboard.get_text(), "copied")
+            windows.OpenClipboard.side_effect = lambda window: 0
+            with self.assertRaises(OSError):            # not "your clipboard is empty"
+                clipboard.get_text()
+        with mock.patch.object(clipboard, "get_text", return_value="copied"), \
+                mock.patch.object(brain.gaming, "ask", return_value="Un rezumat."), \
+                mock.patch.object(brain, "_lang", "ro"):
+            for worked, answer in ((True, "Un rezumat."),
+                                   (False, "Un rezumat. Nu am putut pune răspunsul în clipboard.")):
+                with mock.patch.object(clipboard, "set_text", return_value=worked):
+                    self.assertEqual(clipboard.ask("rezumă", "Romanian"), answer)
 
     def test_play_my_music_never_pauses(self):
         for out, keys in (("True", 0), ("", 1)):

@@ -99,11 +99,6 @@ def _is_echo(text, hints):
 
 
 def _transcribe(audio):
-    # Hint words help Whisper spell names right (e.g. "FC 27" instead of "AC27")
-    hints = getattr(config, "WHISPER_HINTS",
-                    f"{getattr(config, 'WAKE_PHRASE', 'Hey Jarvis')}, open Claude, Spotify, Steam, Discord, "
-                    "Obsidian, Chrome, FC 27, Phasmophobia, gaming mode off, stop gaming mode, "
-                    "coding mode on, coding mode off")
     global last_language
     chosen = language.setting()
     if chosen != "auto":
@@ -121,7 +116,7 @@ def _transcribe(audio):
               + f" -> {lang})")
     last_language = lang
     print(f"(language: {language.name(lang)})")
-    hints = hints if lang == "en" else language.HINTS.get(lang)
+    hints = language.HINTS.get(lang)
     segments, _ = _model.transcribe(audio, language=lang, initial_prompt=hints,
                                     vad_filter=True)  # skip silent parts
     text = " ".join(s.text for s in segments).strip()
@@ -200,7 +195,7 @@ def _input_device(refresh=False):
         return _cached_device
     wanted = getattr(config, "INPUT_DEVICE", "auto")
     if not wanted:
-        _cached_device = None
+        _cached_device = sd.query_devices(kind="input")["index"]
     elif str(wanted).lower() == "auto":
         _cached_device = _auto_detect()
     else:
@@ -252,22 +247,21 @@ def _record_until_quiet(stream=None, wait_for_speech=None):
     _flush(stream)
     block = int(SAMPLE_RATE * 0.1)                 # 100 ms pieces
     chunks, noise, peak, heard, quiet = [], None, 0.0, False, 0
-    if True:
-        for i in itertools.count():
-            data, _ = stream.read(block)
-            chunks.append(data.copy())
-            rms = float(np.sqrt(np.mean(data ** 2)))
-            noise = rms if noise is None else min(noise, rms)
-            peak = max(peak, rms)
-            if not heard:
-                if rms > max(3 * noise, 0.004) and i >= 2:
-                    heard, started = True, i
-                elif i * 0.1 >= (wait_for_speech or WAIT_FOR_SPEECH):
-                    break
-            else:
-                quiet = quiet + 1 if rms < max(0.25 * peak, 2 * noise) else 0
-                if quiet * 0.1 >= SILENCE_TO_STOP or (i - started + 1) * 0.1 >= MAX_SECONDS:
-                    break
+    for i in itertools.count():
+        data, _ = stream.read(block)
+        chunks.append(data.copy())
+        rms = float(np.sqrt(np.mean(data ** 2)))
+        noise = rms if noise is None else min(noise, rms)
+        peak = max(peak, rms)
+        if not heard:
+            if rms > max(3 * noise, 0.004) and i >= 2:
+                heard, started = True, i
+            elif i * 0.1 >= (wait_for_speech or WAIT_FOR_SPEECH):
+                break
+        else:
+            quiet = quiet + 1 if rms < max(0.25 * peak, 2 * noise) else 0
+            if quiet * 0.1 >= SILENCE_TO_STOP or (i - started + 1) * 0.1 >= MAX_SECONDS:
+                break
     speech_ended = time.time() - quiet * 0.1
     audio = np.squeeze(np.concatenate(chunks))
     print(f"(recorded {len(audio)/SAMPLE_RATE:.1f}s, speech heard: {heard}, "
@@ -282,7 +276,7 @@ def _clean(text):
     phrase = str(getattr(config, "WAKE_PHRASE", "Hey Jarvis")).lower()
     name = phrase.replace("hey", "").strip(" ,")
     for wake in (phrase, phrase.replace(" ", ", ", 1), name, "hey jarvis", "jarvis"):
-        if low.startswith(wake):
+        if re.match(re.escape(wake) + r"(?![\w'’])", low):      # not "Novak" or "Nova's"
             t = t[len(wake):].lstrip(" ,.!?")
             low = t.lower()
     if low.strip(" .!?") in _HALLUCINATIONS:
@@ -297,11 +291,7 @@ def listen(stream=None, wait_for_speech=None, on_recorded=None):
     on_recorded: called the moment recording stops (e.g. to play a "thinking" sound)
     """
     if _model is None:
-        try:
-            _load(gpu=True)
-        except Exception:
-            print("(GPU Whisper not available, using CPU)")
-            _load(gpu=False)
+        load_best()
 
     print("Listening...")
     audio, heard = _record_until_quiet(stream, wait_for_speech)

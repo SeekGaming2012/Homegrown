@@ -6,9 +6,6 @@ Nothing leaves your PC. Needs a model that can see images (gemma4 can).
 import base64
 import io
 
-import requests
-
-import config
 import gaming
 
 MAX_SIZE = 1600     # the screenshot is shrunk to this width/height: faster, still readable
@@ -35,11 +32,7 @@ def look(question, language_name="English"):
               f"Answer in {language_name}, in at most 4 short sentences, because it is read "
               "out loud. No lists, no markdown. If you can't read something, say so.")
     try:
-        r = requests.post(config.OLLAMA_URL, timeout=120, json={
-            **gaming.llm(), "stream": False, "think": False,
-            "messages": [{"role": "user", "content": prompt, "images": [image]}]})
-        r.raise_for_status()
-        return r.json()["message"]["content"].strip() or "I couldn't make sense of the screen."
+        return gaming.ask(prompt, images=[image]) or "I couldn't make sense of the screen."
     except Exception as e:
         print("(screen question failed:", e, ")")
         return "I couldn't look at the screen right now."

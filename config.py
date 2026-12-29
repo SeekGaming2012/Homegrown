@@ -17,11 +17,8 @@ PIPER_VOICE = "models/en_US-lessac-medium.onnx"
 # Which microphone to use:
 #   "auto"    -> picks the best real mic by itself (USB mics first, Bluetooth headsets last)
 #   "HyperX"  -> use the mic whose name contains this text
-#   None      -> the Windows default mic
+#   None      -> the Windows default mic (restart Nova after you choose another one in Windows)
 INPUT_DEVICE = "auto"
-
-# How many seconds to record after you press Enter
-RECORD_SECONDS = 5
 
 ASSISTANT_NAME = "Nova"
 

@@ -96,11 +96,7 @@ def speak(text, lang="en"):
         return False
     sound = io.BytesIO()
     with _making_speech, wave.open(sound, "wb") as wav_file:
-        voice = _voice_for(lang)
-        if hasattr(voice, "synthesize_wav"):    # newer piper-tts
-            voice.synthesize_wav(text, wav_file)
-        else:                                   # older piper-tts
-            voice.synthesize(text, wav_file)
+        _voice_for(lang).synthesize_wav(text, wav_file)
     sound.seek(0)
     with wave.open(sound, "rb") as w:
         rate = w.getframerate()
