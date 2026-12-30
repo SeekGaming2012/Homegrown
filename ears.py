@@ -2,6 +2,7 @@
 
 Test it on its own:  python ears.py
 """
+import ctypes
 import glob
 import itertools
 import os
@@ -9,6 +10,7 @@ import re
 import site
 import sys
 import time
+from ctypes import wintypes
 
 
 def _add_nvidia_dlls():
@@ -25,23 +27,52 @@ _add_nvidia_dlls()
 
 import numpy as np  # noqa: E402
 import sounddevice as sd  # noqa: E402
-from faster_whisper import WhisperModel  # noqa: E402
+from faster_whisper import WhisperModel, download_model  # noqa: E402
+from faster_whisper.vad import collect_chunks, get_speech_timestamps  # noqa: E402
 
 import config  # noqa: E402
 import language  # noqa: E402
+import timing  # noqa: E402
 
 SAMPLE_RATE = 16000
 _model = None
 _on_gpu = False
 
 
+def _remember_last(encode):
+    """Whisper listens to everything twice: to find out the language, and to write down what you said.
+    By far the slowest part ("encode") is the same both times, so this keeps the last result."""
+    last = []
+
+    def encode_once(features):
+        if not last or not np.array_equal(last[0], features):
+            last[:] = features, encode(features)
+        return last[1]
+    return encode_once
+
+
+def _whisper(size, **options):
+    """Load Whisper from this PC. By its name alone, it would ask huggingface.co for a newer version every time.
+    Only when it isn't (completely) here yet, it is downloaded."""
+    try:
+        folder = download_model(size, local_files_only=True)
+        if all(glob.glob(os.path.join(glob.escape(folder), name))
+               for name in ("model.bin", "config.json", "tokenizer.json", "vocabulary.*")):
+            size = folder
+    except Exception:       # not downloaded yet, or size is a folder of your own
+        pass
+    model = WhisperModel(size, **options)
+    model.encode = _remember_last(model.encode)
+    return model
+
+
 def _load(gpu):
     global _model, _on_gpu
     if gpu:
-        _model = WhisperModel(config.WHISPER_SIZE, device="cuda", compute_type="float16")
+        _model = _whisper(config.WHISPER_SIZE, device="cuda", compute_type="float16")
         _on_gpu = True
     else:
-        _model = WhisperModel(config.WHISPER_SIZE, device="cpu", compute_type="int8")
+        _model = _whisper(config.WHISPER_SIZE, device="cpu", compute_type="int8")
         _on_gpu = False
 
 
@@ -77,8 +108,8 @@ def switch(gaming):
     before = _model, _on_gpu
     try:
         if gaming:
-            _model = WhisperModel(config.GAMING_WHISPER_SIZE, device="cpu", compute_type="int8",
-                                  cpu_threads=config.GAMING_CPU_THREADS)
+            _model = _whisper(config.GAMING_WHISPER_SIZE, device="cpu", compute_type="int8",
+                              cpu_threads=config.GAMING_CPU_THREADS)
             _on_gpu = False
         else:
             load_best()
@@ -100,14 +131,18 @@ def _is_echo(text, hints):
 
 def _transcribe(audio):
     global last_language
+    parts = get_speech_timestamps(audio)
+    if not parts:
+        return ""
+    audio = np.concatenate(collect_chunks(audio, parts)[0])     # skip silent parts
     chosen = language.setting()
     if chosen != "auto":
         lang = chosen
     else:
         # Let Whisper guess, but only choose between the languages Nova speaks
         # (otherwise Romanian often gets mistaken for Italian, Spanish, ...).
-        _, info = _model.transcribe(audio, language=None, vad_filter=True)
-        probs = dict(info.all_language_probs or [(info.language, info.language_probability)])
+        # Without the last bit (0.01 s), because transcribe() leaves that out too: see _remember_last()
+        probs = dict(_model.detect_language(features=_model.feature_extractor(audio)[..., :-1])[2])
         ours = {code: probs.get(code, 0.0) for code in language.LANGUAGES}
         best = max(ours, key=ours.get)
         # Whisper isn't sure (short sound, noise): stay in the language you used last
@@ -117,13 +152,53 @@ def _transcribe(audio):
     last_language = lang
     print(f"(language: {language.name(lang)})")
     hints = language.HINTS.get(lang)
-    segments, _ = _model.transcribe(audio, language=lang, initial_prompt=hints,
-                                    vad_filter=True)  # skip silent parts
+    segments, _ = _model.transcribe(audio, language=lang, initial_prompt=hints)
     text = " ".join(s.text for s in segments).strip()
     if _is_echo(text, hints):
         print(f"(Whisper repeated its hint words: {text!r} - ignored)")
         return ""
     return text
+
+
+class _WAVEOUTCAPS(ctypes.Structure):
+    _fields_ = [("maker", wintypes.WORD), ("product", wintypes.WORD), ("version", wintypes.UINT),
+                ("name", wintypes.WCHAR * 32), ("formats", wintypes.DWORD), ("channels", wintypes.WORD),
+                ("reserved", wintypes.WORD), ("support", wintypes.DWORD)]
+
+
+def _default_speaker():
+    """The name of the speaker that is chosen in Windows, or "" if there is none."""
+    winmm = ctypes.windll.winmm
+    ANY_SPEAKER, WHICH_IS_IT = ctypes.c_void_p(0xFFFFFFFF), 0x2015     # the sound library asks it like this too
+    number, flags, speaker = wintypes.DWORD(0xFFFFFFFF), wintypes.DWORD(), _WAVEOUTCAPS()
+    winmm.waveOutMessage(ANY_SPEAKER, WHICH_IS_IT, ctypes.byref(number), ctypes.byref(flags))
+    if number.value != 0xFFFFFFFF:
+        winmm.waveOutGetDevCapsW(ctypes.c_void_p(number.value), ctypes.byref(speaker), ctypes.sizeof(speaker))
+    return speaker.name
+
+
+def _look_at_devices():
+    """How many microphones and speakers Windows has right now, and which speaker is chosen.
+    This is quick and disturbs nothing."""
+    return ctypes.windll.winmm.waveInGetNumDevs(), ctypes.windll.winmm.waveOutGetNumDevs(), _default_speaker()
+
+
+_known_devices = _look_at_devices()     # when the sound library made its list
+
+
+def devices_changed():
+    """Was something plugged in or out, or another speaker chosen? The sound library only looks when it
+    starts, so until it is restarted it doesn't know a new device, and keeps talking to the old speaker."""
+    return _look_at_devices() != _known_devices
+
+
+def restart_audio():
+    """Let the sound library look for devices again. This cuts off everything that is playing."""
+    global _known_devices
+    sd.stop()                   # first, or it would close the last sound again later, when that is gone
+    sd._terminate()
+    _known_devices = _look_at_devices()
+    sd._initialize()
 
 
 # Names that are NOT real microphones (virtual devices, system mixers, line inputs)
@@ -218,7 +293,8 @@ _HALLUCINATIONS = {"thanks for watching", "thank you for watching", "thank you",
                    "you", "bye", "subtitles by the amara.org community",
                    # French and Romanian versions of the same thing
                    "merci d'avoir regardé cette vidéo", "merci d'avoir regardé", "merci",
-                   "sous-titrage st' 501", "sous-titres réalisés par la communauté d'amara.org",
+                   "sous-titrage st' 501", "sous-titrage société radio-canada",
+                   "sous-titres réalisés par la communauté d'amara.org",
                    "mulțumesc pentru vizionare", "vă mulțumesc pentru vizionare",
                    "abonează-te", "nu uitați să vă abonați"}
 
@@ -300,6 +376,8 @@ def listen(stream=None, wait_for_speech=None, on_recorded=None):
     if not heard:
         return ""   # nobody talked - don't let Whisper invent something
 
+    timing.start(speech_ended)
+    timing.done("silence")
     started = time.time()
     try:
         text = _transcribe(audio)
@@ -310,6 +388,7 @@ def listen(stream=None, wait_for_speech=None, on_recorded=None):
         print("(GPU Whisper failed, switching to CPU)")
         _load(gpu=False)
         text = _transcribe(audio)
+    timing.done("Whisper")
     print(f"(understood in {time.time() - started:.1f}s)")
     if text.strip() and not _clean(text):
         print(f"(Whisper heard: {text.strip()!r} - ignored)")

@@ -89,6 +89,26 @@ class Matching(CommandTest):
         self.check("open_browser", "Open my browser", "Deschide browserul", "Ouvre le navigateur")
         self.check("open_game_fc_27", "Open FC 27", "Open FC27.", "Deschide FC 27", "Lance FC 27")
 
+    def test_set_a_timer(self):
+        for text, minutes in {
+                "Set a timer for 10 minutes": 10, "Hey Nova, set a 5-minute timer, please.": 5,
+                "Set the timer for an hour": 60, "Start a timer for thirty seconds": 0.5, "Timer 20 minutes": 20,
+                "Set a timer for 1 hour and 30 minutes": 90, "Set an hour timer": 60,
+                "Setează un cronometru de cinci minute": 5, "Pune un timer de 20 de minute": 20,
+                "Pune-mi un cronometru de o oră și 5 minute": 65,
+                "Règle un minuteur de cinq minutes": 5, "Mets un minuteur d'une heure": 60,
+                "Lance un minuteur de 2 heures": 120,
+                "Pune un cronometru de 10 minute": 10, "Mets un minuteur de 10 minutes": 10}.items():
+            with self.subTest(text=text):
+                self.assertEqual(commands.match(text),
+                                 minutes and {"action": "set_timer", "minutes": minutes})
+
+    def test_timer_length_is_said_back(self):
+        for minutes, en, ro in ((10, "Timer set for 10 minutes.", "Am pus un cronometru de 10 minute."),
+                                (0.5, "Timer set for 30 seconds.", "Am pus un cronometru de 30 de secunde.")):
+            self.assertEqual(actions.set_timer(minutes), en)
+            self.assertEqual(phrases.lookup(en, "ro"), ro)
+
     def test_everything_else_goes_to_the_model(self):
         self.add(minutes=10)
         self.add(text="take the pills", left=5)
@@ -98,7 +118,9 @@ class Matching(CommandTest):
                    "What time is it in Tokyo?", "What time is the match?", "Time", "Close FC 27", "Go back",
                    "Open the door", "Open Discord and play Queen", "Open AC27", "Open Notepad++ or Notepad",
                    "Don't open Discord", "Should I open Discord?", "Open", "Play my music on YouTube",
-                   "Set a timer for 10 minutes", "What is a timer?", "Don't cancel the timer",
+                   "Set a timer", "Set a timer for 5 minutes and 10 minutes", "Set a timer for 1.5 minutes",
+                   "Remind me in 10 minutes to call", "Set a timer for 10 minutes and open Discord",
+                   "What is a timer?", "Don't cancel the timer",
                    "Cancel", "Cancel my subscription", "Cancel everything", "Cancel the timer and set a new one",
                    "Cancel the reminder about pills and open Discord", "Cancel the reminder about milk",
                    "How much time is left in the match?", "How long is the movie?", "Remind me about pills",
@@ -106,12 +128,12 @@ class Matching(CommandTest):
                    # Romanian
                    "Ce urmează?", "Nu pune pauză", "Pune o melodie de la Queen", "Vorbește mai încet",
                    "Cât e ceasul în Tokyo?", "Cât costă un ceas?", "Deschide ușa", "Deschide Discord și pune muzică",
-                   "Nu anula cronometrul", "Pune un cronometru de 10 minute", "Cât timp a mai rămas din meci?",
+                   "Nu anula cronometrul", "Cât timp a mai rămas din meci?",
                    # French
                    "La suite", "Ne mets pas en pause", "Mets une chanson de Queen", "Parle moins fort",
                    "Quelle heure est-il à Tokyo ?", "À quelle heure est le match ?", "Ouvre la porte",
                    "Ouvre Discord et mets de la musique", "N'annule pas le minuteur",
-                   "Mets un minuteur de 10 minutes", "Combien de temps reste-t-il dans le match ?")
+                   "Combien de temps reste-t-il dans le match ?")
 
     def test_two_apps_with_almost_the_same_name(self):
         self.check(None, "Open Notepad")          # Notepad or Notepad++? The model decides
@@ -207,7 +229,8 @@ class Running(CommandTest):
     def test_history_stays_short(self):
         for _ in range(brain.MAX_MESSAGES):
             self.say("Next")
-        self.assertLessEqual(len(brain.history), brain.MAX_MESSAGES + 1)
+            self.assertLessEqual(len(brain.history), brain.MAX_MESSAGES + brain.FORGET_AT_ONCE + 1)
+        self.assertGreater(len(brain.history), brain.MAX_MESSAGES)
 
     def test_log_shows_the_time(self):
         self.model = {"Tell me the date and open Steam": '{"action": "open_steam"}'}
