@@ -212,6 +212,7 @@ def _remove_icon():
 
 def _quit(icon, item):
     _remove_icon()
+    icon.stop()
     os._exit(0)   # stops the whole assistant right away
 
 
@@ -287,7 +288,10 @@ def start():
             pystray.MenuItem(f"Quit {name}", _quit),
         ),
     )
-    _icon._message_handlers[WM_NOTIFY] = _fresh_menu(_icon._message_handlers[WM_NOTIFY])
+    try:
+        _icon._message_handlers[WM_NOTIFY] = _fresh_menu(_icon._message_handlers[WM_NOTIFY])
+    except Exception as e:                  # another pystray may work differently inside
+        print("(the tray menu is only updated when something changes:", e, ")")
     threading.Thread(target=_icon.run, daemon=True).start()
     import mouth
     mouth.talking = talking
