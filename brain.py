@@ -2,6 +2,7 @@
 
 Test it on its own:  python brain.py
 """
+import contextlib
 import datetime
 import json
 import re
@@ -124,18 +125,42 @@ def _calendar():
 
 
 def _ask_model(extra=None):
-    """extra: background info (like game notes) for this question only. It is put
+    """The model's answer, piece by piece while it is being written. In coding mode that is the coding model.
+    extra: background info (like game notes) for this question only. It is put
     just before the question and not kept, so it doesn't fill up the history."""
     _trim_history()
     messages = [{"role": "system", "content": history[0]["content"] + _calendar()}] + history[1:]
     if extra:
         messages.insert(-1, {"role": "system", "content": extra})
-    return requests.post(
+    if gaming.coding:
+        yield from coding.stream(messages)
+        return
+    with requests.post(
         config.OLLAMA_URL,
         json={**gaming.llm(), "messages": messages,
               "stream": True, "format": "json", "think": False},
         timeout=120, stream=True,
-    )
+    ) as response:
+        response.raise_for_status()
+        for line in response.iter_lines():
+            if not line:
+                continue
+            chunk = json.loads(line)
+            if "error" in chunk:                 # Ollama stopped halfway
+                raise RuntimeError(chunk["error"])
+            yield chunk.get("message", {}).get("content", "")
+            if chunk.get("done"):
+                break
+
+
+def _only_json(raw):
+    """The JSON in the answer. The coding model may write something around it, like ```json."""
+    part = raw[raw.find("{"):raw.rfind("}") + 1]
+    try:
+        data = json.loads(part)
+    except json.JSONDecodeError:
+        return raw
+    return part if "action" in data or "reply" in data else raw
 
 
 class _Ready(str):
@@ -221,7 +246,7 @@ def _handle(raw):
         return coding_mode(action == "coding_mode_on", _lang)
     if action == "look_at_screen":
         if not gaming.can_see():
-            return "Looking at the screen isn't available in gaming mode."
+            return f"Looking at the screen isn't available in {'coding' if gaming.coding else 'gaming'} mode."
         print("(looking at the screen)")
         return _Ready(screen.look(data.get("query"), language.name(_lang)))
     if action == "cancel_alarm" and not commands.says_all(history[-2]["content"]):
@@ -276,13 +301,13 @@ was_instant = False     # did the last command run without the model? (for the l
 
 def _instant(user_text, lang):
     """Run a clear, simple command without the model (see commands.py). None = ask the model.
-    In coding mode there is no model to ask, so anything else is refused here.
+    While coding mode is starting there is no model to ask, so anything else is refused here.
     The model sees it in the history as its own action, so "and what did I ask?" still works."""
     global was_instant
     data = commands.match(user_text)
-    was_instant = data is not None or gaming.coding
+    was_instant = data is not None or coding.is_starting()
     if data is None:
-        return translate("I can't answer questions in coding mode.", lang) if gaming.coding else None
+        return translate(coding.STARTING, lang) if was_instant else None
     raw = json.dumps(data, ensure_ascii=False)
     history.append({"role": "user", "content": _tagged(user_text, lang)})
     history.append({"role": "assistant", "content": raw})
@@ -319,31 +344,27 @@ def think_stream(user_text, say, lang="en"):
     start = None                 # where the text of the "reply" starts in raw
     text, said = "", 0           # that text so far, and how much of it was said
 
-    with _ask_model(extra=gamehelp.notes_for(user_text)) as response:
-        response.raise_for_status()
-        for line in response.iter_lines():
-            if not line:
-                continue
-            chunk = json.loads(line)
-            if "error" in chunk:                 # Ollama stopped halfway
-                raise RuntimeError(chunk["error"])
-            raw += chunk.get("message", {}).get("content", "")
+    try:
+        # closing: if you interrupt the answer, the model stops writing it
+        with contextlib.closing(_ask_model(extra=gamehelp.notes_for(user_text))) as pieces:
+            for piece in pieces:
+                raw += piece
+                if start is None:
+                    m = re.search(r'"reply"\s*:\s*"', raw)
+                    if m and '"none"' in raw[:m.start()]:   # it's a normal answer, not an action
+                        start = m.end()
+                if start is not None:
+                    # From the start each time: a smiley is two codes, and the second one may come later
+                    text = json.loads(f'"{_JSON_TEXT.match(raw, start)[0]}"', strict=False)
+                    while m := _SENTENCE_END.search(text, said):     # say every finished sentence right away
+                        spoken.append(" ".join(text[said:m.end()].split()))
+                        said = m.end()
+                        say(spoken[-1])
+    except coding.Problem as e:                  # the coding model isn't there (any more)
+        history.pop()
+        return translate(str(e), lang), False
 
-            if start is None:
-                m = re.search(r'"reply"\s*:\s*"', raw)
-                if m and '"none"' in raw[:m.start()]:   # it's a normal answer, not an action
-                    start = m.end()
-            if start is not None:
-                # From the start each time: a smiley is two codes, and the second one may come later
-                text = json.loads(f'"{_JSON_TEXT.match(raw, start)[0]}"', strict=False)
-                while m := _SENTENCE_END.search(text, said):     # say every finished sentence right away
-                    spoken.append(" ".join(text[said:m.end()].split()))
-                    said = m.end()
-                    say(spoken[-1])
-
-            if chunk.get("done"):
-                break
-
+    raw = _only_json(raw)
     history.append({"role": "assistant", "content": raw})
     if start is not None:
         if text[said:].strip():

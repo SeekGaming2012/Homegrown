@@ -132,6 +132,30 @@ def _minutes(number, unit):
     return n / 60 if unit.startswith("sec") else n * 60 if unit[0] in "ho" else n
 
 
+_LENGTH = (rf"(?P<n1>{_NUMBER}) (de )?(?P<u1>{_UNIT})"
+           rf"( (and |si |et )?(?P<n2>{_NUMBER}) (de )?(?P<u2>{_UNIT}))?")
+_SET = [re.compile(p.replace("LENGTH", _LENGTH)) for p in (
+    r"((set|start|make|create|put)( me)? )?((a|the|another) )?(new )?timer (for |of |to )?LENGTH",
+    r"(set|start|make|create|put)( me)? ((a|the|another) )?(new )?LENGTH timer",
+    r"((pune|seteaza|porneste|fa)( mi)? )?(un )?(cronometru|cronometrul|timer) (nou )?(de |pentru |la |pe )?LENGTH",
+    r"((mets|met|regle|lance|demarre|programme)( moi)? )?((un|le) )?(nouveau )?(minuteur|chronometre|timer) "
+    r"(de |pour |sur |a )?LENGTH")]
+
+
+def _set_timer(said):
+    """ "Set a timer for 1 hour and 30 minutes". Reminders go to the model."""
+    for pattern in _SET:
+        found = pattern.fullmatch(said)
+        if found:
+            minutes = _minutes(found["n1"], found["u1"])
+            if found["n2"]:
+                if _minutes("1", found["u1"]) <= _minutes("1", found["u2"]):
+                    return None              # "5 minutes and 10 minutes" are two timers
+                minutes += _minutes(found["n2"], found["u2"])
+            return {"action": "set_timer", "minutes": minutes}
+    return None
+
+
 def _which(found):
     """Which timers or reminders are meant, or None if that isn't clear."""
     kind = found.get("kind")
@@ -210,4 +234,4 @@ def match(text):
     for action, pattern in _SIMPLE:
         if pattern.fullmatch(short):
             return {"action": action}
-    return _alarms(said) or _open(said)
+    return _set_timer(said) or _alarms(said) or _open(said)
