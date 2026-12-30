@@ -566,16 +566,19 @@ class AuditFixes(NovaTest):
             with self.subTest(lang=lang):
                 if lang == "en":
                     english = said
+                    self.assertEqual(said[1], "I couldn't take a screenshot.")
                 else:
                     self.assertEqual(said, [brain.phrases.lookup(text, lang) for text in english])
 
     def test_installed_while_nova_was_running(self):
-        new = mock.Mock(stdout='[{"Name": "Blender", "AppID": "b"}]')
-        with mock.patch.dict(actions._installed_apps, {"claude": ("Claude", "c")}, clear=True), \
+        new = mock.Mock(stdout='[{"Name": "Blender", "AppID": "b"}, {"Name": "Photoshop", "AppID": "p"}]')
+        with mock.patch.dict(actions._installed_apps, {"claude": ("Claude", "c"), "photos": ("Photos", "f")}, clear=True), \
                 mock.patch("subprocess.run", return_value=new) as look:
             self.assertEqual(actions.open_app("Claude"), "Opening Claude.")
             look.assert_not_called()                  # looking takes a moment, so only when it's needed
+            self.assertEqual(actions.open_app("Photoshop"), "Opening Photoshop.")       # not Photos
             self.assertEqual(actions.open_app("Blender"), "Opening Blender.")
+            self.assertEqual(actions.open_app("Blander"), "Opening Blender.")           # misheard
             self.assertEqual(actions.open_app("Krita"), "I couldn't find an app called Krita.")
 
         with tempfile.TemporaryDirectory() as folder, \

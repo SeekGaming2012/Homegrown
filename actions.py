@@ -111,8 +111,9 @@ _APP_NICKNAMES = {"vs code": "visual studio code", "vscode": "visual studio code
                   "cloud": "claude", "clod": "claude"}   # Whisper often hears "Claude" as "Cloud"
 
 
-def _find_app(wanted):
-    """Match what you said to an installed app name, even if it isn't exact."""
+def _find_app(wanted, guess=True):
+    """Match what you said to an installed app name, even if it isn't exact.
+    guess: also a name that only looks like it, for when Whisper misheard you."""
     w = wanted.lower().strip().removesuffix(" app")
     w = _APP_NICKNAMES.get(w, w)
     if w in _installed_apps:
@@ -123,6 +124,8 @@ def _find_app(wanted):
     contains = [k for k in _installed_apps if w in k]
     if contains:
         return _installed_apps[min(contains, key=len)]
+    if not guess:
+        return None
     close = difflib.get_close_matches(w, list(_installed_apps), n=1, cutoff=0.7)
     return _installed_apps[close[0]] if close else None
 
@@ -133,7 +136,7 @@ def open_app(name=None):
         return "Which app should I open?"
     if not _installed_apps:
         _load_installed_apps()
-    found = _find_app(str(name))
+    found = _find_app(str(name), guess=False)
     if not found:                              # maybe you installed it while Nova was running
         _load_installed_apps()
         found = _find_app(str(name))
