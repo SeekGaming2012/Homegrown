@@ -47,7 +47,8 @@ jobs:
           - {name: PR 3, refs: origin/claude/project-thread-26jb7z}
           - {name: PR 4, refs: origin/claude/project-thread-amqfjf}
           - {name: PR 5, refs: origin/claude/project-thread-ymizjs}
-          - {name: all five, refs: origin/claude/project-thread-9rgdqi origin/claude/project-thread-9sm7jp origin/claude/project-thread-26jb7z origin/claude/project-thread-amqfjf origin/claude/project-thread-ymizjs}
+          - {name: PR 7, refs: origin/claude/project-thread-wx2tjx}
+          - {name: all together, refs: origin/claude/project-thread-9rgdqi origin/claude/project-thread-9sm7jp origin/claude/project-thread-26jb7z origin/claude/project-thread-amqfjf origin/claude/project-thread-ymizjs origin/claude/project-thread-wx2tjx}
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v7
@@ -71,3 +72,10 @@ jobs:
           Get-Service Audiosrv, AudioEndpointBuilder | Format-Table Name, Status
           python -c "import ctypes, sounddevice; w = ctypes.windll.winmm; print('microphones', w.waveInGetNumDevs(), 'speakers', w.waveOutGetNumDevs()); print(sounddevice.query_devices())"
       - run: python -m unittest -v
+      - name: Interrupting Nova, ten times over
+        if: ${{ !cancelled() && hashFiles('test_interruptible.py') != '' }}
+        shell: bash
+        run: |
+          failed=0
+          for i in 1 2 3 4 5 6 7 8 9 10; do python -m unittest -v test_interruptible || failed=1; done
+          exit $failed
