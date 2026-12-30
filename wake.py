@@ -95,11 +95,11 @@ def _done_sound():
 # Anything else ("I'm not sure", "yes, but wait", a misheard word) leaves the game open.
 # Written without accents, because language.plain() removes them.
 YES_WORDS = set("yes yeah yep yup sure confirm close "
-                "da sigur inchide confirm "
-                "oui ouais ferme".split())
-OK_WORDS = set("i m am it the game please do ok okay now go ahead just that and nova "
-               "te rog jocul l il o acum sunt bine "
-               "le la jeu s te plait vas y je suis bien".split())
+                "da sigur sigura inchide confirm "
+                "oui ouais sur ferme".split())
+OK_WORDS = set("i m am it the game please do ok okay now go ahead just that and nova thank you thanks "
+               "te rog jocul l il o acum sunt bine ca multumesc "
+               "le la jeu s te plait vas y je suis bien merci".split())
 
 
 def is_yes(reply, game=""):
@@ -192,7 +192,8 @@ brain.interrupted = mouth.STOP.is_set
 
 STOP_WORDS = {"stop", "be quiet", "quiet", "shut up", "never mind", "nevermind", "cancel",
               "that's enough", "enough",
-              "taci", "gata", "ajunge", "las-o baltă", "lasă", "tais-toi", "arrête", "ça suffit"}
+              "taci", "gata", "ajunge", "las-o baltă", "lasă", "oprește-te", "tais-toi", "arrête", "arrête-toi", "ça suffit"}
+STOP_WORDS = {language.plain(words) for words in STOP_WORDS}      # Whisper doesn't always write the accents
 
 
 def _think_and_talk(heard):
@@ -266,7 +267,7 @@ def handle_command(stream):
             _done_sound()
             return
         print("You:", heard)
-        if heard.lower().strip(" .!?,") in STOP_WORDS:    # "stop" = just go quiet
+        if language.plain(heard) in STOP_WORDS:    # "stop" = just go quiet
             _done_sound()
             return
         with _InterruptWatcher(stream):

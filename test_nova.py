@@ -716,13 +716,21 @@ class AuditFixes(NovaTest):
     def test_only_a_clear_yes(self):
         for reply in ("Yes.", "Yeah, sure", "Yes, please close it", "Do it", "Yes, close FC 27",
                       "Da.", "Da, închide-l", "Sigur, închide jocul",
-                      "Oui !", "Oui, vas-y", "Ferme le jeu, s'il te plaît"):
+                      "Da, sunt sigură", "Sigur că da", "Da, mulțumesc", "Yes, thank you",
+                      "Oui, je suis sûr", "Bien sûr !", "Oui, merci", "Oui !", "Oui, vas-y", "Ferme le jeu, s'il te plaît"):
             self.assertTrue(wake.is_yes(reply, "fc 27"), reply)
         for reply in ("", "No", "Okay", "Please", "Yes?", "Are you sure?", "Yes, but wait", "Yes, no", "I'm not sure",
                       "Don't close it", "Sure, after I save", "Close Discord", "Yes, close Phasmophobia",
                       "Nu", "Nu închide", "Nu sunt sigur", "Da, dar stai puțin",
-                      "Non", "Ne ferme pas", "Je ne suis pas sûr", "Oui, mais attends"):
+                      "Non", "Ne ferme pas", "Je ne suis pas sûr", "Pas sûr", "Merci", "Oui, mais attends", "Nu sunt sigură", "Mulțumesc"):
             self.assertFalse(wake.is_yes(reply, "fc 27"), reply)
+
+    def test_stop_without_accents(self):
+        for stop in ("Stop.", "That’s enough!", "Arrête.", "Arrete", "Arrête-toi !", "Ca suffit.", "Tais toi",
+                     "Las-o balta.", "Lasa", "Oprește-te."):
+            with self.subTest(stop=stop):
+                self.nova_hears(stop)                 # asking the model would say something
+                self.assertEqual(self.said, [])
 
     def test_only_the_wake_word_is_cut_off(self):
         for heard, command in {
