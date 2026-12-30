@@ -4,11 +4,12 @@ Test it on its own:  python brain.py
 """
 import contextlib
 import datetime
+import functools
 import json
 import re
 import time
 
-import requests
+import interruptible as requests     # so you can also interrupt the model while it is thinking
 
 import actions
 import clipboard
@@ -230,6 +231,13 @@ def confirmed(action, lang):
     return actions.run(action)
 
 
+class Interrupted(Exception):
+    """You interrupted Nova before it did anything."""
+
+
+interrupted = lambda: False     # noqa: E731 - wake.py replaces it: did you interrupt this command?
+
+
 def _handle(raw):
     """Turn the model's JSON answer into what to say (running an action if needed)."""
     try:
@@ -244,6 +252,8 @@ def _handle(raw):
     action = data.get("action", "none")
     if isinstance(action, dict):  # {"action": {"none": "It's Tuesday."}}, sometimes when you ask the date
         data, action = {"reply": action.get("none")}, "none"
+    if action != "none" and interrupted():       # you may have said "Hey Nova, stop" while the model was thinking
+        raise Interrupted
     if action in actions.NEEDS_CONFIRM:
         pending_action = action
         game = action.replace("close_game_", "").replace("_", " ")
@@ -296,6 +306,19 @@ def translate(text, lang):
         return text
 
 
+def _forget_if_it_fails(act):
+    """If an action crashes, it didn't happen: take it and your question out of the history."""
+    @functools.wraps(act)
+    def wrapper(raw, lang):
+        try:
+            return act(raw, lang)
+        except Exception:
+            del history[-2:]
+            raise
+    return wrapper
+
+
+@_forget_if_it_fails
 def _act(raw, lang):
     """Do what raw (the JSON answer) says, and return what to say. For an action, the last message in the
     history also gets that as its "result", so follow-up questions make sense."""
@@ -325,11 +348,7 @@ def _instant(user_text, lang):
     raw = json.dumps(data, ensure_ascii=False)
     history.append({"role": "user", "content": _tagged(user_text, lang)})
     history.append({"role": "assistant", "content": raw})
-    try:
-        answer = _act(raw, lang)
-    except Exception:
-        del history[-2:]                     # it didn't happen
-        raise
+    answer = _act(raw, lang)
     _trim_history()
     return answer
 

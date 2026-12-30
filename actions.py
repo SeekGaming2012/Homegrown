@@ -112,8 +112,9 @@ _APP_NICKNAMES = {"vs code": "visual studio code", "vscode": "visual studio code
                   "cloud": "claude", "clod": "claude"}   # Whisper often hears "Claude" as "Cloud"
 
 
-def _find_app(wanted):
-    """Match what you said to an installed app name, even if it isn't exact."""
+def _find_app(wanted, guess=True):
+    """Match what you said to an installed app name, even if it isn't exact.
+    guess: also a name that only looks like it, for when Whisper misheard you."""
     w = wanted.lower().strip().removesuffix(" app")
     w = _APP_NICKNAMES.get(w, w)
     if w in _installed_apps:
@@ -124,6 +125,8 @@ def _find_app(wanted):
     contains = [k for k in _installed_apps if w in k]
     if contains:
         return _installed_apps[min(contains, key=len)]
+    if not guess:
+        return None
     close = difflib.get_close_matches(w, list(_installed_apps), n=1, cutoff=0.7)
     return _installed_apps[close[0]] if close else None
 
@@ -134,7 +137,10 @@ def open_app(name=None):
         return "Which app should I open?"
     if not _installed_apps:
         _load_installed_apps()
-    found = _find_app(str(name))
+    found = _find_app(str(name), guess=False)
+    if not found:                              # maybe you installed it while Nova was running
+        _load_installed_apps()
+        found = _find_app(str(name))
     if not found:
         return f"I couldn't find an app called {name}."
     real_name, app_id = found
@@ -294,11 +300,22 @@ def _alarm_loop():
                 print(f"(could not update {ALARMS_FILE}: {e})")
 
 
+def _is_alarm(a):
+    """False for something in the file that can't ring, e.g. after you changed it by hand."""
+    return (isinstance(a, dict) and "id" in a and isinstance(a.get("due"), (int, float))
+            and (a.get("kind") == "timer" and isinstance(a.get("minutes"), (int, float))
+                 or a.get("kind") == "reminder" and isinstance(a.get("text"), str)))
+
+
 def load_saved_alarms():
     """At startup: restart the countdowns that were running before Nova was closed.
     Ones that went off while Nova was closed are said right away (if under 12 hours late)."""
     with _alarms_lock:
-        alarms = _load_list(ALARMS_FILE)
+        saved = _load_list(ALARMS_FILE)
+        alarms = [a for a in saved if _is_alarm(a)]
+        if len(alarms) < len(saved):
+            _save_list(ALARMS_FILE + ".bad", saved)
+            print(f"({ALARMS_FILE} was damaged - kept it as {ALARMS_FILE}.bad)")
         now = time.time()
         keep = []
         for a in alarms:
@@ -467,6 +484,12 @@ def cancel_alarm(data=None):
     return said
 
 
+def _refresh_tray():
+    """Put the tick in the tray menu at the new choice."""
+    import tray
+    tray.refresh_menu()
+
+
 # ---- Voices ----
 def change_voice(query=None):
     """Switch Nova's voice. With a name ("Amy") it picks that one, otherwise the next one."""
@@ -487,6 +510,7 @@ def change_voice(query=None):
         i = paths.index(current) if current in paths else -1
         name = names[(i + 1) % len(names)]
     mouth.set_voice(voices[name])
+    _refresh_tray()
     return f"Okay, this is my new voice. I'm {name.split(' (')[0]}."
 
 
@@ -506,6 +530,7 @@ def change_personality(query=None):
         return "I can talk like this: " + ", ".join(personality.STYLES) + ". Which one?"
     personality.set_style(name)
     brain.apply_personality()
+    _refresh_tray()
     return f"Okay, {name} mode is on." if name != "Normal" else "Okay, back to normal."
 
 
@@ -627,7 +652,7 @@ _NOT_THE_GAME = ("crash", "anticheat", "installer", "cleanup", "touchup")
 
 def _game_exe_names(folder):
     """The game's own .exe file names in its folder (cached after the first look)."""
-    if folder not in _exe_cache:
+    if not _exe_cache.get(folder):            # none yet: Steam may still be downloading it
         names = set()
         for root, _dirs, files in os.walk(folder):
             if "redist" in root.lower():          # skip installers like vcredist
@@ -654,7 +679,7 @@ def running_game(game_ids=None):
     for name, app_id in GAMES.items():
         if game_ids is not None and name not in game_ids:
             continue
-        if app_id not in _folder_cache:
+        if not os.path.isdir(_folder_cache.get(app_id) or ""):     # not installed (yet), or moved
             _folder_cache[app_id] = _steam_game_folder(app_id)
         folder = _folder_cache[app_id]
         if folder and os.path.isdir(folder) and _game_exe_names(folder) & running:

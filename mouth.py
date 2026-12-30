@@ -41,11 +41,11 @@ def available_voices(lang="en"):
 
 def _chosen_voice_path():
     try:
-        with open(VOICE_CHOICE_FILE, encoding="utf-8") as f:
+        with open(VOICE_CHOICE_FILE, encoding="utf-8-sig") as f:
             path = f.read().strip()
         if os.path.exists(path):
             return path
-    except OSError:
+    except (OSError, ValueError):     # ValueError: the file is damaged
         pass
     return config.PIPER_VOICE
 
