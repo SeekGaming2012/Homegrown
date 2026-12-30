@@ -15,6 +15,7 @@ import clipboard
 import coding
 import commands
 import config
+import emojis
 import gamehelp
 import gaming
 import language
@@ -26,6 +27,7 @@ SYSTEM_PROMPT = f"""You are {config.ASSISTANT_NAME}, a friendly voice assistant 
 Besides doing actions, you can chat, answer questions, explain things and tell stories or jokes.
 Keep normal answers short (1-3 sentences) because they are read out loud.
 If the user asks for a story, an explanation or a list, you may talk longer (up to about 8 sentences).
+Never use emojis or smileys, whatever the language or personality, even if the user asks for them.
 You can do these actions: {", ".join(list(actions.ACTIONS) + ["look_at_screen", "use_clipboard",
                                                                 "gaming_mode_on", "gaming_mode_off",
                                                                 "coding_mode_on", "coding_mode_off"])}.
@@ -261,7 +263,8 @@ def _handle(raw):
         if isinstance(result, list):         # several sentences: each has its own ready translation
             return _Ready(" ".join(translate(s, _lang) for s in result))
         return result or "Sorry, I can't do that one."
-    return _Ready(data["reply"]) if data.get("reply") else "Hmm, I'm not sure."
+    reply = emojis.strip(str(data.get("reply") or ""))
+    return _Ready(reply) if reply else "Hmm, I'm not sure."
 
 
 def _tagged(user_text, lang):
@@ -285,7 +288,7 @@ def translate(text, lang):
 def _act(raw, lang):
     """Do what raw (the JSON answer) says, and return what to say. For an action, the last message in the
     history also gets that as its "result", so follow-up questions make sense."""
-    answer = translate(_handle(raw), lang)
+    answer = emojis.strip(translate(_handle(raw), lang))    # a note or app name can have them too
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
@@ -322,7 +325,7 @@ def _instant(user_text, lang):
 
 # JSON text up to its closing quote. Half a code, like "\u01" from "\u0103" (ă), is left for later.
 _JSON_TEXT = re.compile(r'(?:[^"\\]|\\u[0-9a-fA-F]{4}|\\[^u])*')
-_SENTENCE_END = re.compile(r"[.!?]\s")
+_SENTENCE_END = re.compile(rf"[.!?](?:{emojis.EMOJIS})?\s")
 
 
 def think_stream(user_text, say, lang="en"):
@@ -341,6 +344,13 @@ def think_stream(user_text, say, lang="en"):
         return answer, False
     history.append({"role": "user", "content": _tagged(user_text, lang)})
     raw, spoken = "", []
+
+    def say_part(part):
+        sentence = " ".join(emojis.strip(part).split())
+        if sentence:                             # not if it was only an emoji
+            spoken.append(sentence)
+            say(sentence)
+
     start = None                 # where the text of the "reply" starts in raw
     text, said = "", 0           # that text so far, and how much of it was said
 
@@ -357,20 +367,21 @@ def think_stream(user_text, say, lang="en"):
                     # From the start each time: a smiley is two codes, and the second one may come later
                     text = json.loads(f'"{_JSON_TEXT.match(raw, start)[0]}"', strict=False)
                     while m := _SENTENCE_END.search(text, said):     # say every finished sentence right away
-                        spoken.append(" ".join(text[said:m.end()].split()))
-                        said = m.end()
-                        say(spoken[-1])
+                        part, said = text[said:m.end()], m.end()
+                        say_part(part)
     except coding.Problem as e:                  # the coding model isn't there (any more)
         history.pop()
         return translate(str(e), lang), False
 
     raw = _only_json(raw)
-    history.append({"role": "assistant", "content": raw})
     if start is not None:
-        if text[said:].strip():
-            spoken.append(" ".join(text[said:].split()))
-            say(spoken[-1])
-        return " ".join(spoken) or translate("Hmm, I'm not sure.", lang), bool(spoken)
+        say_part(text[said:])
+        answer = " ".join(spoken) or translate("Hmm, I'm not sure.", lang)
+        # As it was said: if the model sees its own emojis, it writes more of them
+        history.append({"role": "assistant",
+                        "content": json.dumps({"action": "none", "reply": answer}, ensure_ascii=False)})
+        return answer, bool(spoken)
+    history.append({"role": "assistant", "content": raw})
     return _act(raw, lang), False
 
 if __name__ == "__main__":

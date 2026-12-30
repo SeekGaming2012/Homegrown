@@ -514,6 +514,22 @@ class Questions(CodingTest):
                          "data:image/jpeg;base64,jpg")
         self.assertTrue(gaming.can_see())
 
+    def test_no_emojis(self):
+        smile = "\U0001F600"
+        self.lm.answer = "```json\n" + dumps({"action": "none", "reply": f"Hi!{smile} Ready {smile}. {smile}"}) + "\n```"
+        said = []
+        self.assertEqual(brain.think_stream("Hello", said.append), ("Hi! Ready.", True))
+        self.assertEqual(said, ["Hi!", "Ready."])
+        self.assertNotIn(smile, brain.history[-1]["content"])
+        self.lm.answer = f"It adds {smile}."
+        with mock.patch.object(clipboard, "get_text", return_value="a + b"), \
+                mock.patch.object(clipboard, "set_text", return_value=True) as copy, \
+                mock.patch.object(screen, "_screenshot_jpeg", return_value="jpg"):
+            self.assertEqual(clipboard.ask("translate it"), "It adds.")
+            copy.assert_called_once_with("It adds.")
+            self.assertEqual(screen.look("what is this"), "It adds.")
+        self.assertEqual(brain.translate("Something not in phrases.py.", "ro"), "It adds.")
+
     def test_model_that_cannot_see(self):
         self.lm.answer = '{"action": "look_at_screen"}'
         model = self.lm.model
