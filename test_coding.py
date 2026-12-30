@@ -4,6 +4,7 @@ Uses the fakes from test_nova.py and test_gaming.py, plus a fake lms (LM Studio'
 """
 import importlib.util
 import inspect
+import json
 import os
 import re
 import subprocess
@@ -469,9 +470,56 @@ class Questions(CodingTest):
                 self.lm.answer = before + '{"action": "tell_time"}' + after
                 self.assertRegex(self.say("Is it late?"), r"^It's \d\d:\d\d\.$")
 
+    def test_json_with_mistakes(self):
+        """LM Studio doesn't check the JSON, like Ollama does."""
+        for reply, wanted in ((r"It is in C:\Windows. Look there.", r"It is in C:\Windows. Look there."),
+                              (r"It is in C:\users\leo. Look there.", r"It is in C:\users\leo. Look there."),
+                              (r"Use \d+ here. It\'s a number.", r"Use \d+ here. It's a number."),
+                              (r"C:\\Windows \"x\" \u0103. Yes.", "C:\\Windows \"x\" \u0103. Yes."),
+                              ("One.\nTwo.", "One. Two.")):
+            for raw in ('{"action": "none", "reply": "%s"}', '{"reply": "%s", "action": "none"}'):
+                self.lm.answer = raw % reply
+                for size in (1, 2, 5, 1000):
+                    with self.subTest(raw=self.lm.answer, size=size):
+                        self.lm.deltas = [self.lm.answer[i:i + size] for i in range(0, len(self.lm.answer), size)]
+                        answer = self.say("Where is it?")
+                        self.assertEqual(" ".join(answer.split()), wanted)
+                        self.assertEqual(json.loads(brain.history[-1]["content"])["action"], "none")
+
+    def test_action_with_a_line_break(self):
+        self.lm.answer = '{"action": "add_note", "text": "milk\nC:\\data"}'
+        with mock.patch.object(actions, "add_note", return_value="Done.") as add, \
+                mock.patch.dict(actions.ACTIONS, add_note=add):
+            self.say("Note that")
+        self.assertEqual(json.loads(brain.history[-1]["content"])["text"], "milk\nC:\\data")
+
+    def test_broken_json_is_not_read_out(self):
+        self.lm.answer = '{"action": "add_note", "text": '
+        self.assertEqual(self.say("Note that"), "Hmm, I'm not sure.")
+
+    def test_model_stops_halfway(self):
+        lines = mock.Mock(return_value=[b"event: error", b'data: {"error": {"message": "out of memory"}}'])
+        response = mock.MagicMock(status_code=200, iter_lines=lines)
+        response.__enter__.return_value = response
+        with mock.patch.object(self.lm, "post", return_value=response), \
+                self.assertRaisesRegex(RuntimeError, "out of memory"):
+            self.say("Hello")
+
+    def test_server_does_not_answer(self):
+        run = self.lm.run
+        with mock.patch.object(self.lm, "post", side_effect=requests.ConnectionError("no")) as post:
+            self.assertEqual(self.say("Hello"), coding.NOT_THERE)
+            self.assertEqual(post.call_count, 3)
+        for text in ("", "Something else", None):
+            coding._server = None
+            self.lm.run = lambda args: ((1, "") if text is None else (0, text)) if args[0] == "server" else run(args)
+            with self.subTest(text=text):
+                self.assertEqual(self.say("Hello"), coding.NOT_THERE)
+        self.assertEqual(len(brain.history), 1)
+
     def test_plain_text(self):
-        self.lm.answer = "It is a list, like [1, 2]."
-        self.assertEqual(self.say("What is this?"), self.lm.answer)
+        for self.lm.answer in ("It is a list, like [1, 2].", r"Use \d in C:\Windows."):
+            self.assertEqual(self.say("What is this?"), self.lm.answer)
 
     def test_model_that_always_thinks(self):
         self.lm.can_turn_off_thinking = False

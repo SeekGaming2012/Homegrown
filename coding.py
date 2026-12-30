@@ -225,7 +225,7 @@ def _post(messages, stream, timeout):
     for _ in range(3):
         try:
             r = requests.post(_url(), json=body, timeout=timeout, stream=stream)
-        except (requests.ConnectionError, RuntimeError) as e:
+        except (requests.ConnectionError, RuntimeError, ValueError) as e:     # ValueError: lms didn't write JSON
             print(f"(coding mode: {e})")
             _server = None         # the server was stopped, or has another port now
             continue
