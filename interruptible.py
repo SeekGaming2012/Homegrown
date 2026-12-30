@@ -9,6 +9,8 @@ import threading
 import requests
 from requests import RequestException  # noqa: F401 - for brain.py
 
+import gaming
+
 LOOK_EVERY = 0.1        # seconds
 
 
@@ -22,7 +24,13 @@ class _Answer:
 
     def _wait(self, url, options):
         try:
-            with requests.post(url, **options) as response:      # leaving this stops the model too
+            # The first piece comes when the model has loaded. Gaming and coding mode wait for that with this
+            # lock, or a question you interrupted could still load the big model after they unloaded it.
+            with gaming.loading:
+                if self._stopped.is_set():
+                    return
+                response = requests.post(url, **options)
+            with response:                              # leaving this stops the model too
                 response.raise_for_status()
                 for line in response.iter_lines():
                     if not self._put(line):
