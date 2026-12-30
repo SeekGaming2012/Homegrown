@@ -42,9 +42,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: PR 14, refs: origin/claude/project-thread-nsvn2c}
-          - {name: PR 15, refs: origin/claude/project-thread-nbgtj0}
-          - {name: all together, refs: origin/claude/project-thread-9rgdqi origin/claude/project-thread-9sm7jp origin/claude/project-thread-26jb7z origin/claude/project-thread-amqfjf origin/claude/project-thread-ymizjs origin/claude/project-thread-wx2tjx origin/claude/project-thread-ix26d8 origin/claude/project-thread-7cdgwl origin/claude/project-thread-c91g1f origin/claude/project-thread-3axib3 origin/claude/project-thread-bmllrr origin/claude/project-thread-pdrs4a origin/claude/project-thread-nsvn2c origin/claude/project-thread-nbgtj0}
+          - {name: PR 12, refs: origin/claude/project-thread-bmllrr}
+          - {name: PR 13, refs: origin/claude/project-thread-pdrs4a}
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v7
