@@ -12,6 +12,7 @@ import requests
 import actions
 import config
 import emojis
+import interruptible
 import language
 import offline
 
@@ -49,13 +50,14 @@ def _ollama(path, timeout=120, **body):
 
 
 def ask(prompt, timeout=120, **extra):
-    """One question that isn't part of the conversation. Returns the whole answer, without emojis."""
+    """One question that isn't part of the conversation. Returns the whole answer, without emojis.
+    Raises brain.Interrupted if you interrupt Nova."""
     if coding:
         import coding as coding_mode    # imported here because coding.py imports this file
-        answer = coding_mode.ask(prompt, timeout, **extra)
+        answer = interruptible.wait(coding_mode.ask, prompt, timeout, **extra)
     else:
-        answer = _ollama("/api/chat", timeout, **llm(), stream=False, think=False,
-                         messages=[{"role": "user", "content": prompt, **extra}])["message"]["content"]
+        answer = interruptible.wait(_ollama, "/api/chat", timeout, **llm(), stream=False, think=False,
+                                    messages=[{"role": "user", "content": prompt, **extra}])["message"]["content"]
     return emojis.strip(answer).strip()
 
 
@@ -63,11 +65,12 @@ def can_see():
     """False if the small model (gaming mode) or the coding model can't look at pictures."""
     if coding:
         import coding as coding_mode
-        return coding_mode.can_see()
+        return interruptible.wait(coding_mode.can_see)
     if not on:
         return True
     try:
-        return "vision" in _ollama("/api/show", model=config.GAMING_MODEL).get("capabilities", [])
+        return "vision" in interruptible.wait(_ollama, "/api/show",
+                                              model=config.GAMING_MODEL).get("capabilities", [])
     except (requests.RequestException, ValueError):
         return False
 
