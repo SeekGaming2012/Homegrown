@@ -104,7 +104,9 @@ def speak_all(name, texts, count, rng):
         if i % 100 == 99:
             print(f"\r  computer voices, {name}: {i + 1} of {count}", end="", flush=True)
     print()
-    np.savez(path, audio=np.concatenate(clips), ends=np.cumsum([len(c) for c in clips]))
+    part = path + ".part.npz"                    # so a file that was cut off is never used
+    np.savez(part, audio=np.concatenate(clips), ends=np.cumsum([len(c) for c in clips]))
+    os.replace(part, path)
     return clips
 
 
@@ -158,6 +160,18 @@ def trimmed(audio):
     """Only the part with speech."""
     speech = find_speech(audio)
     return audio if speech is None else audio[speech[0]:speech[1]]
+
+
+def long_enough(paths):
+    """Load the long recordings. One of 2 seconds or less has no pieces to train on."""
+    sounds = []
+    for path in paths:
+        audio = load(path)
+        if len(audio) > CLIP:
+            sounds.append(audio)
+        else:
+            print(f"  skipped {os.path.basename(path)}: it must be longer than 2 seconds")
+    return sounds
 
 
 # --- Training --------------------------------------------------------------------------------
@@ -242,8 +256,8 @@ def main(args):
     mine = [trimmed(a) for a in mine if find_speech(a) is not None]
     if not mine and not args.without_my_voice:
         sys.exit("No recordings yet. Make them first: python training/record.py train")
-    talk = [load(p) for p in recordings("train", "talk")]
-    room = [load(p) for p in recordings("train", "room") + tune_recordings("other")]
+    talk = long_enough(recordings("train", "talk"))
+    room = long_enough(recordings("train", "room") + tune_recordings("other"))
 
     print("Downloading what is missing")
     openwakeword.utils.download_models(["hey_jarvis"])
