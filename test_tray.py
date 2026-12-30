@@ -20,7 +20,7 @@ class TrayTest(unittest.TestCase):
         self.gaming = types.SimpleNamespace(lock=threading.RLock(), on=False, coding=False)
         self.mouth = types.SimpleNamespace(speak=mock.Mock(), set_voice=mock.Mock())
         self.dot = types.SimpleNamespace(set_state=mock.Mock(), start=mock.Mock())
-        self.icon = mock.Mock(visible=True, _message_handlers={})
+        self.icon = mock.Mock(visible=True, _message_handlers={0x40B: self.show})
         fakes = {"pystray": mock.Mock(Icon=mock.Mock(return_value=self.icon)),
                  "PIL": mock.Mock(), "gaming": self.gaming, "mouth": self.mouth, "taskbar_dot": self.dot,
                  "brain": mock.Mock(), "ears": types.SimpleNamespace(last_language="en"),
@@ -31,6 +31,9 @@ class TrayTest(unittest.TestCase):
             patch.__enter__()
             self.addCleanup(patch.__exit__, None, None, None)
         spec.loader.exec_module(self.tray)
+
+    def show(self, wparam, button):
+        """pystray's own answer to a mouse button on the icon."""
 
     def start(self):
         with mock.patch.object(self.tray.threading, "Thread"):
@@ -52,6 +55,35 @@ class Quit(TrayTest):
         with mock.patch("os._exit") as stop:
             self.tray._quit(self.icon, None)
         stop.assert_called_once_with(0)
+
+
+class Menu(TrayTest):
+    LEFT, RIGHT = 0x0202, 0x0205
+
+    def show(self, wparam, button):
+        self.shown.append((button, self.icon.update_menu.call_count))
+        self.tray.refresh_menu()                      # something changes by voice while it's open
+
+    def test_new_before_it_opens_and_never_while_it_is_open(self):
+        self.shown = []
+        self.start()
+        click = self.icon._message_handlers[0x40B]
+        click(0, self.RIGHT)
+        click(0, self.RIGHT)
+        self.assertEqual(self.shown, [(self.RIGHT, 1), (self.RIGHT, 2)])
+        self.assertEqual(self.icon.update_menu.call_count, 2)
+        self.tray.refresh_menu()                      # closed again
+        self.assertEqual(self.icon.update_menu.call_count, 3)
+
+    def test_opens_even_if_a_new_one_cannot_be_made(self):
+        self.shown = []
+        self.start()
+        click = self.icon._message_handlers[0x40B]
+        self.icon.update_menu.side_effect = OSError
+        click(0, self.RIGHT)
+        self.icon.update_menu.side_effect = None
+        click(0, self.RIGHT)
+        self.assertEqual([button for button, _ in self.shown], [self.RIGHT, self.RIGHT])
 
 
 if __name__ == "__main__":

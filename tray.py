@@ -36,6 +36,9 @@ LABELS = {
 
 _icon = None
 _images = {}
+_menu_is_open = False
+_menu_lock = threading.Lock()
+WM_NOTIFY, WM_RBUTTONUP = 0x400 + 11, 0x0205       # the message pystray gets for its icon, and a right-click
 
 
 def _make_image(rgb):
@@ -162,11 +165,30 @@ def _coding_is_on(item):
 
 def refresh_menu():
     """Update the tick marks after something was changed by voice."""
-    if _icon is not None:
+    with _menu_lock:
+        if _icon is None or _menu_is_open:      # a new menu replaces the old one, and an open one gets stuck then
+            return
         try:
             _icon.update_menu()
         except Exception:
             pass  # never let the icon break the assistant
+
+
+def _fresh_menu(show):
+    """show is what pystray does with a mouse button on the icon. Before it opens the menu, make a new one,
+    so the ticks and the voices are always right."""
+    def on_mouse(wparam, button):
+        global _menu_is_open
+        if button != WM_RBUTTONUP or _menu_is_open:
+            return show(wparam, button)
+        refresh_menu()
+        with _menu_lock:
+            _menu_is_open = True
+        try:
+            return show(wparam, button)         # waits until the menu is closed
+        finally:
+            _menu_is_open = False
+    return on_mouse
 
 
 def _remove_icon():
@@ -254,6 +276,7 @@ def start():
             pystray.MenuItem(f"Quit {name}", _quit),
         ),
     )
+    _icon._message_handlers[WM_NOTIFY] = _fresh_menu(_icon._message_handlers[WM_NOTIFY])
     threading.Thread(target=_icon.run, daemon=True).start()
     atexit.register(_remove_icon)           # Ctrl+C, or an error that stops Nova
     threading.Thread(target=_keep_menu_on_top, daemon=True).start()
@@ -270,7 +293,6 @@ def show_menu():
     if _icon is None or not getattr(_icon, "_hwnd", None):
         return
     import ctypes
-    WM_NOTIFY, WM_RBUTTONUP = 0x400 + 11, 0x0205       # the message pystray listens for
     ctypes.windll.user32.PostMessageW(_icon._hwnd, WM_NOTIFY, 0, WM_RBUTTONUP)
 
 
