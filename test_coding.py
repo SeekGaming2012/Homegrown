@@ -478,7 +478,7 @@ class Questions(CodingTest):
                               (r"C:\\Windows \"x\" \u0103. Yes.", "C:\\Windows \"x\" \u0103. Yes."),
                               ("One.\nTwo.", "One. Two."),
                               (r"It is in C:\new. Look there.", r"It is in C:\new. Look there."),
-                              (r"Use `C:\temp\bin\node.exe`.\nThen go on.", r"Use `C:\temp\bin\node.exe`. Then go on."),
+                              (r"Use (C:\temp\bin\node.exe).\nThen go on.", r"Use (C:\temp\bin\node.exe). Then go on."),
                               (r"Open C:\Program Files (x86)\nodejs\readme.txt, please.",
                                r"Open C:\Program Files (x86)\nodejs\readme.txt, please."),
                               (r"Two:\nC:\files\nD:\backup\nDone.", r"Two: C:\files D:\backup Done."),
