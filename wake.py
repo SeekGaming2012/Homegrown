@@ -312,11 +312,10 @@ def run_forever():
     last_device = "unset"
     while True:
         try:
-            if last_device is None:
-                # Windows only reports newly connected mics after a refresh
-                sd._terminate()
-                sd._initialize()
-            device = _input_device(refresh=(last_device is None))
+            with gaming.lock:            # not while Nova says a reminder: this would cut it off
+                if last_device is None:
+                    ears.restart_audio()
+                device = _input_device(refresh=(last_device is None))
             if device != last_device:
                 name = sd.query_devices(device, "input")["name"]
                 print(f"Listening for the wake word on: {name}")
@@ -326,6 +325,10 @@ def run_forever():
                 detector.reset()
                 hits, i, best, level = 0, 0, 0.0, 0.0
                 while device is not None or i < int(5 / 0.08):   # fallback mic: re-check every 5 s
+                    if i % int(5 / 0.08) == 0 and ears.devices_changed():
+                        print("(a microphone or speaker was connected or disconnected)")
+                        last_device = None               # maybe your real mic is back
+                        break
                     i += 1
                     audio, _ = stream.read(FRAME)
                     score, level, gain = _score(audio, level)

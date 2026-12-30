@@ -2,6 +2,7 @@
 
 Test it on its own:  python ears.py
 """
+import ctypes
 import glob
 import itertools
 import os
@@ -137,6 +138,29 @@ def _transcribe(audio):
         print(f"(Whisper repeated its hint words: {text!r} - ignored)")
         return ""
     return text
+
+
+def _count_devices():
+    """How many microphones and speakers Windows has right now. This is quick and disturbs nothing."""
+    return ctypes.windll.winmm.waveInGetNumDevs(), ctypes.windll.winmm.waveOutGetNumDevs()
+
+
+_counted = _count_devices()     # when the list of devices was made
+
+
+def devices_changed():
+    """Was something plugged in or out? The sound library only looks when it starts, so until it is
+    restarted it doesn't know about a new device, and keeps talking to the old speaker."""
+    return _count_devices() != _counted
+
+
+def restart_audio():
+    """Let the sound library look for devices again. This cuts off everything that is playing."""
+    global _counted
+    sd.stop()                   # first, or it would close the last sound again later, when that is gone
+    sd._terminate()
+    _counted = _count_devices()
+    sd._initialize()
 
 
 # Names that are NOT real microphones (virtual devices, system mixers, line inputs)

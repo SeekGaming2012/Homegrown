@@ -66,6 +66,7 @@ def _load_wake():
     _fake("sounds", beep=mock.Mock())
     _fake("tray", set_state=mock.Mock(), start=mock.Mock(), refresh_menu=mock.Mock())
     _fake("hotkey", pressed=threading.Event(), start=mock.Mock())
+    sys.modules["sounddevice"].stop = lambda: None
     sys.modules["faster_whisper"].download_model = mock.Mock(side_effect=OSError)      # nothing downloaded yet
     sys.modules.pop("ears", None)        # or it keeps the fakes from an earlier test file
 
@@ -798,6 +799,47 @@ class AuditFixes(NovaTest):
             wake.run_forever()
         restart.assert_not_called()
         self.assertEqual([call.kwargs["device"] for call in opened.call_args_list], [3])
+
+    def test_mic_or_speaker_plugged_in(self):
+        """Nova stayed on the fallback mic and the old speaker until it was restarted."""
+        used, connected = [], [1, 1]
+
+        def predict(pcm):
+            used.append(opened.call_args.kwargs["device"])
+            if len(used) == 100:
+                connected[0] = 2                     # you plug your mic back in
+            if len(used) == 300:
+                raise KeyboardInterrupt
+            return {"hey_nova": 0.0}
+
+        with mock.patch.object(wake.ears, "_count_devices", lambda: tuple(connected)), \
+                mock.patch.object(wake.ears, "_counted", (1, 1)), \
+                mock.patch.object(wake, "_input_device", lambda refresh=False: connected[0]), \
+                mock.patch.object(wake.sd, "_terminate") as restart, \
+                mock.patch.object(wake.sd, "InputStream", side_effect=FakeStream) as opened, \
+                mock.patch.object(wake.detector, "predict", predict), self.assertRaises(KeyboardInterrupt):
+            wake.run_forever()
+        restart.assert_called_once()                 # it interrupts the sound, so only when something changed
+        self.assertEqual((used[0], used[99], used[-1]), (1, 1, 2))
+        self.assertLess(used.count(1), 100 + 70)     # within about 5 seconds
+
+    def test_mic_problem_does_not_cut_off_a_reminder(self):
+        import gaming
+        restarted, speaking = threading.Event(), threading.Event()
+        with mock.patch.object(wake.sd, "_terminate", restarted.set), \
+                mock.patch.object(wake.sd, "InputStream", side_effect=[PortAudioError("unplugged"), KeyboardInterrupt]):
+            def reminder():
+                with gaming.lock:                    # like _alarm_loop
+                    speaking.set()
+                    cut_off.append(restarted.wait(0.3))
+
+            cut_off, t = [], threading.Thread(target=reminder)
+            t.start()
+            speaking.wait(5)
+            with self.assertRaises(KeyboardInterrupt):
+                wake.run_forever()
+            t.join(5)
+        self.assertEqual((cut_off, restarted.is_set()), ([False], True))
 
     def test_clipboard_that_another_program_has_open(self):
         clipboard, copied = brain.clipboard, ctypes.create_unicode_buffer("copied")
