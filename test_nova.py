@@ -66,6 +66,7 @@ def _load_wake():
     _fake("sounds", beep=mock.Mock())
     _fake("tray", set_state=mock.Mock(), start=mock.Mock())
     _fake("hotkey", pressed=threading.Event(), start=mock.Mock())
+    sys.modules["faster_whisper"].download_model = mock.Mock(side_effect=OSError)      # nothing downloaded yet
     sys.modules.pop("ears", None)        # or it keeps the fakes from an earlier test file
 
     spec = importlib.util.spec_from_file_location("wake", os.path.join(HERE, "wake.py"))
@@ -556,6 +557,22 @@ class AuditFixes(NovaTest):
         for lang in ("ro", "fr"):                 # each example command must still work when you say it
             for command in re.split(r"[.?!]", language.HINTS[lang]):
                 self.assertFalse(echo(command, language.HINTS[lang]), command)
+
+    def test_whisper_only_goes_online_to_download(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(wake.ears, "WhisperModel") as model, \
+                mock.patch.object(wake.ears, "download_model", return_value=folder) as find:
+            for name in ("config.json", "tokenizer.json", "vocabulary.txt", "model.bin"):
+                wake.ears._whisper("small", device="cpu")
+                model.assert_called_with("small", device="cpu")      # not complete: this downloads the rest
+                open(os.path.join(folder, name), "w").close()
+            wake.ears._whisper("small", device="cpu")
+            model.assert_called_with(folder, device="cpu")
+            find.side_effect = FileNotFoundError                     # never downloaded
+            wake.ears._whisper("small", device="cpu")
+            model.assert_called_with("small", device="cpu")
+            for call in find.call_args_list:
+                self.assertTrue(call.kwargs["local_files_only"])
 
     def test_nothing_heard(self):
         for setting, sorry in (("auto", "Sorry, I didn't catch that."), ("ro", "Scuze, nu am înțeles.")):

@@ -25,7 +25,7 @@ _add_nvidia_dlls()
 
 import numpy as np  # noqa: E402
 import sounddevice as sd  # noqa: E402
-from faster_whisper import WhisperModel  # noqa: E402
+from faster_whisper import WhisperModel, download_model  # noqa: E402
 
 import config  # noqa: E402
 import language  # noqa: E402
@@ -35,13 +35,26 @@ _model = None
 _on_gpu = False
 
 
+def _whisper(size, **options):
+    """Load Whisper from this PC. By its name alone, it would ask huggingface.co for a newer version every time.
+    Only when it isn't (completely) here yet, it is downloaded."""
+    try:
+        folder = download_model(size, local_files_only=True)
+        if all(glob.glob(os.path.join(glob.escape(folder), name))
+               for name in ("model.bin", "config.json", "tokenizer.json", "vocabulary.*")):
+            size = folder
+    except Exception:       # not downloaded yet, or size is a folder of your own
+        pass
+    return WhisperModel(size, **options)
+
+
 def _load(gpu):
     global _model, _on_gpu
     if gpu:
-        _model = WhisperModel(config.WHISPER_SIZE, device="cuda", compute_type="float16")
+        _model = _whisper(config.WHISPER_SIZE, device="cuda", compute_type="float16")
         _on_gpu = True
     else:
-        _model = WhisperModel(config.WHISPER_SIZE, device="cpu", compute_type="int8")
+        _model = _whisper(config.WHISPER_SIZE, device="cpu", compute_type="int8")
         _on_gpu = False
 
 
@@ -77,8 +90,8 @@ def switch(gaming):
     before = _model, _on_gpu
     try:
         if gaming:
-            _model = WhisperModel(config.GAMING_WHISPER_SIZE, device="cpu", compute_type="int8",
-                                  cpu_threads=config.GAMING_CPU_THREADS)
+            _model = _whisper(config.GAMING_WHISPER_SIZE, device="cpu", compute_type="int8",
+                              cpu_threads=config.GAMING_CPU_THREADS)
             _on_gpu = False
         else:
             load_best()
