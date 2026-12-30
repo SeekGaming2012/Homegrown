@@ -48,6 +48,7 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `wake.py` | The main program. Waits for "Hey Nova", then handles your command |
 | `wakescore.py` | Boosts a quiet mic and scores how much the sound is like the wake word |
 | `wake_tune.py` | Finds a good `WAKE_THRESHOLD` from recordings of your own voice |
+| `training/` | Trains and measures a "Hey Nova" model on your own voice |
 | `ears.py` | Records your mic until you stop talking and turns speech into text |
 | `brain.py` | Sends the text to the local model, which answers or picks an action |
 | `commands.py` | Recognises simple commands, so they run instantly without the AI model |
@@ -328,7 +329,7 @@ To add another language: add it to `LANGUAGES` in `language.py`, download a Pipe
 
 ## Your own wake word
 
-Homegrown comes with "Hey Nova" (`wakewords/hey_nova.onnx`), trained with the notebook below. In tests it caught about 6 out of 10 wake words and almost never woke up by accident. That is why "Hey Jarvis", which is built in and more reliable, also works as a backup by default (`EXTRA_WAKE_WORDS`).
+Homegrown comes with "Hey Nova" (`wakewords/hey_nova.onnx`), trained with the notebook below. In tests it caught about 6 out of 10 wake words. On 11 hours of other people's speech, music and noise it woke up by accident 59 times. That is why "Hey Jarvis", which is built in and more reliable, also works as a backup by default (`EXTRA_WAKE_WORDS`).
 
 To train your own, for example "Hey Atlas":
 
@@ -350,6 +351,21 @@ The notebook needed four fixes in December 2026, because Colab's software had mo
 - Add a cell `!pip install -q "torchcodec==0.8.*"` before cell 13.
 
 If the file is missing or can't be loaded, Homegrown falls back to "Hey Jarvis" and writes why in `homegrown.log`.
+
+### Make "Hey Nova" recognise your voice
+
+The included model was trained on computer voices only, so it has never heard you. The `training` folder trains a new one on your own voice plus 900 computer voices. Everything runs on your PC, without Colab, and your recordings never leave it.
+
+1. Quit Nova (right-click the tray icon, Quit) and install two extra libraries: `pip install torch onnx`
+2. `python training/record.py train` (about 20 minutes). You say "Hey Nova" 80 times: normally, from far away, quietly, quickly and lazily. Then you talk about other things for 8 minutes, and let a game or music play for 5.
+3. `python training/record.py test` (about 15 minutes), on another day. That is 40 times "Hey Nova" and 12 minutes of other sound. Training never uses these, so they show how good the model really is.
+4. `python training/train.py`. The first time it downloads about 1.3 GB.
+5. `python training/measure.py` shows the current and the new model side by side: how many it catches, and how often it wakes up by accident on your recordings and on 11 hours of other people's sound.
+6. Only if the new one is better: copy `training/data/hey_nova_new.onnx` over `wakewords/hey_nova.onnx` and restart Nova.
+
+The new model is made for you: it can be worse for other people's voices. The training itself takes about 20 to 30 minutes.
+
+You can stop recording with Ctrl+C. The same command continues where you were. Recordings from `wake_tune.py` are used for training too.
 
 ## Tuning the wake word
 
