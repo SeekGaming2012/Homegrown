@@ -696,7 +696,7 @@ class AuditFixes(NovaTest):
 
     def test_interrupt_a_model_that_hangs(self):
         """Nova only reacted when the model answered, or after 2 minutes."""
-        hangs, before = threading.Event(), list(brain.history)
+        hangs = threading.Event()
         self.addCleanup(hangs.set)
         half = [dumps({"message": {"content": '{"action": "none", "reply": "One. Tw'}})]
 
@@ -706,16 +706,18 @@ class AuditFixes(NovaTest):
 
         response = mock.MagicMock(iter_lines=lines)
         response.__enter__.return_value = response
-        for name, post, said in (("halfway", lambda url, **kwargs: response, ["One."]),
-                                 ("before the answer", lambda url, **kwargs: hangs.wait(10), [])):
+        for name, post, said, kept in (("halfway", lambda url, **kwargs: response, ["One."], 2),
+                                       ("before the answer", lambda url, **kwargs: hangs.wait(10), [], 0)):
             with self.subTest(name), mock.patch.object(requests, "post", post), mock.patch.object(wake, "_warm_up"):
                 self.said.clear()
+                before = list(brain.history)
                 interrupt = threading.Timer(0.3, wake.mouth.STOP.set)
                 interrupt.start()
                 started = actions.time.monotonic()
                 self.nova_hears("Tell a story", "stop")
                 self.assertLess(actions.time.monotonic() - started, 3)
-                self.assertEqual((self.said, brain.history), (said, before))
+                self.assertEqual((self.said, brain.history[:len(before)]), (said, before))
+                self.assertEqual(len(brain.history) - len(before), kept)     # "explain that again" must make sense
 
     def test_interrupted_question_does_not_load_the_big_model_later(self):
         """You interrupt while the 12B loads, and turn gaming mode on: it must be gone after that."""

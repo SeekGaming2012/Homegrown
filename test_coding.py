@@ -52,7 +52,7 @@ class FakeLmStudio:
         self.answer = '{"action": "none", "reply": "Paris. It is in France."}'
         self.deltas = None                  # the pieces it is sent in, if that matters
         self.can_turn_off_thinking = True
-        self.closed_early = False
+        self.closed_early = threading.Event()
 
     def post(self, url, json, stream=False, **kwargs):
         """Its server. It would load a model that isn't loaded, so Nova must never ask for one."""
@@ -76,7 +76,7 @@ class FakeLmStudio:
                     yield b""
                 yield b"data: [DONE]"
             except GeneratorExit:
-                self.closed_early = True
+                self.closed_early.set()
                 raise
 
         response.iter_lines = lines
@@ -476,7 +476,18 @@ class Questions(CodingTest):
                               (r"It is in C:\users\leo. Look there.", r"It is in C:\users\leo. Look there."),
                               (r"Use \d+ here. It\'s a number.", r"Use \d+ here. It's a number."),
                               (r"C:\\Windows \"x\" \u0103. Yes.", "C:\\Windows \"x\" \u0103. Yes."),
-                              ("One.\nTwo.", "One. Two.")):
+                              ("One.\nTwo.", "One. Two."),
+                              (r"It is in C:\new. Look there.", r"It is in C:\new. Look there."),
+                              (r"Use (C:\temp\bin\node.exe).\nThen go on.", r"Use (C:\temp\bin\node.exe). Then go on."),
+                              (r"Open C:\Program Files (x86)\nodejs\readme.txt, please.",
+                               r"Open C:\Program Files (x86)\nodejs\readme.txt, please."),
+                              (r"Two:\nC:\files\nD:\backup\nDone.", r"Two: C:\files D:\backup Done."),
+                              (r"Run .\test.ps1 or %TEMP%\nova.exe now.", r"Run .\test.ps1 or %TEMP%\nova.exe now."),
+                              (r"See tests\test_nova.py. Good.", r"See tests\test_nova.py. Good."),
+                              (r"Say \"C:\new\" now.", r'Say "C:\new" now.'),
+                              (r"C:\\new and C:\\temp\\bin. Yes.", r"C:\new and C:\temp\bin. Yes."),
+                              (r"It works.\nthen stop.\n1. C:\nStep two", "It works. then stop. 1. C: Step two"),
+                              (r"Ma\u0219ina\nmerge. Bun\u0103 ziua.", "Ma\u0219ina merge. Bun\u0103 ziua.")):
             for raw in ('{"action": "none", "reply": "%s"}', '{"reply": "%s", "action": "none"}'):
                 self.lm.answer = raw % reply
                 for size in (1, 2, 5, 1000):
@@ -485,6 +496,15 @@ class Questions(CodingTest):
                         answer = self.say("Where is it?")
                         self.assertEqual(" ".join(answer.split()), wanted)
                         self.assertEqual(json.loads(brain.history[-1]["content"])["action"], "none")
+
+    def test_correct_json_stays_the_same(self):
+        for text in ("def f():\n\treturn 1", "if x:\nreturn", "Name\tAge.", "One\ttwo\nthree", "Use C:\\new\nThen stop.",
+                     "Like this:\n```\npath = 'C:\\temp'\nx\ty.py\nC:\nnew\n```", "1\t2.5", "It works.\nthen stop."):
+            for raw in (dumps({"action": "none", "reply": text}), "```json\n" + dumps({"reply": text}) + "\n```"):
+                with self.subTest(raw=raw):
+                    self.assertEqual(brain._fix_backslashes(raw), raw)
+        gaming.coding = False              # Ollama always writes correct JSON
+        self.assertEqual(brain._fix_backslashes(r"C:\new"), r"C:\new")
 
     def test_action_with_a_line_break(self):
         self.lm.answer = '{"action": "add_note", "text": "milk\nC:\\data"}'
@@ -529,7 +549,7 @@ class Questions(CodingTest):
     def test_interrupting_stops_the_model(self):
         with self.assertRaises(KeyboardInterrupt):
             brain.think_stream("Tell me a story", mock.Mock(side_effect=KeyboardInterrupt))
-        self.assertTrue(self.lm.closed_early)
+        self.assertTrue(self.lm.closed_early.wait(2))
 
     def test_model_is_gone(self):
         def closed():

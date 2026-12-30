@@ -24,7 +24,7 @@ https://github.com/user-attachments/assets/3ce1812d-eb7a-459b-854a-74f783d613d4
 | "Close FC 27" | Asks "are you sure?" first. Say yes and it closes the game (unsaved progress is lost) |
 | "What time is it?" | Tells the time |
 | Any question, "tell me a story", "explain..." | Answers with the local AI model and starts talking after the first sentence |
-| "Hey Nova" (or F9) while it is talking, then "stop" | Interrupts it |
+| "Hey Nova" (or F9) while it is talking or thinking, then "stop" | Interrupts it |
 | "Change your voice" / "Use Amy's voice" / "Which voices do you have?" | Switches between the voices you downloaded |
 | "Pirate mode" / "Commentator mode" / "Butler mode" / "Back to normal" | Changes how Nova talks |
 | "Gaming mode" / "Gaming mode for Phasmophobia" / "Gaming mode off" | Keeps the graphics card free for your game (see "Gaming mode") |
