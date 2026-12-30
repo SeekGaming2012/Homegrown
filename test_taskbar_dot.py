@@ -158,6 +158,32 @@ class Flight(unittest.TestCase):
         self.assertGreater(len(set(shift)), 5)                    # and not in one jump
 
 
+class Fullscreen(unittest.TestCase):
+    """With real windows, on a made-up monitor far away from the real ones. They're only there for a moment."""
+    SCREEN = (20000, 0, 21920, 1080)
+    TOPMOST, POPUP, VISIBLE = 0x8, 0x80000000, 0x10000000
+
+    def full(self, left, top, right, bottom, style=0):
+        """Does the dot hide for a window with this place and extended style?"""
+        user32 = ctypes.windll.user32
+        window = user32.CreateWindowExW(self.TOPMOST | 0x8000000 | style, "STATIC", None, self.POPUP | self.VISIBLE,
+                                        left, top, right - left, bottom - top, None, None, None, None)
+        self.addCleanup(user32.DestroyWindow, window)
+        self.assertEqual(taskbar_dot._rect(window), (left, top, right, bottom))
+        with mock.patch("os.getpid", return_value=0):           # as if it's from another program
+            return taskbar_dot._fullscreen_on(self.SCREEN)
+
+    def test_a_game(self):
+        self.assertTrue(self.full(*self.SCREEN))
+
+    def test_a_normal_window(self):
+        self.assertFalse(self.full(20000, 0, 21920, 1032))
+
+    def test_an_overlay_you_see_through(self):        # NVIDIA's is always there
+        LAYERED, CLICK_THROUGH = 0x80000, 0x20
+        self.assertFalse(self.full(*self.SCREEN, LAYERED | CLICK_THROUGH))
+
+
 class OnTheTaskbar(unittest.TestCase):
     """The real dot and its real windows, on a made-up monitor with a taskbar of 48 pixels."""
     SCREEN = (0, 0, 800, 600)

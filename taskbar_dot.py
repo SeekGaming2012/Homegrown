@@ -169,6 +169,10 @@ def _fullscreen_on(mon):
         user32.GetClassNameW(hwnd, name, 32)
         if name.value == "SmoothShell" or not user32.GetWindowRect(hwnd, ctypes.byref(r)):
             return True                       # Smooth covers the monitor too, but you see through it
+        EX_STYLE, LAYERED, CLICK_THROUGH, NO_FOCUS = -20, 0x80000, 0x20, 0x8000000
+        style = user32.GetWindowLongW(hwnd, EX_STYLE)
+        if style & LAYERED and style & (CLICK_THROUGH | NO_FOCUS):
+            return True                       # an overlay, like NVIDIA's: always there, and you see through it
         if (r.left, r.top, r.right, r.bottom) == mon:
             result["full"] = True
             return False
