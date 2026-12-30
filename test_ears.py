@@ -1,0 +1,232 @@
+"""Tests for how Nova records what you say: when it starts and stops, and what it does with words during the beep.
+No microphone and no Whisper needed. Run:  python -m unittest test_ears
+"""
+import contextlib
+import io
+import time
+import unittest
+from unittest import mock
+
+import numpy as np
+
+import test_nova
+
+ears = wake = None
+
+
+def setUpModule():
+    global ears, wake
+    test_nova.setUpModule()
+    unittest.addModuleCleanup(test_nova.unittest.doModuleCleanups)
+    wake = test_nova.wake
+    ears = wake.ears
+
+
+class Mic:
+    """Gives these sounds, one after the other: (seconds, how loud). Then silence."""
+    read_available = 0
+
+    def __init__(self, *sounds):
+        self.audio = np.concatenate([np.full(int(round(s * 16000)), loud, dtype=np.float32) for s, loud in sounds])
+        self.at = 0
+        self.beep_until = None      # it can't be read faster than that
+
+    def read(self, n):
+        while self.beep_until is not None and self.seconds >= self.beep_until:
+            time.sleep(0.001)
+        piece = self.audio[self.at:self.at + n]
+        self.at += n
+        return np.concatenate([piece, np.zeros(n - len(piece), dtype=np.float32)])[:, None], False
+
+    @property
+    def seconds(self):
+        return self.at / 16000
+
+
+class HearingTest(unittest.TestCase):
+    def setUp(self):
+        self.log = io.StringIO()
+        out = contextlib.redirect_stdout(self.log)
+        out.__enter__()
+        self.addCleanup(out.__exit__, None, None, None)
+        self.given = []            # every recording that Whisper got
+        self.whisper = lambda audio: f"{len(audio) / 16000:.1f}"
+        for patch in (mock.patch.object(ears, "_transcribe", self.transcribe), mock.patch.object(ears, "_model", 1)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def transcribe(self, audio):
+        self.given.append(audio)
+        return self.whisper(audio)
+
+    def record(self, mic, wait=None):
+        recording = ears._Recording(mic)
+        return recording, recording.until_quiet(wait)
+
+
+class StartAndStop(HearingTest):
+    def test_talking_before_the_recording_starts(self):
+        """Nova took your voice for the background noise then, and heard nothing."""
+        recording, heard = self.record(Mic((1.2, 0.5)))
+        self.assertTrue(heard)
+        self.assertAlmostEqual(recording.started, 0, delta=0.1)
+
+    def test_quiet_microphone(self):
+        self.assertTrue(self.record(Mic((0.5, 0), (1.2, 0.002)))[1])
+
+    def test_a_click_is_not_talking(self):
+        mic = Mic((0.5, 0), (0.03, 0.5), (1.5, 0), (1, 0.5))
+        recording, heard = self.record(mic)
+        self.assertTrue(heard)
+        self.assertGreater(mic.seconds, 3)               # it still waited for you
+        self.assertFalse(self.record(Mic((0.5, 0), (0.03, 0.5)))[1])
+
+    def test_end_of_speech_is_before_the_silence(self):
+        with mock.patch.object(ears.time, "time", return_value=100.0):
+            self.record(Mic((0.3, 0), (0.5, 0.5)))
+        self.assertAlmostEqual(ears.speech_ended, 100 - ears.SILENCE_TO_STOP, delta=0.11)
+
+    def test_soft_voices_in_the_background_do_not_keep_it_going(self):
+        mic = Mic((1, 0.5), (10, 0.05))
+        with mock.patch.object(ears, "_is_speech", lambda audio: np.ones(min(len(audio) // 512, 48), dtype=bool)):
+            self.record(mic)
+        self.assertLess(mic.seconds, 2)
+
+    def test_limits(self):
+        for silence, seconds, talked in ((3, 23, True), (4.5, 24.5, True), (60, 5, False)):
+            recording, heard = self.record(Mic((silence, 0), (30, 0.5)))
+            self.assertEqual(heard, talked)
+            self.assertAlmostEqual(recording.seconds, seconds, delta=0.2)
+        self.assertAlmostEqual(self.record(Mic((1, 0)), wait=2)[0].seconds, 2, delta=0.01)
+
+
+class GoingOn(HearingTest):
+    def listen(self, mic, busy, **options):
+        """busy: how many seconds of sound Whisper needs."""
+        def is_alive(thread):
+            return mic.seconds - self.stopped < busy
+
+        def recorded():
+            self.stopped = mic.seconds
+            self.times += 1
+        self.times = 0
+        with mock.patch.object(ears._InBackground, "is_alive", is_alive):
+            return ears.listen(mic, on_recorded=recorded, **options)
+
+    def test_a_pause_while_whisper_is_busy(self):
+        ears.last_language = "ro"
+        text = self.listen(Mic((1, 0.5), (0.9, 0), (1, 0.5)), busy=0.5)
+        self.assertEqual(len(self.given), 2)
+        self.assertGreater(float(text), 2.9)                 # all of it
+        self.assertEqual(self.times, 2)
+        self.assertEqual(ears.last_language, "ro")
+
+    def test_no_pause_costs_nothing(self):
+        mic = Mic((1, 0.5))
+        self.listen(mic, busy=0)
+        self.assertLess(mic.seconds, 1.9)
+        self.assertEqual(len(self.given), 1)
+
+    def test_talking_to_someone_else_later(self):
+        """On a slow PC Whisper needs seconds. What you say then has nothing to do with your command."""
+        self.listen(Mic((1, 0.5), (2.2, 0), (2, 0.5)), busy=4)
+        self.assertEqual(len(self.given), 1)
+
+    def test_nothing_said(self):
+        self.assertEqual(self.listen(Mic((1, 0)), busy=1), "")
+        self.assertEqual(self.given, [])
+
+    def test_error_in_whisper(self):
+        self.whisper = mock.Mock(side_effect=ValueError("broken"))
+        with self.assertRaises(ValueError):
+            self.listen(Mic((1, 0.5)), busy=0)
+
+    def test_graphics_card_stops_working(self):
+        self.whisper = mock.Mock(side_effect=[RuntimeError("cublas64_12.dll"), "open Steam"])
+        with mock.patch.object(ears, "_on_gpu", True), mock.patch.object(ears, "_load") as load:
+            self.assertEqual(self.listen(Mic((1, 0.5)), busy=0), "open Steam")
+        load.assert_called_once_with(gpu=False)
+
+
+class DuringTheBeep(HearingTest):
+    NOVA = np.full(19200, 0.4, dtype=np.float32)      # 1.2 seconds with "Hey Nova" in it
+
+    def hear(self, mic, just_heard=None, beep=1.0):
+        """Beep for a second, then listen."""
+        mic.beep_until = beep
+        with ears.EarlyWords(mic, just_heard) as early:
+            while mic.seconds < beep:
+                time.sleep(0.001)
+            mic.beep_until = None
+        return ears.listen(mic, early=early)
+
+    def test_in_one_breath(self):
+        """"Hey Nova, open Steam", without waiting for the beep."""
+        self.whisper = lambda audio: "Hei Nova, open Steam."
+        self.assertEqual(self.hear(Mic((0.8, 0.5)), self.NOVA), "open Steam.")
+        self.assertGreaterEqual(len(self.given[0]), 16000 * 2)         # with the "Hey Nova", so nothing is cut in half
+
+    def test_a_moment_after_the_wake_word(self):
+        self.hear(Mic((0.6, 0), (0.8, 0.5)), self.NOVA)
+        self.assertLess(len(self.given[0]), 16000 * 2)                 # without the "Hey Nova"
+        self.assertGreaterEqual(np.count_nonzero(self.given[0]), 0.8 * 16000 - 10)
+
+    def test_the_end_of_nova_is_no_command(self):
+        for voice_goes_on in (0, 0.1, 0.2):
+            self.assertEqual(self.hear(Mic((voice_goes_on, 0.5)), self.NOVA), "")
+        self.assertEqual(self.given, [])
+
+    def test_waiting_for_the_beep_still_works(self):
+        mic = Mic((3, 0), (1, 0.5))
+        self.hear(mic, self.NOVA)
+        self.assertEqual(np.count_nonzero(self.given[0]), 16000)
+        self.assertLess(len(self.given[0]), 16000 * 2.3)
+
+    def test_five_seconds_from_the_beep(self):
+        mic = Mic((1, 0))
+        self.hear(mic, self.NOVA)
+        self.assertGreaterEqual(mic.seconds, 6)
+
+    def test_microphone_fails_during_the_beep(self):
+        mic = mock.Mock(read_available=0)
+        mic.read.side_effect = test_nova.PortAudioError("headset off")
+        with self.assertRaises(test_nova.PortAudioError):              # run_forever reconnects then
+            with ears.EarlyWords(mic):
+                pass
+
+    def test_nova_records_from_the_wake_word_on(self):
+        seen = []
+
+        class Early:
+            def __init__(self, stream, just_heard=None):
+                seen.append(just_heard)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                pass
+        with mock.patch.object(ears, "EarlyWords", Early), mock.patch.object(wake, "listen", return_value=""), \
+                mock.patch.object(wake, "speak"), mock.patch.object(wake, "_warm_up"), \
+                mock.patch.object(wake, "_input_device", lambda refresh=False: 1), \
+                mock.patch.object(wake.sd, "InputStream", test_nova.FakeStream), \
+                mock.patch.object(wake.detector, "predict",
+                                  side_effect=[{"hey_nova": 0.0}] * 30 + [{"hey_nova": 1.0}, KeyboardInterrupt]):
+            with contextlib.suppress(KeyboardInterrupt):
+                wake.run_forever()
+        self.assertEqual([len(audio) for audio in seen], [15 * 1280])
+
+
+class WithoutTheWakeWord(unittest.TestCase):
+    def test_wake_word_goes(self):
+        for said, command in {"Hey Nova, open Steam.": "open Steam.", "Hei, Nova. Cât e ceasul?": "Cât e ceasul?",
+                              "Et Nova active le mode jeu": "active le mode jeu", "Nova open Steam": "open Steam",
+                              "Hey Jarvis, stop": "stop", "Hey Nova.": "",
+                              # not the wake word
+                              "Open Novak's page": "Open Novak's page", "Open the Nova app": "Open the Nova app",
+                              "Is Nova's voice new?": "Is Nova's voice new?"}.items():
+            self.assertEqual(ears._without_wake_word(said), command)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -8,6 +8,7 @@ import os
 import sys
 import time
 import traceback
+from collections import deque
 
 # Always work from this project's folder (needed when started from the Startup folder)
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
@@ -25,6 +26,7 @@ if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
     print("Jarvis is already running - not starting a second copy.")
     sys.exit(0)
 
+import numpy as np
 import openwakeword
 import sounddevice as sd
 from openwakeword.model import Model
@@ -47,6 +49,7 @@ from wakescore import FRAME, Scorer
 
 THRESHOLD = getattr(config, "WAKE_THRESHOLD", 0.3)
 HITS_NEEDED = 1       # how many 80 ms chunks in a row must sound like the wake word
+JUST_HEARD = 15       # chunks (1.2 seconds) that are kept: long enough for "Hey Nova"
 
 openwakeword.utils.download_models()  # only downloads the first time
 # WAKE_WORD is either a built-in name ("hey_jarvis") or a path to your own
@@ -77,7 +80,8 @@ def _in_background(work, *args, **options):
 
 
 def _listening_sound(ms):
-    """High beep = I'm listening. What you say before this returns is lost, so the silence after it is short."""
+    """High beep = I'm listening. What you say before this returns is only kept with ears.EarlyWords,
+    so the silence after it is short."""
     tray.set_state("listening")
     sounds.beep((880, ms), tail=0.1, awake=True)
 
@@ -254,13 +258,15 @@ def _warm_up():
         brain.warm_up()
 
 
-def handle_command(stream):
+def handle_command(stream, just_heard=None):
     """Beep, record the command from the SAME open mic, answer.
 
     After answering it keeps listening a few seconds for a follow-up,
     so you don't have to say "Hey Jarvis" again for every command.
+    just_heard: the sound of the wake word, unless you used the hotkey
     """
-    _listening_sound(150)
+    with ears.EarlyWords(stream, just_heard) as early:
+        _listening_sound(150)
     _in_background(_warm_up)
     _in_background(mouth.prepare, ears.last_language)
     first = True
@@ -268,7 +274,8 @@ def handle_command(stream):
         brain.pending_action = None      # an "are you sure?" that was interrupted or failed is cancelled
         heard = listen(stream,
                        wait_for_speech=None if first else FOLLOW_UP_SECONDS,
-                       on_recorded=_thinking_sound)
+                       on_recorded=_thinking_sound, early=early)
+        early = None
         if not heard:
             if first:
                 print("(heard nothing useful)")
@@ -295,7 +302,8 @@ def handle_command(stream):
         if mouth.STOP.is_set():              # you said the wake word while it talked
             mouth.STOP.clear()
             first = True                     # listen for a fresh command
-            _listening_sound(150)
+            with ears.EarlyWords(stream, np.zeros(0, dtype=np.float32)) as early:
+                _listening_sound(150)
             continue
         if brain.pending_action:           # it asked "are you sure?"
             confirm_pending(stream)
@@ -343,6 +351,7 @@ def run_forever():
                 detector.reset()
                 scorer = Scorer(detector)
                 hits, i, best, best_phrase = 0, 0, 0.0, ""
+                just_heard = deque(maxlen=JUST_HEARD)
                 while device is not None or i < int(5 / 0.08):   # fallback mic: re-check every 5 s
                     if i % int(5 / 0.08) == 0 and ears.devices_changed():
                         print("(a microphone or speaker was connected or disconnected, or another speaker was chosen)")
@@ -350,6 +359,7 @@ def run_forever():
                         break
                     i += 1
                     audio, _ = stream.read(FRAME)
+                    just_heard.append(audio[:, 0])
                     phrase, score = _hear(scorer, audio)
                     if score > max(best, 0.2):
                         best, best_phrase = score, phrase
@@ -366,12 +376,13 @@ def run_forever():
                                       f"{scorer.level:.2f}, boost x{scorer.gain:.1f}, at {time.strftime('%H:%M:%S')})")
                             try:
                                 with gaming.lock:      # the tray can't switch modes halfway
-                                    handle_command(stream)
+                                    handle_command(stream, None if by_hotkey else np.concatenate(just_heard))
                             except sd.PortAudioError:
                                 raise                # mic problem: reconnect below
                             except Exception:
                                 _command_failed()
                             detector.reset()
+                            just_heard.clear()
                             hits, best = 0, 0.0
                             stream.read(stream.read_available or 1)  # drop audio from while it talked
                     else:

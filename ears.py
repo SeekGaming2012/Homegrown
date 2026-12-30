@@ -4,11 +4,11 @@ Test it on its own:  python ears.py
 """
 import ctypes
 import glob
-import itertools
 import os
 import re
 import site
 import sys
+import threading
 import time
 from ctypes import wintypes
 
@@ -28,7 +28,7 @@ _add_nvidia_dlls()
 import numpy as np  # noqa: E402
 import sounddevice as sd  # noqa: E402
 from faster_whisper import WhisperModel, download_model  # noqa: E402
-from faster_whisper.vad import collect_chunks, get_speech_timestamps  # noqa: E402
+from faster_whisper.vad import collect_chunks, get_speech_timestamps, get_vad_model  # noqa: E402
 
 import config  # noqa: E402
 import language  # noqa: E402
@@ -286,7 +286,12 @@ def _input_device(refresh=False):
 
 MAX_SECONDS = 20         # never record longer than this, counted from when you start talking
 WAIT_FOR_SPEECH = 5      # give up if you don't start talking within this time
-SILENCE_TO_STOP = 0.8    # stop this long after you stop talking
+SILENCE_TO_STOP = 0.7    # stop this long after your last word
+GO_ON_WITHIN = 1.0       # talk again this soon after that, while Whisper is still busy, and it's one command
+SOFTEST = 0.15           # softer than this part of your loudest word isn't you: a game, a video, someone else
+BEFORE_SPEECH = 0.4      # Whisper also gets this much from before your first word
+END_OF_WAKE_WORD = 0.3   # Nova can wake up just before you finish saying "Nova", so this part is no command yet
+SPEECH_TO_START = 3      # this many pieces of 32 ms with speech in them, or it was only a click
 
 # Things Whisper "hears" in silence or noise - treat them as nothing
 _HALLUCINATIONS = {"thanks for watching", "thank you for watching", "thank you",
@@ -306,42 +311,127 @@ def _flush(stream):
 
 
 speech_ended = 0.0      # when you stopped talking (time.time()), for the log
+_FRAME = 512            # the speech detector looks at pieces of 32 ms
+_LOOK_BACK = 48         # and hears the last 1.5 s again each time, because it needs to know what came before
 
 
-def _record_until_quiet(stream=None, wait_for_speech=None):
-    """Record until you stop talking (instead of always waiting a fixed time).
+def _is_speech(audio):
+    """For the last 1.5 s of this recording, in pieces of 32 ms: are you talking? The same small model decides
+    that also cuts the silence out for Whisper, in a few milliseconds. Loudness alone can't tell: a key press
+    is louder than a soft voice."""
+    pieces = min(len(audio) // _FRAME, _LOOK_BACK)
+    if not pieces:
+        return np.zeros(0, dtype=bool)
+    audio = audio[-pieces * _FRAME:]
+    louder = min(100, 0.3 / max(float(np.abs(audio).max()), 1e-6))      # some microphones are very quiet
+    return get_vad_model()(audio * louder).ravel() > 0.5
 
-    If an open mic stream is passed in, it records from that one, so a
-    Bluetooth headset doesn't have to reconnect its mic (which cuts the sound).
+
+class _Recording:
+    """What the microphone hears. just_heard: the sound of the wake word, when it was just said."""
+
+    def __init__(self, stream, just_heard=None):
+        self.stream = stream
+        self.audio = np.zeros(0, dtype=np.float32) if just_heard is None else just_heard
+        self.woke_up = self.seconds
+        self.count_from = self.seconds + (0 if just_heard is None else END_OF_WAKE_WORD)
+        self.talking = False
+        self.started = None         # when you started talking, in seconds from the start of the recording
+        self.last = 0.0             # when you said the last thing
+        self.loudest = 0.0
+
+    @property
+    def seconds(self):
+        return len(self.audio) / SAMPLE_RATE
+
+    def hear(self):
+        """Record 100 ms more, and notice if you're talking in it. Speech from before count_from doesn't count."""
+        data, _ = self.stream.read(SAMPLE_RATE // 10)
+        self.audio = np.concatenate([self.audio, data[:, 0]])
+        speech = _is_speech(self.audio)
+        if not len(speech):
+            return
+        pieces = self.audio[-len(speech) * _FRAME:].reshape(-1, _FRAME)
+        loud = np.sqrt(np.mean(pieces ** 2, axis=1))
+        ends = self.seconds - np.arange(len(speech))[::-1] * _FRAME / SAMPLE_RATE
+        speech &= (loud > SOFTEST * self.loudest) & (ends > self.count_from)
+        if speech.sum() < (1 if self.talking else SPEECH_TO_START):
+            return
+        self.talking = True
+        self.loudest = max(self.loudest, float(loud[speech].max()))
+        self.last = max(self.last, float(ends[speech][-1]))
+        if self.started is None:
+            self.started = float(ends[speech][0])
+
+    def until_quiet(self, wait_for_speech=None):
+        """Record until you stop talking (instead of always waiting a fixed time)."""
+        global speech_ended
+        give_up = self.seconds + (wait_for_speech or WAIT_FOR_SPEECH)
+        while True:
+            self.hear()
+            if self.started is None:
+                if self.seconds >= give_up:
+                    break
+            elif self.seconds - self.last >= SILENCE_TO_STOP or self.seconds - self.started >= MAX_SECONDS:
+                break
+        heard = self.started is not None
+        speech_ended = time.time() - (self.seconds - self.last if heard else 0)
+        print(f"(recorded {self.seconds:.1f}s, speech heard: {heard}, loudest {self.loudest:.4f})")
+        return heard
+
+    def goes_on(self, busy):
+        """While Whisper is busy: do you go on talking after all?"""
+        self.talking, self.count_from = False, self.seconds
+        while busy() and not self.talking and self.seconds - self.count_from < GO_ON_WITHIN \
+                and self.seconds - self.started < MAX_SECONDS:
+            self.hear()
+        return self.talking
+
+    @property
+    def one_breath(self):
+        """Did your command follow right after "Hey Nova"?"""
+        return self.woke_up > 0 and self.started < self.woke_up + END_OF_WAKE_WORD + 0.1
+
+    def command(self):
+        """The part for Whisper. "Hey Nova, open Steam" in one breath stays whole: half a "Nova" at the start
+        confuses Whisper more."""
+        if self.one_breath:
+            return self.audio
+        return self.audio[max(0, int((self.started - BEFORE_SPEECH) * SAMPLE_RATE)):]
+
+
+class EarlyWords:
+    """Records while the beep plays, for when you don't wait for it. The beep can take a second, because
+    headphones have to wake up first.
+
+    Use:  with EarlyWords(stream) as early: ...beep...
+          listen(stream, early=early)
     """
-    if stream is None:
-        with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32",
-                            device=_input_device()) as own:
-            return _record_until_quiet(own, wait_for_speech)
-    global speech_ended
-    _flush(stream)
-    block = int(SAMPLE_RATE * 0.1)                 # 100 ms pieces
-    chunks, noise, peak, heard, quiet = [], None, 0.0, False, 0
-    for i in itertools.count():
-        data, _ = stream.read(block)
-        chunks.append(data.copy())
-        rms = float(np.sqrt(np.mean(data ** 2)))
-        noise = rms if noise is None else min(noise, rms)
-        peak = max(peak, rms)
-        if not heard:
-            if rms > max(3 * noise, 0.004) and i >= 2:
-                heard, started = True, i
-            elif i * 0.1 >= (wait_for_speech or WAIT_FOR_SPEECH):
-                break
-        else:
-            quiet = quiet + 1 if rms < max(0.25 * peak, 2 * noise) else 0
-            if quiet * 0.1 >= SILENCE_TO_STOP or (i - started + 1) * 0.1 >= MAX_SECONDS:
-                break
-    speech_ended = time.time() - quiet * 0.1
-    audio = np.squeeze(np.concatenate(chunks))
-    print(f"(recorded {len(audio)/SAMPLE_RATE:.1f}s, speech heard: {heard}, "
-          f"loudest {peak:.3f}, background {noise or 0:.4f})")
-    return audio, heard
+
+    def __init__(self, stream, just_heard=None):
+        if just_heard is None or not len(just_heard):       # otherwise your first word follows right after it
+            _flush(stream)
+        self.recording = _Recording(stream, just_heard)
+
+    def _record(self):
+        while self.running:
+            self.recording.hear()
+
+    def __enter__(self):
+        self.running = True
+        self.reading = _InBackground(self._record)
+        return self
+
+    def __exit__(self, *exc):
+        self.running = False
+        self.reading.result()
+
+
+def _without_wake_word(text):
+    """For "Hey Nova, open Steam" in one breath. Whisper also writes it as "Hei Nova" or "Et Nova"."""
+    names = "|".join(re.escape(str(phrase).replace("_", " ").split()[-1])
+                     for phrase in (getattr(config, "WAKE_PHRASE", "Hey Jarvis"), "Hey Jarvis"))
+    return re.sub(rf"\A\W*(\w{{1,5}}\W+)?({names})(?![\w'’])\W*", "", text, flags=re.IGNORECASE)
 
 
 def _clean(text):
@@ -359,34 +449,82 @@ def _clean(text):
     return t
 
 
-def listen(stream=None, wait_for_speech=None, on_recorded=None):
-    """Record until you stop talking and return the text you said.
-
-    wait_for_speech: seconds to wait for you to start talking (default WAIT_FOR_SPEECH)
-    on_recorded: called the moment recording stops (e.g. to play a "thinking" sound)
-    """
-    if _model is None:
-        load_best()
-
-    print("Listening...")
-    audio, heard = _record_until_quiet(stream, wait_for_speech)
-    if on_recorded:
-        on_recorded()
-    if not heard:
-        return ""   # nobody talked - don't let Whisper invent something
-
-    timing.start(speech_ended)
-    timing.done("silence")
-    started = time.time()
+def _understand(audio):
     try:
-        text = _transcribe(audio)
+        return _transcribe(audio)
     except RuntimeError:
         if not _on_gpu:
             raise
         # GPU loaded but its libraries are missing -> switch to CPU for good
         print("(GPU Whisper failed, switching to CPU)")
         _load(gpu=False)
-        text = _transcribe(audio)
+        return _transcribe(audio)
+
+
+class _InBackground(threading.Thread):
+    """Runs work(*args) while this thread goes on. result() waits for it, and raises its error if it failed."""
+
+    def __init__(self, work, *args):
+        super().__init__(daemon=True)
+        self._work, self._args, self._result, self._error = work, args, None, None
+        self.start()
+
+    def run(self):
+        try:
+            self._result = self._work(*self._args)
+        except BaseException as e:
+            self._error = e
+
+    def result(self):
+        self.join()
+        if self._error:
+            raise self._error
+        return self._result
+
+
+def listen(stream=None, wait_for_speech=None, on_recorded=None, early=None):
+    """Record until you stop talking and return the text you said.
+
+    wait_for_speech: seconds to wait for you to start talking (default WAIT_FOR_SPEECH)
+    on_recorded: called the moment recording stops (e.g. to play a "thinking" sound). If you only paused and
+        go on talking, it is called again later.
+    early: the EarlyWords from during the beep
+
+    If an open mic stream is passed in, it records from that one, so a
+    Bluetooth headset doesn't have to reconnect its mic (which cuts the sound).
+    """
+    global last_language
+    if _model is None:
+        load_best()
+
+    if stream is None:
+        with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32", device=_input_device()) as own:
+            return listen(own, wait_for_speech, on_recorded)     # never early: that needs an open mic
+
+    print("Listening...")
+    if early:
+        recording = early.recording
+    else:
+        _flush(stream)
+        recording = _Recording(stream)
+    while True:
+        heard = recording.until_quiet(wait_for_speech)
+        if on_recorded:
+            on_recorded()
+        if not heard:
+            return ""   # nobody talked - don't let Whisper invent something
+        timing.start(speech_ended)
+        timing.done("silence")
+        started, language_before = time.time(), last_language
+        whisper = _InBackground(_understand, recording.command())
+        goes_on = recording.goes_on(whisper.is_alive)
+        text = whisper.result()
+        if not goes_on:
+            break
+        print("(you went on talking, so Whisper listens to all of it again)")
+        last_language = language_before
+    if recording.one_breath:
+        text = _without_wake_word(text)
     timing.done("Whisper")
     print(f"(understood in {time.time() - started:.1f}s)")
     if text.strip() and not _clean(text):
