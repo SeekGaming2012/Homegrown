@@ -367,6 +367,7 @@ def _command_failed():
         speak(brain.translate("Sorry, something went wrong.", ears.last_language), ears.last_language)
     except Exception:                         # e.g. the voice itself is what's broken
         traceback.print_exc()
+    timing.forget()
     tray.set_state("waiting")
 
 
@@ -434,6 +435,7 @@ def run_forever():
                         hits = 0
         except sd.PortAudioError as e:   # e.g. headset switched off, or no mic at all
             print(f"(mic problem: {e} - retrying)")
+            timing.forget()
             tray.set_state("waiting")
             last_device = None
             time.sleep(2)
