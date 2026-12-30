@@ -293,47 +293,90 @@ only answer with something after the JSON:
 Nova puts the code on the user's clipboard and says so itself, so never mention the clipboard in "reply".
 You can't run code or change files, so never say you did.
 Do the same to change code from earlier in the conversation. If the user means code they copied, use use_clipboard.
+If the code has ``` in it, like a Markdown file, put ```` around it instead of ```.
 If the answer doesn't need code, write only the JSON and explain it in plain words.
 Never put emojis in code. If the code needs one, write its escape code, like "\\U0001F600"."""
 COPIED = "The code is on your clipboard."
 CUT_OFF = "The code isn't complete. What I have is on your clipboard."
 NOT_COPIED = "I couldn't put the code on your clipboard."
 
-# ```code``` on one line, or ```python (new line) code (new line) ```. \Z: the model stopped before the end.
-# Comments in the code can have ``` too. Those have something before them, or are further to the right.
-_BLOCK = re.compile(r"```([^`\n]+)```|(^[ \t]*)?```[^`\n]*\n(.*?)(^(?:\2)? {0,3}```[ \t]*$|```\s*\Z|\Z)", re.M | re.S)
+# ```code``` on one line, or ```python and a new line. Then the block goes on until its closing line
+_OPENING = re.compile(r"(^[ \t]*)?(?<!`)(`{3,})([^`\n]*)(\2|\n|\Z)", re.M)
 _FLAT_JSON = re.compile(r'\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*\}', re.S)
+_OTHER_ACTIONS = {"none", "look_at_screen", "use_clipboard", "gaming_mode_on", "gaming_mode_off",
+                  "coding_mode_on", "coding_mode_off"}         # the rest is in actions.py
+
+
+def _end_of_block(text, start, indent, fence):
+    """Where the code ends that begins at start, where the block itself ends, and if the model finished it."""
+    # Comments in the code can have ``` too. Those have something before them, or are further to the right
+    line = re.compile(rf"^(?:{indent})? {{0,3}}(`{{{len(fence)},}})[ \t]*([^`\s]*)[ \t\r]*$", re.M)
+    open_fences, last = [fence], None
+    for last in line.finditer(text, start):
+        if last[2]:                          # ```bash inside a Markdown file: that one is closed first
+            open_fences.append(last[1])
+        elif len(last[1]) >= len(open_fences[-1]):
+            open_fences.pop()
+            if not open_fences:
+                return last.start(), last.end(), True
+    if last and not last[2] and not text[last.end():].strip():
+        return last.start(), len(text), True             # the last line closes it, whatever was in between
+    code = text[start:].rstrip()
+    if code.endswith(fence):                             # x = 1```
+        return start + len(code) - len(fence), len(text), True
+    return len(text), len(text), False
 
 
 def code_blocks(text):
     """Returns (the text before the first ``` block, the code in all blocks, are they all finished)."""
-    found = list(_BLOCK.finditer(text))
-    blocks = [textwrap.dedent(m[1] or m[3].rstrip()).strip("\n") for m in found]
-    # No new line at the end: in a terminal, pasting that would run the command right away
-    code = emojis.from_code("\n\n".join(filter(None, blocks)))
-    if not code.strip():
-        return text, "", True
-    return text[:found[0].start()].strip(), code, all(m[1] or m[4] for m in found)
+    blocks, before, complete, position = [], text, True, 0
+    while opening := _OPENING.search(text, position):
+        if opening[4] == opening[2]:
+            code, position = opening[3], opening.end()
+        else:
+            end, position, finished = _end_of_block(text, opening.end(), opening[1] or "", opening[2])
+            code, complete = text[opening.end():end], complete and finished
+        # No new line at the end: in a terminal, pasting that would run the command right away
+        code = textwrap.dedent(code.rstrip()).strip("\n")
+        if code:
+            before = text[:opening.start()].strip() if not blocks else before
+            blocks.append(code)
+        if position >= len(text):
+            break
+    code = emojis.from_code("\n\n".join(blocks))
+    return (before, code, complete) if code.strip() else (text, "", True)
+
+
+def _find_json(raw, fix_json):
+    """Nova's own JSON in the model's answer: (where it is, what is in it), or (None, {})."""
+    for found in _FLAT_JSON.finditer(raw):
+        try:
+            data = json.loads(fix_json(found[0]), strict=False)
+        except json.JSONDecodeError:
+            continue
+        if "action" in data or "reply" in data:
+            action = str(data.get("action", "none"))
+            in_block = re.search(r"```\w*\s*$", raw[:found.start()])
+            if in_block and not (action in _OTHER_ACTIONS or action in actions.ACTIONS):
+                break                        # code that you asked for, like {"action": "send"}
+            return found, data
+    return None, {}
 
 
 def split_answer(raw, fix_json):
-    """Take the code out of the model's answer. Returns (the explanation, the code or "", is it complete).
-    The model doesn't always write it the way CODE_PROMPT asks, so code inside "reply" and an answer
-    without any JSON work too. fix_json repairs the JSON, and must not touch the code after it."""
-    found = _FLAT_JSON.search(raw)
-    try:
-        data = json.loads(fix_json(found[0]), strict=False) if found else {}
-    except json.JSONDecodeError:
-        data = {}
-    if not ("action" in data or "reply" in data):
-        return code_blocks(raw)
+    """Take the code out of the model's answer. Returns (the answer without it, the explanation, the code or "",
+    is it complete). The model doesn't always write it the way CODE_PROMPT asks, so code inside "reply" and an
+    answer without any JSON work too. fix_json repairs the JSON, and must not touch the code after it."""
+    found, data = _find_json(raw, fix_json)
+    if not found:
+        return raw, *code_blocks(raw)
     if data.get("action", "none") != "none":
-        return "", "", True
+        return found[0], "", "", True
     reply, after = str(data.get("reply") or ""), raw[found.end():]
     if re.search(r"```\w*\s*$", raw[:found.start()]):      # the JSON has its own ```json around it
         after = after.lstrip().removeprefix("```")
     _, code, complete = code_blocks(after)
-    return (reply, code, complete) if code else code_blocks(reply)
+    return found[0], *((reply, code, complete) if code else code_blocks(reply))
 
 
 def can_see():

@@ -381,12 +381,19 @@ def think_stream(user_text, say, lang="en"):
 
     start = None                 # where the text of the "reply" starts in the answer
     text, said = "", 0           # that text so far, and how much of it was said
+    after = None                 # what comes after the "reply", once that is finished
 
     try:
         # closing: if you interrupt the answer, the model stops writing it
         with contextlib.closing(_ask_model(extra=gamehelp.notes_for(user_text))) as pieces:
             for piece in pieces:
                 raw += piece
+                if after is not None:            # the rest can only be code, and reading it all each time is slow
+                    writing_code = "```" in after and gaming.coding
+                    after += piece
+                    if writing_code:
+                        say("")                  # this takes a while: did you say "Hey Nova" to stop it?
+                    continue
                 fixed = _fix_backslashes(raw)
                 if start is None:
                     m = re.search(r'"reply"\s*:\s*"', fixed)
@@ -401,16 +408,17 @@ def think_stream(user_text, say, lang="en"):
                     while m := _SENTENCE_END.search(text, said):     # say every finished sentence right away
                         part, said = text[said:m.end()], m.end()
                         say_part(part)
-                    if gaming.coding and fixed[reply.end():reply.end() + 1] == '"':     # only code can follow
+                    if fixed[reply.end():reply.end() + 1] == '"':
                         part, said = text[said:], len(text)
                         say_part(part)
-                        if re.search("```.*\n", fixed[reply.end():]):
-                            say("")      # code takes a while: did you say "Hey Nova" to stop it?
+                        after = fixed[reply.end():]
     except coding.Problem as e:                  # the coding model isn't there (any more)
         history.pop()
         return translate(str(e), lang), False
 
-    explanation, code, complete = coding.split_answer(raw, _fix_backslashes) if gaming.coding else ("", "", True)
+    code = ""
+    if gaming.coding:
+        raw, explanation, code, complete = coding.split_answer(raw, _fix_backslashes)
     if code:
         if start is None:                        # nothing was said yet
             say_part(explanation.replace("`", ""))

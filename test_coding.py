@@ -660,6 +660,39 @@ class CodeAnswers(CodingTest):
             with self.subTest(code=code):
                 self.check_code(f"{self.json()}\n```\n{code}\n```", code=code)
 
+    def test_markdown_file(self):
+        code = "# Title\n```bash\npip install x\n```\nMore text\n```python\nx = 1\n```"
+        for fence in ("```", "````"):
+            for start, end in (("markdown\n", f"\n{fence}\nThat's it."), ("\n", f"\n{fence}"), ("md\r\n", f"\r\n{fence}\r\n")):
+                with self.subTest(fence=fence, start=start):
+                    self.check_code(f"{self.json()}\n{fence}{start}{code}{end}", code=code)
+        plain = "# Title\n```\npip install x\n```\nMore text"
+        self.check_code(f"{self.json()}\n````\n{plain}\n````", code=plain)
+        self.check_code(f"{self.json()}\n```markdown\n{code}\nThe end", code=code + "\nThe end",
+                        said=self.REPLY + " The code isn't complete. What I have is on your clipboard.")
+
+    def test_action_and_then_something_with_braces(self):
+        for rest in ("\n```\n{a: 1}\n```", " {x}", '\n{"a": 1}'):
+            with self.subTest(rest=rest):
+                self.lm.answer = '{"action": "tell_time"}' + rest
+                self.assertRegex(self.say("Is it late?"), r"^It's \d\d:\d\d\.$")
+        self.assertEqual(self.copied, [])
+
+    def test_code_that_looks_like_an_action(self):
+        code = '{"action": "send", "id": 1}'
+        self.check_code(f"```json\n{code}\n```", said=self.COPIED.strip(), code=code)
+        self.check_code(f"{self.REPLY}\n```json\n{code}\n```", code=code)
+        self.check_code(f"{self.json()}\n```json\n{code}\n```", code=code)
+        self.assertEqual(self.ask(code), "Sorry, I can't do that one.")
+
+    def test_long_code_is_not_read_again_for_every_piece(self):
+        code = "x = 1  # a line\n" * 2000
+        answer = f"{self.json()}\n```\n{code}```"
+        self.lm.deltas = [answer[i:i + 4] for i in range(0, len(answer), 4)]
+        with mock.patch.object(brain, "_fix_backslashes", side_effect=brain._fix_backslashes) as fix:
+            self.check_code(answer, code=code.strip())
+        self.assertLess(fix.call_count, len(self.json()) / 4 + 5)
+
     def test_backslashes(self):
         r"""\d isn't allowed in JSON, but the model may forget that."""
         block = "```\n" + r'print(re.findall(r"\d\n", "C:\\x"))' + "\n```"
@@ -712,6 +745,15 @@ class CodeAnswers(CodingTest):
         code = 'x = [\n    "{0}",\n    "a {0} b",\n]  # {0}\nif x:\n    y = "\u00e9 \u2192 \u20ac"'
         self.check_code(f"{self.json()}\n```\n{code.replace('{0}', smile)}\n```", code=code.replace("{0}", ""))
 
+    def test_signs_that_the_program_needs_stay(self):
+        code = 'print("\u2605" * n + "\u2606" * (5 - n), "\u2660\u2665", "\u265E", "\u2714", "\u2500\u25B6", "\U0001F0A1", "\u26A1\uFE0E")'
+        self.check_code(f"{self.json()}\n```\n{code}\n```", code=code)
+        for emoji in ("\u2764\uFE0F", "\u2B50", "\U0001F44D\U0001F3FD", "\U0001F1F7\U0001F1F4", "\u2705",
+                      "\U0001F937\u200D\u2640\uFE0F", "\U0001F937\u200D\u2640", "\u25B6\uFE0F"):
+            with self.subTest(emoji=ascii(emoji)):
+                self.check_code(f'{self.json()}\n```\nx = "a {emoji}"\n```', code='x = "a "')
+        self.check_code(f'{self.json()}\n```\nx = "1\uFE0F\u20E3"\n```', code='x = "1"')
+
     def test_make_it_shorter(self):
         for name in ("one", "two"):
             self.ask(f"{self.json()}\n```\n{name} = 1\n```")
@@ -752,6 +794,25 @@ class CodeAnswers(CodingTest):
         self.on_clipboard, self.lm.answer = "action x", 'Done.\n```json\n{"action": "x"}\n```'
         self.assertEqual(clipboard.ask("make it JSON"), "Done." + self.COPIED)
         self.assertEqual(self.copied, ['{"action": "x"}'])
+
+    def test_old_code_is_not_kept_with_a_later_action(self):
+        self.on_clipboard, self.lm.answer = "x", "Done.\n```\ny = 1\n```"
+        clipboard.ask("fix it")
+        self.assertRegex(self.say("What time is it?"), r"^It's")
+        self.assertNotIn("code", brain.history[-1])
+
+    def test_copied_text_problems(self):
+        self.assertEqual(clipboard.ask("fix it"),
+                         "Your clipboard is empty, or it has a picture instead of text. Copy some text first.")
+        self.assertEqual(self.lm.chats, [])
+        self.on_clipboard = "x"
+        self.lm.answer = ""
+        self.assertEqual(clipboard.ask("fix it"), "I couldn't make sense of what you copied.")
+        with mock.patch.object(coding, "stream", side_effect=coding.Problem("gone")):
+            self.assertEqual(clipboard.ask("fix it"), "I couldn't work on what you copied right now.")
+        self.assertEqual(self.copied, [])
+        self.lm.answer, self.copying_works = "A summary.", False
+        self.assertEqual(clipboard.ask("sum it up"), "A summary. I couldn't put this answer on your clipboard.")
 
     def test_long_copied_code(self):
         config.CODING_CONTEXT = 20000

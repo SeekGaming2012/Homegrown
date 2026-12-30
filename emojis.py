@@ -24,6 +24,25 @@ _WITH_SPACES = re.compile(rf"(\s*){EMOJIS}(?:\s*{EMOJIS})*(\s*)")
 _KEYCAP = re.compile("([0-9#*])\uFE0F?\u20E3(\\w)?")      # a number in a box: keep the number
 
 
+# In code, a sign like a star, a tick or a playing card stays, because the program may need it. Only what
+# is always shown as a coloured picture goes (Unicode calls that Emoji_Presentation), or has the code for it
+_PICTURES = ("\u231A\u231B\u23E9-\u23EC\u23F0\u23F3\u25FD\u25FE\u2614\u2615\u2648-\u2653\u267F\u2693\u26A1"
+             "\u26AA\u26AB\u26BD\u26BE\u26C4\u26C5\u26CE\u26D4\u26EA\u26F2\u26F3\u26F5\u26FA\u26FD\u2705"
+             "\u270A\u270B\u2728\u274C\u274E\u2753-\u2755\u2757\u2795-\u2797\u27B0\u27BF\u2B1B\u2B1C\u2B50\u2B55"
+             "\U0001F004\U0001F0CF\U0001F18E\U0001F191-\U0001F19A\U0001F1E6-\U0001F1FF\U0001F201\U0001F21A"
+             "\U0001F22F\U0001F232-\U0001F236\U0001F238-\U0001F23A\U0001F250\U0001F251\U0001F300-\U0001F64F"
+             "\U0001F680-\U0001F6FF\U0001F7E0-\U0001F7EB\U0001F7F0\U0001F90C-\U0001F9FF\U0001FA70-\U0001FAFF"
+             "\uD800-\uDFFF")
+_SIGN = f"[{_ALWAYS}{_SOMETIMES}]"
+_IN_CODE = re.compile(f"(?:[{_PICTURES}](?!\uFE0E)|{_SIGN}\uFE0F)[{_TAIL}]*(?:(?<=\u200D){_SIGN}[{_TAIL}]*)*"
+                      "|(?<=[0-9#*])\uFE0F?\u20E3")
+
+
+def from_code(code):
+    """The code without emojis. Everything else stays exactly as it is: spaces and brackets matter there."""
+    return _IN_CODE.sub("", code)
+
+
 def _gap(match):
     """What stays where the emojis were: nothing, or the space or new line that was next to them."""
     text, (before, after) = match.string, match.groups()
@@ -37,11 +56,6 @@ def _gap(match):
     if not before and not after:
         return " " if left.isalnum() and right[0].isalnum() else ""
     return next((space for space in re.findall(r"\s+", match[0]) if "\n" in space), " ")
-
-
-def from_code(code):
-    """The code without emojis. Everything else stays exactly as it is: spaces and brackets matter there."""
-    return re.sub(EMOJIS + "|[\uFE0F\u20E3]", "", code)
 
 
 def strip(text):
