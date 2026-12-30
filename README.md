@@ -326,7 +326,7 @@ To add another language: add it to `LANGUAGES` in `language.py`, download a Pipe
 
 ## Your own wake word
 
-Homegrown comes with "Hey Nova" (`wakewords/hey_nova.onnx`), trained with the notebook below. In everyday tests it caught about 6 out of 10 wake words and did not wake up by accident, but on 11 hours of other people's speech, music and noise it woke up 59 times. That is why "Hey Jarvis", which is built in and more reliable, also works as a backup by default (`EXTRA_WAKE_WORDS`).
+Homegrown comes with "Hey Nova" (`wakewords/hey_nova.onnx`), trained with the notebook below. In tests it caught about 6 out of 10 wake words. On 11 hours of other people's speech, music and noise it woke up by accident 59 times. That is why "Hey Jarvis", which is built in and more reliable, also works as a backup by default (`EXTRA_WAKE_WORDS`).
 
 To train your own, for example "Hey Atlas":
 
