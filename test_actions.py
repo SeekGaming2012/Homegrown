@@ -33,16 +33,24 @@ class FakeWindows:
         self.start_menu = []
         self.closed = []            # (program, was it forced?, seconds since the start)
         self.seconds = 0.0
+        self.numbers = []
 
     def sleep(self, seconds):
         self.seconds += seconds
 
+    def number(self, program):
+        """The process number of a program."""
+        if program.lower() not in self.numbers:
+            self.numbers.append(program.lower())
+        return 1000 + self.numbers.index(program.lower())
+
     def run(self, command, **options):
         out = ""
         if command[0] == "tasklist":
-            out = "".join(f'"{exe}","1234","Console","1","1,000 K"\n' for exe in sorted(self.running))
+            out = "".join(f'"{exe}","{self.number(exe)}","Console","1","1,000 K"\n' for exe in sorted(self.running))
         elif command[0] == "taskkill":
-            exe, force = command[command.index("/IM") + 1].lower(), "/F" in command
+            which, force = command[-1].lower(), "/F" in command
+            exe = self.numbers[int(which) - 1000] if "/PID" in command else which      # by its name or its number
             self.closed.append((exe, force, self.seconds))
             if exe not in self.unkillable and (force or exe not in self.stubborn):
                 self.running = {name for name in self.running if name.lower() != exe}
