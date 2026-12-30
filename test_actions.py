@@ -317,8 +317,19 @@ class Alarms(ActionTest):
         self.remind("call mom", 600)
         rang = self.after(180)
         self.assertIn("beep", rang)
-        self.assertEqual([text for text in rang if text != "beep"], ["Reminder: take the pills"])
+        self.assertEqual([text for text in rang if text != "beep"], ["Missed reminder: take the pills"])
         self.assertEqual([a["text"] for a in self.saved()], ["call mom"])
+
+    def test_a_missed_reminder_is_still_missed_when_the_headphones_were_not_ready(self):
+        self.remind("take the pills", 20)
+        with mock.patch.object(actions.sounds, "beep", side_effect=OSError("no speaker")):
+            self.after(180)                                  # right after the PC woke up
+        self.assertEqual(self.after(2), ["beep", "Missed reminder: take the pills"])
+
+    def test_a_bit_late_is_not_missed(self):
+        """You were still talking to Nova."""
+        self.remind("take the pills", 20)
+        self.assertEqual(self.after(22), ["beep", "Reminder: take the pills"])
 
     def test_restart_does_not_change_when_it_rings(self):
         actions.run("set_timer", minutes=10)
