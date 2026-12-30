@@ -194,6 +194,13 @@ def confirmed(action, lang):
     return actions.run(action)
 
 
+class Interrupted(Exception):
+    """You interrupted Nova before it did anything."""
+
+
+interrupted = lambda: False     # noqa: E731 - wake.py replaces it: did you interrupt this command?
+
+
 def _handle(raw):
     """Turn the model's JSON answer into what to say (running an action if needed)."""
     try:
@@ -207,6 +214,8 @@ def _handle(raw):
     action = data.get("action", "none")
     if isinstance(action, dict):  # {"action": {"none": "It's Tuesday."}}, sometimes when you ask the date
         data, action = {"reply": action.get("none")}, "none"
+    if action != "none" and interrupted():       # you may have said "Hey Nova, stop" while the model was thinking
+        raise Interrupted
     if action in actions.NEEDS_CONFIRM:
         pending_action = action
         game = action.replace("close_game_", "").replace("_", " ")

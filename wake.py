@@ -187,6 +187,9 @@ class _InterruptWatcher:
         detector.reset()
 
 
+brain.interrupted = mouth.STOP.is_set
+
+
 STOP_WORDS = {"stop", "be quiet", "quiet", "shut up", "never mind", "nevermind", "cancel",
               "that's enough", "enough",
               "taci", "gata", "ajunge", "las-o baltă", "lasă", "tais-toi", "arrête", "ça suffit"}
@@ -222,6 +225,8 @@ def _think_and_talk(heard):
     t.start()
     try:
         return brain.think_stream(heard, say, ears.last_language)
+    except brain.Interrupted:        # it did nothing, and it's no longer in the history
+        return "(interrupted)", True
     except _Interrupted:             # answered, as far as the model knows: don't let it start again
         brain.history.append({"role": "assistant", "content": '{"action": "none", "reply": "(interrupted)"}'})
         return "(interrupted)", True

@@ -656,6 +656,21 @@ class AuditFixes(NovaTest):
             self.nova_hears("Tell a story", "stop")
         self.assertEqual([m["role"] for m in brain.history[1:]], ["user", "assistant"])
 
+    def test_interrupted_before_the_action(self):
+        """You say "Hey Nova, stop" while the model is still thinking: then it must not do it anyway."""
+        self.model = {"Get rid of my notes": '{"action": "delete_notes", "query": "all"}'}
+        ollama, before = self.ollama, list(brain.history)
+
+        def slow(url, **kwargs):
+            wake.mouth.STOP.set()
+            return ollama(url, **kwargs)
+
+        with mock.patch.object(requests, "post", slow), mock.patch.object(wake, "_warm_up"), \
+                mock.patch.dict(actions.ACTIONS, delete_notes=mock.Mock(return_value="All notes deleted.")):
+            self.nova_hears("Get rid of my notes", "stop")
+            actions.ACTIONS["delete_notes"].assert_not_called()
+        self.assertEqual((self.said, brain.history), ([], before))
+
     def test_game_notes_only_for_that_game(self):
         import gamehelp
         clock = mock.Mock(return_value=1e9)
