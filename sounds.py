@@ -11,36 +11,56 @@ import time
 import numpy as np
 import sounddevice as sd
 
+import timing
+
 RATE = 22050
 WAKE_UP_SILENCE = 0.8   # seconds of near-silence before a sound if the headphones may be asleep
 TAIL_SILENCE = 0.5      # seconds of silence after a sound, so the next one doesn't cut it off
 ASLEEP_AFTER = 2.0      # headphones may be asleep after this many seconds of quiet
+STAY_AWAKE = 30         # with awake=True: keep them awake this many seconds, so the next sound can start at once
 VOLUME = 0.35
 STUCK_AFTER = 10        # a speaker that needs this many seconds more than the sound is long, has stopped working
 
 _lock = threading.Lock()
-_last_end = 0.0
+_last_end = 0.0         # in the future while the headphones are being kept awake
 _cache = {}
 
 
-def play(audio, rate, stop_event=None, tail=TAIL_SILENCE):
+def _almost_silence(rate, seconds):
+    """Not pure digital silence: some headphones ignore that and stay asleep.
+    A tiny bit of noise (far too quiet to hear) wakes them up reliably."""
+    return (np.random.randn(int(rate * seconds)) * 0.0005).astype(np.float32)
+
+
+def play(audio, rate, stop_event=None, tail=TAIL_SILENCE, awake=False):
     """Play float audio (-1..1) and `tail` seconds of silence. Waits until done.
+    awake: afterwards, keep the headphones awake in the background until the next sound.
     Returns False if stop_event cut it off."""
     global _last_end
     with _lock:
+        kept_awake = _last_end > time.time()
+        if kept_awake and not sd.get_stream().active:       # not any more: they were disconnected
+            kept_awake, _last_end = False, 0.0
+        lead = 0.0
         if time.time() - _last_end > ASLEEP_AFTER:
-            # Not pure digital silence: some headphones ignore that and stay asleep.
-            # A tiny bit of noise (far too quiet to hear) wakes them up reliably.
-            lead = (np.random.randn(int(rate * WAKE_UP_SILENCE)) * 0.0005).astype(np.float32)
-            audio = np.concatenate([lead, audio.astype(np.float32)])
+            lead = WAKE_UP_SILENCE
+            audio = np.concatenate([_almost_silence(rate, lead), audio.astype(np.float32)])
         # A short quiet tail: Windows still has the last bit of sound in its buffers when
         # playback "ends", and the next sound would cut it off. Now it only cuts the tail.
         silence = np.zeros(int(rate * tail), dtype=np.float32)
         audio = np.concatenate([audio.astype(np.float32), silence])
+        seconds = len(audio) / rate
+        if awake:
+            audio = np.concatenate([audio, _almost_silence(rate, STAY_AWAKE)])
+        if kept_awake:
+            sd.get_stream().abort()     # that silence is still playing. Without this, play() waits for its last bit
         sd.play(audio, rate)
-        give_up = time.monotonic() + len(audio) / rate + STUCK_AFTER
+        if stop_event is not None:      # speech
+            timing.answered(lead)
+        end = time.monotonic() + seconds
+        give_up = end + STUCK_AFTER
         finished = True
-        while sd.get_stream().active:
+        while sd.get_stream().active and not (awake and time.monotonic() >= end):
             if stop_event is not None and stop_event.is_set():
                 sd.stop()
                 finished = False
@@ -49,7 +69,7 @@ def play(audio, rate, stop_event=None, tail=TAIL_SILENCE):
                 sd.stop()
                 raise sd.PortAudioError("the speaker stopped working")
             time.sleep(0.03)
-        _last_end = time.time()
+        _last_end = time.time() + (STAY_AWAKE if awake else 0)
         return finished
 
 
@@ -67,9 +87,9 @@ def _make_tones(tones):
     return np.concatenate(parts).astype(np.float32)
 
 
-def beep(*tones, tail=TAIL_SILENCE):
+def beep(*tones, tail=TAIL_SILENCE, awake=False):
     """Play one or more (frequency, milliseconds) tones, e.g. beep((880, 150))."""
     key = tuple(tones)
     if key not in _cache:
         _cache[key] = _make_tones(tones)
-    play(_cache[key], RATE, tail=tail)
+    play(_cache[key], RATE, tail=tail, awake=awake)

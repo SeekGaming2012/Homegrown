@@ -16,6 +16,7 @@ from piper import PiperVoice
 
 import config
 import sounds
+import timing
 from wakescore import has_wake_word
 
 _voice = None
@@ -87,6 +88,15 @@ def _voice_for(lang):
     return _voice
 
 
+def prepare(lang):
+    """Load the voice for this language already, so the first answer doesn't have to wait for it."""
+    try:
+        with _making_speech:
+            _voice_for(lang)
+    except Exception as e:      # speak() has the same problem then, and there it counts
+        print(f"(could not load the {lang} voice yet: {e})")
+
+
 # Set this to make Nova stop talking right away (wake.py does that when you
 # say the wake word while it's talking). Cleared again before the next answer.
 STOP = threading.Event()
@@ -133,6 +143,7 @@ def speak(text, lang="en"):
 def _say(text, lang):
     if STOP.is_set():
         return False
+    timing.done("thinking")
     sound = io.BytesIO()
     with _making_speech, wave.open(sound, "wb") as wav_file:
         _voice_for(lang).synthesize_wav(text, wav_file)
@@ -140,6 +151,7 @@ def _say(text, lang):
     with wave.open(sound, "rb") as w:
         rate = w.getframerate()
         audio = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+    timing.done("voice")
     return sounds.play(audio.astype(np.float32) / 32768, rate, STOP)
 
 if __name__ == "__main__":

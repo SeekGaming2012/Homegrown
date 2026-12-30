@@ -96,24 +96,39 @@ _pending_said = ""     # what you said, if that is needed again after the "yes"
 # How many recent messages Nova remembers (you + Nova together).
 # Older ones are forgotten, so answers don't get slower the longer Nova runs.
 MAX_MESSAGES = 20
+# Forget them this many at a time. Ollama only has to read what is new since the last question, but when
+# the oldest message is gone, it has to read the whole conversation again. This way that is rare.
+FORGET_AT_ONCE = 10
+
+
+def _oldest(coming=0):
+    """Where the part of the history that Nova still remembers starts, when `coming` more messages are added."""
+    count = len(history) + coming
+    if count <= MAX_MESSAGES + FORGET_AT_ONCE + 1:
+        return 1
+    start = count - MAX_MESSAGES
+    # never start the kept part with Nova's answer - start with something you said
+    while start < len(history) and history[start]["role"] != "user":
+        start += 1
+    return start
 
 
 def _trim_history():
     """Keep the instructions (first message) plus only the most recent messages."""
-    if len(history) > MAX_MESSAGES + 1:
-        del history[1:len(history) - MAX_MESSAGES]
-        # never start the kept part with Nova's answer - start with something you said
-        while len(history) > 1 and history[1]["role"] != "user":
-            del history[1]
+    del history[1:_oldest()]
 
 
 def warm_up():
-    """Start loading the model while you're still talking."""
+    """While you're still talking, load the model and let it read the instructions and the conversation
+    so far. Ollama remembers that, so then it only has to read your question."""
     started = time.time()
     try:
         with gaming.loading:
-            r = requests.post(config.OLLAMA_URL.replace("/api/chat", "/api/generate"),
-                              json={**gaming.llm(), "think": False}, timeout=120, proxies=offline.DIRECT)
+            llm = gaming.llm()
+            r = requests.post(config.OLLAMA_URL, timeout=120, proxies=offline.DIRECT, json={
+                **llm, "options": {**llm["options"], "num_predict": 1},      # it has to write something
+                "messages": _messages(coming=1), "stream": False, "think": False})
+        r.raise_for_status()
         load = r.json().get("load_duration", 0) / 1e9
         print(f"(model ready after {time.time() - started:.1f}s"
               + (f", had to load it: {load:.1f}s)" if load > 0.5 else ")"))
@@ -142,13 +157,18 @@ def _old_code_removed(messages):
     return kept[::-1]
 
 
+def _messages(coming=0):
+    """The instructions and the conversation, for the model. warm_up() needs exactly the same as your question."""
+    system = history[0]["content"] + (coding.CODE_PROMPT if gaming.coding else "") + _calendar()
+    return [{"role": "system", "content": system}] + _old_code_removed(history[_oldest(coming):])
+
+
 def _ask_model(extra=None):
     """The model's answer, piece by piece while it is being written. In coding mode that is the coding model.
     extra: background info (like game notes) for this question only. It is put
     just before the question and not kept, so it doesn't fill up the history."""
     _trim_history()
-    system = history[0]["content"] + (coding.CODE_PROMPT if gaming.coding else "") + _calendar()
-    messages = [{"role": "system", "content": system}] + _old_code_removed(history[1:])
+    messages = _messages()
     if extra:
         messages.insert(-1, {"role": "system", "content": extra})
     if gaming.coding:
@@ -169,6 +189,8 @@ def _ask_model(extra=None):
                 raise RuntimeError(chunk["error"])
             yield chunk.get("message", {}).get("content", "")
             if chunk.get("done"):
+                load, read, write = (chunk.get(part + "_duration", 0) / 1e9 for part in ("load", "prompt_eval", "eval"))
+                print(f"(model: {load:.1f}s loading, {read:.1f}s reading, {write:.1f}s writing)")
                 break
 
 

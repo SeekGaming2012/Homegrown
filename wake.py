@@ -56,6 +56,7 @@ import language
 from ears import _input_device, listen
 import mouth
 from mouth import speak
+import timing
 from wakescore import FRAME, Scorer
 
 offline.no_reports()
@@ -86,10 +87,14 @@ except Exception as e:   # e.g. a name that isn't a built-in wake word
 FOLLOW_UP_SECONDS = getattr(config, "FOLLOW_UP_SECONDS", 0)   # 0 = only listen after the wake word
 
 
+def _in_background(work, *args, **options):
+    threading.Thread(target=work, args=args, kwargs=options, daemon=True).start()
+
+
 def _listening_sound(ms):
     """High beep = I'm listening. What you say before this returns is lost, so the silence after it is short."""
     tray.set_state("listening")
-    sounds.beep((880, ms), tail=0.1)
+    sounds.beep((880, ms), tail=0.1, awake=True)
 
 
 def _thinking_sound():
@@ -97,10 +102,12 @@ def _thinking_sound():
     hotkey.pressed.clear()           # pressed while you were talking: Nova was listening already
     tray.set_state("thinking")
     # Low "bloop" = got it, thinking. In the background, so Whisper doesn't wait for it.
-    threading.Thread(target=sounds.beep, args=((500, 90),), daemon=True).start()
+    # The answer does have to wait for it, so the silence after it is short.
+    _in_background(sounds.beep, (500, 90), tail=0.2, awake=True)
 
 
 def _done_sound():
+    timing.forget()
     tray.set_state("waiting")
     sounds.beep((660, 70), (440, 110))   # falling tone = back to waiting for "Hey Jarvis"
 
@@ -255,10 +262,11 @@ def _think_and_talk(heard):
 
 
 def _warm_up():
-    """Load the model while you talk, unless you're playing: then only a sentence that needs it loads it.
-    Never in coding mode.
+    """Get the model ready while you talk, unless you're playing: then only a sentence that needs it loads it.
     Runs in its own thread, so looking for the game never delays the beep or the recording."""
-    if not gaming.on and not gaming.coding and not actions.running_game():
+    if gaming.coding:
+        coding.warm_up()
+    elif not gaming.on and not actions.running_game():
         brain.warm_up()
 
 
@@ -269,7 +277,8 @@ def handle_command(stream):
     so you don't have to say "Hey Jarvis" again for every command.
     """
     _listening_sound(150)
-    threading.Thread(target=_warm_up, daemon=True).start()
+    _in_background(_warm_up)
+    _in_background(mouth.prepare, ears.last_language)
     first = True
     while True:
         brain.pending_action = None      # an "are you sure?" that was interrupted or failed is cancelled
@@ -285,6 +294,7 @@ def handle_command(stream):
             _done_sound()
             return
         print("You:", heard)
+        _in_background(mouth.prepare, ears.last_language)
         if language.plain(heard) in STOP_WORDS:    # "stop" = just go quiet
             _done_sound()
             return
