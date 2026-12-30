@@ -332,7 +332,7 @@ def run_forever():
                 hits, i, best, level = 0, 0, 0.0, 0.0
                 while device is not None or i < int(5 / 0.08):   # fallback mic: re-check every 5 s
                     if i % int(5 / 0.08) == 0 and ears.devices_changed():
-                        print("(a microphone or speaker was connected or disconnected)")
+                        print("(a microphone or speaker was connected or disconnected, or another speaker was chosen)")
                         last_device = None               # maybe your real mic is back
                         break
                     i += 1

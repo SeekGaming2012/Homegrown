@@ -860,7 +860,7 @@ class AuditFixes(NovaTest):
 
     def test_mic_or_speaker_plugged_in(self):
         """Nova stayed on the fallback mic and the old speaker until it was restarted."""
-        used, connected = [], [1, 1]
+        used, connected = [], [1, 1, "Speakers"]
 
         def predict(pcm):
             used.append(opened.call_args.kwargs["device"])
@@ -870,8 +870,8 @@ class AuditFixes(NovaTest):
                 raise KeyboardInterrupt
             return {"hey_nova": 0.0}
 
-        with mock.patch.object(wake.ears, "_count_devices", lambda: tuple(connected)), \
-                mock.patch.object(wake.ears, "_counted", (1, 1)), \
+        with mock.patch.object(wake.ears, "_look_at_devices", lambda: tuple(connected)), \
+                mock.patch.object(wake.ears, "_known_devices", tuple(connected)), \
                 mock.patch.object(wake, "_input_device", lambda refresh=False: connected[0]), \
                 mock.patch.object(wake.sd, "_terminate") as restart, \
                 mock.patch.object(wake.sd, "InputStream", side_effect=FakeStream) as opened, \
@@ -880,6 +880,36 @@ class AuditFixes(NovaTest):
         restart.assert_called_once()                 # it interrupts the sound, so only when something changed
         self.assertEqual((used[0], used[99], used[-1]), (1, 1, 2))
         self.assertLess(used.count(1), 100 + 70)     # within about 5 seconds
+
+    def test_another_speaker_chosen_in_windows(self):
+        speakers, chosen = ["Speakers (Realtek)", "Headphones (HyperX)"], [0]
+
+        def which(device, message, number, flags):
+            number._obj.value = chosen[0]
+
+        def about(number, speaker, size):
+            speaker._obj.name = speakers[number.value or 0]
+
+        winmm = mock.Mock(waveOutMessage=which, waveOutGetDevCapsW=about,
+                          waveInGetNumDevs=lambda: 1, waveOutGetNumDevs=lambda: 2)
+        ears = wake.ears
+        with mock.patch.object(ears.ctypes, "windll", mock.Mock(winmm=winmm)), \
+                mock.patch.object(ears, "_known_devices", ears._look_at_devices()):
+            self.assertFalse(ears.devices_changed())
+            chosen[0] = 1
+            self.assertTrue(ears.devices_changed())
+            ears.restart_audio()
+            self.assertFalse(ears.devices_changed())
+            speakers.reverse()                        # Windows can also give the chosen one the old number
+            self.assertTrue(ears.devices_changed())
+
+    @unittest.skipUnless(sys.platform == "win32", "asks Windows itself")
+    def test_looking_at_the_real_devices(self):
+        """Without fakes. It only looks, so it needs no speaker and changes nothing."""
+        with mock.patch.object(wake.ears.ctypes, "windll", ctypes.LibraryLoader(ctypes.WinDLL)):
+            mics, speakers, name = wake.ears._look_at_devices()
+        self.assertEqual(bool(name), speakers > 0, (mics, speakers, name))
+        self.assertEqual(ctypes.sizeof(wake.ears._WAVEOUTCAPS), 84)      # what Windows expects
 
     def test_mic_problem_does_not_cut_off_a_reminder(self):
         import gaming
