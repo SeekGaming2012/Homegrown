@@ -220,7 +220,8 @@ def _think_and_talk(heard):
     def say(sentence):
         if mouth.STOP.is_set():      # you interrupted - stop reading the answer
             raise _Interrupted
-        sentences.put(sentence)
+        if sentence:                 # "" only asks if you interrupted, while there is nothing to say
+            sentences.put(sentence)
 
     t = threading.Thread(target=speaker, daemon=True)
     t.start()

@@ -33,6 +33,7 @@ https://github.com/user-attachments/assets/3ce1812d-eb7a-459b-854a-74f783d613d4
 | "Note that I need to buy milk" / "Read my notes" / "Delete the note about milk" | Keeps notes for you, saved on your PC |
 | "In Phasmophobia, which ghost has orbs, spirit box and D.O.T.S.?" | Answers game questions from your own notes files (see "Game helper") |
 | "What's on my screen?" / "What does this error say?" | Takes one screenshot and answers about it |
+| "Write a Python function that..." (in coding mode) | Says what the code does and puts the code on your clipboard |
 | "Summarise what I copied" / "Translate what I copied into French" | Works with the text you copied (Ctrl+C) and puts the answer back on your clipboard |
 
 It can only run the actions listed in `actions.py`. The AI never runs its own commands on your PC.
@@ -294,6 +295,8 @@ The small model makes more mistakes than the big one, especially with game quest
 Say "coding mode on" and Nova gets the PC ready for coding with a big local model in [LM Studio](https://lmstudio.ai). It turns gaming mode off, unloads its own AI models, moves Whisper to the processor, opens LM Studio with its server on, and loads the model. Nova says "Starting coding mode" right away and "Coding mode is on" when the model has really loaded, which can take a few minutes.
 
 While it is on, the coding model (Qwen) also answers what you say after "Hey Nova", so you can ask it anything, set reminders or say "explain this code I copied". Nova's own AI model stays unloaded. Qwen answers without thinking first, to keep it quick, and may be slower while it is also working for your editor. While the model is still loading, only instant commands work, including timers.
+
+**Code by voice.** Ask for code, like "write a Python function that finds duplicate files". Nova says in a sentence or two what it does and puts the code itself on your clipboard, so you can paste it with Ctrl+V. This replaces what you had copied (Windows key + V shows older copies, if you turned that on). Then you can say "make it shorter" or "add comments". It also works with code you copied: "fix the bug in the code I copied". That can be about four times as long as in normal mode. Nova never runs code and never changes your files. Long code can take a minute or more: say "Hey Nova" to stop it, and your clipboard stays as it was.
 
 Questions go to LM Studio's server on your own PC (`127.0.0.1`), never to the internet. If you turned on API tokens in LM Studio's server settings, Nova can't ask it anything. "What's on my screen?" only works if the coding model can see images.
 
