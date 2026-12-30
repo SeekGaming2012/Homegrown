@@ -450,7 +450,7 @@ class SavedFiles(NovaTest):
         day = mock.Mock(wraps=actions.datetime.date, today=lambda: actions.datetime.datetime(2026, 12, 29).date())
         with mock.patch.object(brain.datetime, "date", day), mock.patch.object(requests, "post") as post:
             brain.history.append({"role": "user", "content": "[English] Remind me on Friday"})
-            brain._ask_model(extra="Game notes")
+            list(brain._ask_model(extra="Game notes"))
         first, extra, question = post.call_args.kwargs["json"]["messages"]
         for part in ("today/azi/aujourd'hui = Tuesday 2026-12-29", "poimâine/après-demain = Thursday 2026-12-31",
                      ", Friday 2027-01-01", ", Tuesday 2027-01-05."):

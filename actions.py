@@ -335,8 +335,9 @@ def set_timer(minutes=None):
         return "I can only set timers up to 10 hours."
     _schedule({"id": _new_id(), "kind": "timer", "minutes": minutes,
                "due": time.time() + minutes * 60})
-    shown = int(minutes) if minutes == int(minutes) else minutes
-    return f"Timer set for {shown} minute" + ("." if shown == 1 else "s.")
+    if minutes != int(minutes):
+        return f"Timer set for {_span(minutes * 60)}."
+    return f"Timer set for {int(minutes)} minute" + ("." if minutes == 1 else "s.")
 
 
 # ---- Reminders ----

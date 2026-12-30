@@ -46,6 +46,40 @@ class FakeLmStudio:
         self.loading = threading.Event()    # lms load is running
         self.finish = threading.Event()     # let it finish
         self.finish.set()
+        self.port = 1234
+        self.chats = []                     # every question asked
+        self.answer = '{"action": "none", "reply": "Paris. It is in France."}'
+        self.deltas = None                  # the pieces it is sent in, if that matters
+        self.can_turn_off_thinking = True
+        self.closed_early = False
+
+    def post(self, url, json, stream=False, **kwargs):
+        """Its server. It would load a model that isn't loaded, so Nova must never ask for one."""
+        if not self.serving or url != f"http://127.0.0.1:{self.port}/v1/chat/completions":
+            raise requests.ConnectionError("nothing there")
+        assert json["model"] in self.loaded, "this would load a model"
+        assert all(m["role"] != "system" for m in json["messages"][1:]), "Qwen's template refuses this"
+        response = mock.MagicMock(status_code=200)
+        response.__enter__.return_value = response
+        if "reasoning_effort" in json and not self.can_turn_off_thinking:
+            response.status_code = 400
+            return response
+        self.chats.append(json)
+        response.json.return_value = {"choices": [{"message": {"content": self.answer}}]}
+
+        def lines():
+            try:
+                yield b"data: " + dumps({"choices": [{"delta": {"reasoning_content": "Hmm"}}]}).encode()
+                for piece in self.deltas or self.answer:
+                    yield b"data: " + dumps({"choices": [{"delta": {"content": piece}}]}).encode()
+                    yield b""
+                yield b"data: [DONE]"
+            except GeneratorExit:
+                self.closed_early = True
+                raise
+
+        response.iter_lines = lines
+        return response
 
     def exes(self):
         return {"lm studio.exe", "explorer.exe", "code.exe"} if self.open else {"explorer.exe", "code.exe"}
@@ -77,7 +111,7 @@ class FakeLmStudio:
             self.opening = max(0, self.opening - 1)
             return 0, dumps({"status": "running" if ready else "not-running"})
         if args[:2] == ["server", "status"]:
-            return 0, dumps({"running": self.serving})
+            return 0, dumps({"running": self.serving, "port": self.port})
         if not self.open or self.opening:   # every other command starts it if it can't reach it
             self.started_hidden = self.open = True
             self.opening, self.serving = 0, self.serves_by_itself
@@ -121,7 +155,7 @@ class CodingTest(test_gaming.GamingTest):
         super().setUp()
         self.lm = FakeLmStudio()
         self.said = []
-        gaming.coding, coding._job = False, None
+        gaming.coding, coding._job, coding._server = False, None, None
         brain.pending_action = None
         for patch in (
                 mock.patch.multiple(config, CODING_MODEL=QWEN, CODING_CONTEXT=1000, CODING_GPU=0.4,
@@ -129,6 +163,7 @@ class CodingTest(test_gaming.GamingTest):
                 mock.patch.object(coding, "TRY_AGAIN", 0.01),
                 mock.patch.object(coding.time, "sleep", lambda seconds: None),
                 mock.patch.object(requests, "get", self.ollama_ps),
+                mock.patch.object(requests, "post", self.post),
                 mock.patch.object(subprocess, "Popen", self.lm.popen),
                 mock.patch.object(actions, "_running_exes", self.lm.exes),
                 mock.patch.object(subprocess, "run", self.lm.taskkill),
@@ -136,12 +171,16 @@ class CodingTest(test_gaming.GamingTest):
             patch.start()
             self.addCleanup(patch.stop)
         self.addCleanup(self.stop_everything)
+        self.addCleanup(actions._alarms.clear)
 
     def stop_everything(self):
         if coding._job:
             coding._job.set()
         self.wait()
         gaming.coding, gaming.on, coding._job = False, False, None
+
+    def post(self, url, json=None, **kwargs):
+        return (self.lm if "/v1/" in url else self.ollama).post(url, json, **kwargs)
 
     def ollama_ps(self, url, **kwargs):
         self.assertTrue(url.endswith("/api/ps"))
@@ -327,27 +366,31 @@ class NoOllamaModel(CodingTest):
         with mock.patch.object(actions, "running_game", return_value=None):
             wake._warm_up()
         brain.warm_up()
-        self.assertEqual(brain.translate("Something not in phrases.py.", "ro"), "Something not in phrases.py.")
+        self.assertEqual(brain.translate("Something not in phrases.py.", "ro"), self.lm.answer)
         with mock.patch.object(clipboard, "get_text", return_value="copied"), \
+                mock.patch.object(clipboard, "set_text", return_value=True), \
                 mock.patch.object(screen, "_screenshot_jpeg", return_value="jpg"):
             clipboard.ask("summarise")
             screen.look("what is this")
+        self.assertEqual("".join(brain._ask_model()), self.lm.answer)
         with self.assertRaises(requests.RequestException):
-            brain._ask_model()
+            gaming.llm()
         self.assertEqual((self.ollama.loaded, self.ollama.chats), ({}, []))
 
-    def test_questions_are_refused(self):
-        self.turn_on()
+    def test_questions_are_refused_while_starting(self):
+        self.lm.finish.clear()
+        self.say("Coding mode on")
+        self.assertTrue(self.lm.loading.wait(5))
         history = list(brain.history)
         for text, lang, answer in (
-                ("What is the capital of France?", "en", "I can't answer questions in coding mode."),
-                ("What's on my screen?", "en", "I can't answer questions in coding mode."),
-                ("Summarise what I copied", "en", "I can't answer questions in coding mode."),
-                ("Spune-mi o glumă", "ro", "Nu pot răspunde la întrebări în modul coding."),
-                ("Raconte une blague", "fr", "Je ne peux pas répondre aux questions en mode code.")):
+                ("What is the capital of France?", "en", "I can't answer questions while coding mode is starting."),
+                ("Spune-mi o glumă", "ro", "Nu pot răspunde la întrebări cât timp pornește modul coding."),
+                ("Raconte une blague", "fr",
+                 "Je ne peux pas répondre aux questions pendant que le mode code démarre.")):
             self.assertEqual(self.say(text, lang), answer)
         self.assertEqual(brain.history, history)
-        self.assertEqual((self.ollama.loaded, self.ollama.chats), ({}, []))
+        self.assertEqual((self.ollama.loaded, self.ollama.chats, self.lm.chats), ({}, [], []))
+        self.assertEqual(self.say("Set a timer for 10 minutes"), "Timer set for 10 minutes.")
 
     def test_instant_commands_still_work(self):
         self.turn_on()
@@ -379,6 +422,151 @@ class NoOllamaModel(CodingTest):
             warm_up.join(5)
             self.wait()
         self.check_coding()
+
+
+class Questions(CodingTest):
+    """What you say goes to the coding model."""
+
+    def setUp(self):
+        super().setUp()
+        self.turn_on()
+        self.lm.calls.clear()
+        del brain.history[1:]
+
+    def test_answer(self):
+        said = []
+        answer, spoken = brain.think_stream("What is the capital of France?", said.append)
+        self.assertEqual((answer, spoken), ("Paris. It is in France.", True))
+        self.assertEqual(said, ["Paris.", "It is in France."])      # sentence by sentence
+        chat = self.lm.chats[0]
+        self.assertEqual((chat["model"], chat["reasoning_effort"], chat["stream"]), (QWEN, "none", True))
+        self.assertIn("What is the capital of France?", chat["messages"][-1]["content"])
+        self.say("And of Spain?")
+        self.assertEqual([m["role"] for m in self.lm.chats[1]["messages"]],
+                         ["system", "user", "assistant", "user"])   # it remembers the conversation
+        self.assertFalse([c for c in self.lm.calls if c.startswith("load")])
+        self.check_coding()
+
+    def test_game_notes_go_in_the_first_message(self):
+        with mock.patch.object(brain.gamehelp, "notes_for", return_value="Game notes"):
+            self.say("Which ghost is it?")
+        self.assertIn("Game notes", self.lm.chats[0]["messages"][0]["content"])
+
+    def test_actions(self):
+        self.lm.answer = '{"action": "set_timer", "minutes": 7}'
+        self.assertEqual(self.say("Give me seven minutes for the eggs"), "Timer set for 7 minutes.")
+        self.lm.answer = '{"action": "set_reminder", "minutes": 20, "text": "call"}'
+        self.assertEqual(self.say("Remind me in 20 minutes to call"), "Okay, I'll remind you in 20 minutes.")
+        self.assertEqual([a["kind"] for a in actions._alarms], ["timer", "reminder"])
+
+    def test_timer_without_the_model(self):
+        self.assertEqual(self.say("Setează un cronometru de 10 minute", "ro"), "Am pus un cronometru de 10 minute.")
+        self.assertEqual(self.lm.chats, [])
+
+    def test_something_around_the_json(self):
+        for before, after in (("```json\n", "\n```"), ("<think>\n{no}\n</think>\n\n", ""), ("Sure: ", " Done.")):
+            with self.subTest(before=before):
+                self.lm.answer = before + '{"action": "tell_time"}' + after
+                self.assertRegex(self.say("Is it late?"), r"^It's \d\d:\d\d\.$")
+
+    def test_plain_text(self):
+        self.lm.answer = "It is a list, like [1, 2]."
+        self.assertEqual(self.say("What is this?"), self.lm.answer)
+
+    def test_model_that_always_thinks(self):
+        self.lm.can_turn_off_thinking = False
+        self.assertEqual(self.say("What is the capital of France?"), "Paris. It is in France.")
+        self.assertNotIn("reasoning_effort", self.lm.chats[0])
+
+    def test_interrupting_stops_the_model(self):
+        with self.assertRaises(KeyboardInterrupt):
+            brain.think_stream("Tell me a story", mock.Mock(side_effect=KeyboardInterrupt))
+        self.assertTrue(self.lm.closed_early)
+
+    def test_model_is_gone(self):
+        def closed():
+            self.lm.open = False
+
+        for gone in (self.lm.loaded.clear, closed):
+            gone()
+            self.assertEqual(self.say("What is the capital of France?"), coding.NOT_THERE)
+        self.assertEqual(len(brain.history), 1)             # the model never saw the question
+        self.assertEqual((self.lm.chats, self.lm.open, self.ollama.loaded), ([], False, {}))
+        self.assertEqual(self.say("Coding mode off"), "Coding mode is off.")
+        self.check_normal()
+
+    def test_server_stopped_or_moved(self):
+        self.say("Hello")
+        self.lm.port = 4321
+        self.assertEqual(self.say("Hello"), "Paris. It is in France.")
+        self.lm.serving = False
+        self.assertEqual(self.say("Hello"), "Paris. It is in France.")
+        self.assertTrue(self.lm.serving)
+
+    def test_clipboard_and_screen(self):
+        self.lm.answer = "It adds two numbers."
+        with mock.patch.object(clipboard, "get_text", return_value="a + b"), \
+                mock.patch.object(clipboard, "set_text", return_value=True), \
+                mock.patch.object(screen, "_screenshot_jpeg", return_value="jpg"):
+            self.assertEqual(clipboard.ask("explain"), "It adds two numbers.")
+            self.assertEqual(screen.look("what is this"), "It adds two numbers.")
+        self.assertEqual(self.lm.chats[1]["messages"][0]["content"][1]["image_url"]["url"],
+                         "data:image/jpeg;base64,jpg")
+        self.assertTrue(gaming.can_see())
+
+    def test_no_emojis(self):
+        smile = "\U0001F600"
+        self.lm.answer = "```json\n" + dumps({"action": "none", "reply": f"Hi!{smile} Ready {smile}. {smile}"}) + "\n```"
+        said = []
+        self.assertEqual(brain.think_stream("Hello", said.append), ("Hi! Ready.", True))
+        self.assertEqual(said, ["Hi!", "Ready."])
+        self.assertNotIn(smile, brain.history[-1]["content"])
+        self.lm.answer = f"It adds {smile}."
+        with mock.patch.object(clipboard, "get_text", return_value="a + b"), \
+                mock.patch.object(clipboard, "set_text", return_value=True) as copy, \
+                mock.patch.object(screen, "_screenshot_jpeg", return_value="jpg"):
+            self.assertEqual(clipboard.ask("translate it"), "It adds.")
+            copy.assert_called_once_with("It adds.")
+            self.assertEqual(screen.look("what is this"), "It adds.")
+        self.assertEqual(brain.translate("Something not in phrases.py.", "ro"), "It adds.")
+
+    def test_model_that_cannot_see(self):
+        self.lm.answer = '{"action": "look_at_screen"}'
+        model = self.lm.model
+        self.lm.model = lambda name: {**model(name), "vision": False}
+        self.assertEqual(self.say("What's on my screen?"), "Looking at the screen isn't available in coding mode.")
+
+
+class Restart(CodingTest):
+    """Nova was closed or restarted, but LM Studio kept running."""
+
+    def test_model_still_loaded(self):
+        self.lm.open = self.lm.serving = True
+        self.lm.loaded = [QWEN]
+        self.assertTrue(coding.resume())
+        self.assertEqual((gaming.coding, self.ollama.loaded, self.lm.loaded), (True, {}, [QWEN]))
+        self.assertEqual(self.say("What is the capital of France?"), "Paris. It is in France.")
+        self.assertEqual(self.ollama.chats, [])
+        ears.switch(True)                                   # wake.py does this
+        self.assertEqual(self.say("Coding mode off"), "Coding mode is off.")
+        self.check_normal()
+
+    def test_nothing_to_find(self):
+        self.assertFalse(coding.resume())
+        self.assertEqual(self.lm.calls, [])                 # lms would start LM Studio
+        self.lm.open, self.lm.loaded = True, ["other/model"]
+        self.assertFalse(coding.resume())
+        self.lm.loaded, self.lm.opening = [QWEN], 5         # LM Studio isn't ready
+        self.assertFalse(coding.resume())
+        self.lm.opening, self.lm.no_lms = 0, True
+        self.assertFalse(coding.resume())
+        self.assertFalse(gaming.coding)
+        self.assertEqual(list(self.ollama.loaded), [BIG])
+
+    def test_wake_checks_before_it_loads_whisper(self):
+        with open(os.path.join(test_nova.HERE, "wake.py"), encoding="utf-8") as f:
+            source = f.read()
+        self.assertLess(source.index("if coding.resume():"), source.index("ears.load_best()"))
 
 
 class Failures(CodingTest):
@@ -586,7 +774,8 @@ class Words(CodingTest):
         self.assertEqual(len(found), 9)
         for text in found | {"I couldn't open Terminal.", "Starting coding mode.", "Coding mode is on.",
                              "Coding mode is off.", "Okay, coding mode stays on.", self.QUESTION,
-                             "I can't answer questions in coding mode."}:
+                             coding.STARTING, coding.NOT_THERE,
+                             "Looking at the screen isn't available in coding mode."}:
             for lang in ("ro", "fr"):
                 self.assertTrue(phrases.lookup(text, lang), text)
 
@@ -609,7 +798,10 @@ class Tray(CodingTest):
         before = set(threading.enumerate())
         toggle(None, None)
         for t in set(threading.enumerate()) - before:
-            t.join(10)
+            # That click may be starting coding mode's own thread right now: too early to join it.
+            # Once the click is done it has started, and wait() joins it.
+            if getattr(t, "_target", None) is not coding._start:
+                t.join(10)
         self.wait()
 
     def ticks(self):

@@ -32,6 +32,7 @@ from openwakeword.model import Model
 
 import actions
 import brain
+import coding
 import hotkey
 import sounds
 import tray
@@ -363,8 +364,16 @@ def run_forever():
 
 # Load Whisper now (graphics card if it works, otherwise CPU),
 # so there's no loading delay after the beep.
+# If the coding model is still loaded from before, it keeps the graphics card.
 import ears  # noqa: E402
-ears.load_best()
+if coding.resume():
+    try:
+        ears.switch(True)
+    except Exception as e:
+        print(f"(could not load the small Whisper: {e})")
+        ears.load_best()
+else:
+    ears.load_best()
 
 # Write every microphone Windows reports into the log (helps when choosing INPUT_DEVICE)
 print("Microphones found:")
