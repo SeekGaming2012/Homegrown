@@ -620,6 +620,16 @@ class AuditFixes(NovaTest):
             clock.return_value += 9 * 60           # 18 minutes after the game was named
             self.assertIsNone(gamehelp.notes_for("What is the capital of France?"))
 
+    def test_game_notes_saved_by_another_editor(self):
+        """One file that wasn't UTF-8 made every question fail, also those that have nothing to do with games."""
+        import gamehelp
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(gamehelp, "FOLDER", folder):
+            for name, encoding in (("bad", "utf-16"), ("good", "utf-8-sig")):
+                with open(os.path.join(folder, name + ".md"), "w", encoding=encoding) as f:
+                    f.write(f"names: {name} game\nJump.")
+            self.assertEqual(gamehelp._games(), {"good": (["good game", "good"], "Jump.")})
+        self.assertIn("bad.md", self.log.getvalue())
+
     def test_only_a_clear_yes(self):
         for reply in ("Yes.", "Yeah, sure", "Yes, please close it", "Do it", "Yes, close FC 27",
                       "Da.", "Da, închide-l", "Sigur, închide jocul",

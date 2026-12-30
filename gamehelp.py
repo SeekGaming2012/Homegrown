@@ -27,9 +27,10 @@ def _games():
     for path in sorted(glob.glob(os.path.join(FOLDER, "*.md"))):
         game_id = os.path.basename(path)[:-3]
         try:
-            with open(path, encoding="utf-8") as f:
+            with open(path, encoding="utf-8-sig") as f:      # -sig: some editors put a hidden mark in front
                 text = f.read()
-        except OSError:
+        except (OSError, ValueError) as e:                   # ValueError: not saved as UTF-8
+            print(f"(game helper: can't read {path}: {e} - save it as UTF-8)")
             continue
         first, _, rest = text.partition("\n")
         if first.lower().startswith("names:"):
