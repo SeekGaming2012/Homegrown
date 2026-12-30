@@ -46,6 +46,8 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | File | What it does |
 |---|---|
 | `wake.py` | The main program. Waits for "Hey Nova", then handles your command |
+| `wakescore.py` | Boosts a quiet mic and scores how much the sound is like the wake word |
+| `wake_tune.py` | Finds a good `WAKE_THRESHOLD` from recordings of your own voice |
 | `ears.py` | Records your mic until you stop talking and turns speech into text |
 | `brain.py` | Sends the text to the local model, which answers or picks an action |
 | `commands.py` | Recognises simple commands, so they run instantly without the AI model |
@@ -196,6 +198,7 @@ python -m unittest
 | `WAKE_WORD` | `"wakewords/hey_nova.onnx"` (default, included), `"hey_jarvis"` (built in), or your own trained model |
 | `WAKE_PHRASE` | How the wake word is written in messages, like `"Hey Nova"` |
 | `EXTRA_WAKE_WORDS` | Backup wake words that also work, default `["hey_jarvis"]`. `[]` turns them off |
+| `WAKE_THRESHOLD` | How sure Nova must be that it heard the wake word, `0` to `1` (default `0.3`). Lower it if Nova misses you, raise it if it wakes up by accident (see "Tuning the wake word") |
 | `HOTKEY` | Key that works like the wake word, `"F1"` to `"F12"` (default `"F9"`). `None` turns it off |
 | `PIPER_VOICE` | Path to the Piper voice file |
 | `ASSISTANT_NAME` | What the assistant calls itself |
@@ -345,10 +348,20 @@ The notebook needed four fixes in December 2026, because Colab's software had mo
 
 If the file is missing or can't be loaded, Homegrown falls back to "Hey Jarvis" and writes why in `homegrown.log`.
 
+## Tuning the wake word
+
+1. Quit Nova (right-click the tray icon, Quit) and open a terminal in its folder.
+2. Run `python wake_tune.py record`. Say "Hey Nova" once after each of the 10 beeps, from where you normally sit. After that it records one minute of anything else: talk, type, play a video.
+3. Run `python wake_tune.py`. It shows how many of your "Hey Nova"s every threshold catches and how often it would wake up by accident, and suggests a number.
+4. Put that number in `config.py` as `WAKE_THRESHOLD` and start Nova again.
+
+The more you record, the better the suggestion: new recordings are added to the old ones. They stay in the `recordings` folder on your PC and are never uploaded to GitHub. Delete the folder to start over.
+
 ## Troubleshooting
 
 - **It hears nothing at all.** If the log says `loudest 0.000`, the mic is muted (for example the mute button on top of a HyperX), or another app has taken it over. In the mic's Windows sound properties, under Advanced, turn off "Allow applications to take exclusive control".
-- **It does not react to the wake word.** Press F9 instead. Check `homegrown.log`. It shows which mic it is listening on and lists all mics it found. If it says "almost: wake word score", it heard you but not clearly enough: speak a bit louder and closer to the mic.
+- **It does not react to the wake word.** Press F9 instead. Check `homegrown.log`. It shows which mic it is listening on and lists all mics it found. If it says "almost: Hey Nova score", it heard you but not clearly enough: speak a bit louder and closer to the mic, or see "Tuning the wake word".
+- **It wakes up by accident.** Look for "woke up" in `homegrown.log`. It shows which phrase it thought it heard, the score and the time. See "Tuning the wake word".
 - **The sound in a Bluetooth headset cuts out or sounds like a phone call.** That is how Bluetooth works: when the mic is in use, the headset switches to call mode. Use a separate USB or wired mic and it stays in normal mode.
 - **It misunderstands words.** Bluetooth mics are the most common cause. A wired mic helps a lot. For Romanian and French, use `WHISPER_SIZE = "large-v3-turbo"`.
 - **You don't hear the first beep on Bluetooth headphones.** Headphones go to sleep when nothing plays. Homegrown plays a moment of inaudible sound first to wake them up. If you still miss it, raise `WAKE_UP_SILENCE` in `sounds.py`.
@@ -363,7 +376,7 @@ If the file is missing or can't be loaded, Homegrown falls back to "Hey Jarvis" 
 - Without Spotify Premium it cannot start a specific song by itself. It opens the search results and you click play.
 - Reminders can be set up to a year ahead, timers up to 10 hours.
 - Timers and reminders are saved in `alarms.json` and survive a restart. If one went off while Nova was closed (less than 12 hours ago), it is said right after starting. If one goes off while the PC sleeps, it is said when the PC wakes up. If one goes off while you're talking to Nova, it comes right after the answer.
-- Interrupting while it talks works best with headphones. With speakers, the mic can hear Nova's own voice.
+- Interrupting while it talks works best with headphones. With speakers, the mic can hear Nova's own voice, so Nova ignores the wake word while it says a sentence with "Hey Nova" in it, and for a second after that. F9 still interrupts then.
 - It can open apps, but not click or type inside them. It can read your screen, but not control it.
 - Romanian and French work, but not as well as English. The Romanian voice sounds a bit robotic, and a 12B model makes small grammar mistakes in Romanian. Very short commands can be detected as the wrong language.
 - The first question after Nova has been idle for 2 minutes is slow (10 to 20 seconds), because the AI model has to load into the graphics card again. It unloads so your games get the VRAM back. Instant commands are not affected.
