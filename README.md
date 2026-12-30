@@ -57,6 +57,7 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `actions.py` | The list of things it is allowed to do on your PC, including your games |
 | `mouth.py` | Turns the answer into speech and plays it |
 | `sounds.py` | Beeps and speech playback (also wakes up sleeping Bluetooth headphones) |
+| `timing.py` | Writes in the log how long each answer took, and which part of it was slow |
 | `tray.py` | The coloured icon next to the clock |
 | `taskbar_dot.py` | The same dot on your other monitors' taskbars, or next to Smooth's bar |
 | `hotkey.py` | The F9 key that works like the wake word |
@@ -64,11 +65,13 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `language.py` | Which languages Nova speaks, and the automatic language detection |
 | `emojis.py` | Takes emojis out of everything Nova says, shows or puts on the clipboard |
 | `phrases.py` | Nova's short confirmations written out in Romanian and French, so they are said instantly |
+| `aloud.py` | How the Romanian and French voices read numbers and times ("două minute", "neuf heures") |
 | `gamehelp.py` + `gamehelp/` | The game helper and one notes file per game |
 | `gaming.py` | Gaming mode, and which AI model every request uses |
 | `coding.py` | Coding mode: starts and stops the coding model in LM Studio |
 | `screen.py` | Takes a screenshot when you ask about your screen |
 | `clipboard.py` | Reads the text you copied and puts the answer back |
+| `offline.py` | Keeps your questions on your own PC, also when Windows uses a proxy, and turns off usage reports to Microsoft |
 | `check.py` | Says what is ready and what is missing, and can download it for you |
 | `config.py` | Settings: model, mic, voice, wake word, hotkey, assistant name |
 
@@ -190,7 +193,7 @@ python -m unittest
    ```
 4. Name it Homegrown.
 
-`pythonw` runs it without a terminal window. Messages and errors are written to `homegrown.log` in the project folder. That includes what you say and what Nova answers. The file stays on your PC but is never cleared by itself, so quit Nova and delete it whenever you want. To stop it, right-click the tray icon and choose Quit. Only one copy can run at a time.
+`pythonw` runs it without a terminal window. Messages and errors are written to `homegrown.log` in the project folder. That includes what you say and what Nova answers, except answers about your screen or what you copied. The file stays on your PC. When it is bigger than 1 MB, the next start makes it `homegrown.old.log` and deletes the one before that. To clear everything, quit Nova and delete both files. To stop it, right-click the tray icon and choose Quit. Only one copy can run at a time.
 
 ## Settings (config.py)
 
@@ -279,13 +282,27 @@ Included:
 
 To add a game, make a new `.md` file in `gamehelp` with a `names:` line and your notes. Keep it under about 12,000 characters.
 
+## How fast is Nova?
+
+For every answer there is a line in `homegrown.log`, from your last word to Nova's first one:
+
+```
+(answered 1.9s after you stopped talking: silence 0.8, Whisper 0.1, thinking 0.7, voice 0.2, sound 0.1)
+```
+
+- **silence**: Nova waits this long to know that you're done (`SILENCE_TO_STOP` in `ears.py`).
+- **Whisper**: turning your speech into text.
+- **thinking**: the AI model until its first whole sentence, or doing the action. The line `(model: ...)` shows how much of that was loading, reading and writing.
+- **voice**: Piper makes the first sentence.
+- **sound**: waiting for the speaker. If the headphones may be asleep, that includes 0.8 seconds to wake them up.
+
 ## Instant commands
 
-Clear, simple commands run without the AI model, so they are fast and also work when Ollama is off: pause, play, next, previous, volume, mute, the time, "open <app>", gaming mode, coding mode, setting a timer, and listing or cancelling timers and reminders. They work in English, Romanian and French.
+Clear, simple commands run without the AI model, so they are fast and also work when Ollama is off: pause, play, next, previous, volume, mute, the time, "open <app>", gaming mode, coding mode, setting a timer, and listing or cancelling timers and reminders. They work in English, Romanian and French, also as a question ("Poți să oprești muzica?", "Tu peux arrêter la musique ?").
 
 The whole sentence has to be the command (a "please" is fine). "Pause the music" is instant, but "pause the music in ten minutes" goes to the AI model. "Open <app>" is instant when you say the app's exact Start menu name, one of the short names in `actions.py`, or a game from `GAMES`.
 
-The log shows how long each command took, counted from when you stopped talking: `(end of speech to action: 1.2s, instant)`. That includes the 0.8 seconds of silence Nova waits for to know that you're done.
+The log shows how long each command took, counted from when you stopped talking: `(end of speech to action: 1.2s, instant)`. That includes the 0.8 seconds of silence Nova waits for to know that you're done. See also "How fast is Nova?".
 
 "Pause" and "play" press the same media key, just like "mute" and "unmute". So "pause" when nothing is playing can start the music.
 
@@ -348,7 +365,7 @@ Each language needs its own Piper voice in the `models` folder. `python check.py
 
 Without a voice for a language, Nova reads that language with the English voice, which sounds wrong.
 
-The wake word stays "Hey Nova" in every language. "Stop", "yes" and "no" also work as "gata", "da", "nu" (Romanian) and "arrête", "oui", "non" (French).
+The wake word stays "Hey Nova" in every language. "Stop", "yes" and "no" also work as "gata", "da", "nu" (Romanian) and "arrête", "oui", "non" (French), and in other natural ways, like "las-o baltă", "bineînțeles", "laisse tomber" and "bien sûr".
 
 To add another language: add it to `LANGUAGES` in `language.py`, download a Piper voice for it, and optionally add its confirmations to `phrases.py` (without them, the AI model translates them, which takes about a second longer).
 
@@ -386,7 +403,9 @@ The included model was trained on computer voices only, so it has never heard yo
 3. `python training/record.py test` (about 15 minutes), on another day. That is 40 times "Hey Nova" and 12 minutes of other sound. Training never uses these, so they show how good the model really is.
 4. `python training/train.py`. The first time it downloads about 1.3 GB.
 5. `python training/measure.py` shows the current and the new model side by side: how many it catches, and how often it wakes up by accident on your recordings and on 11 hours of other people's sound.
-6. Only if the new one is better: copy `training/data/hey_nova_new.onnx` over `wakewords/hey_nova.onnx` and restart Nova.
+6. Only if the new one is better: copy `training/data/hey_nova_new.onnx` to the `models` folder, set `WAKE_WORD = "models/hey_nova_new.onnx"` in `config.py` and restart Nova.
+
+Don't put it in the `wakewords` folder. That folder is part of the project on GitHub, so a model made from your voice would go online with your next upload. The `models` folder is never uploaded.
 
 The new model is made for you: it can be worse for other people's voices. The training itself takes about 20 to 30 minutes.
 
@@ -428,7 +447,7 @@ First run `python check.py` in Nova's folder. It finds most problems with the se
 - Interrupting while it talks works best with headphones. With speakers, the mic can hear Nova's own voice, so Nova ignores the wake word while it says a sentence with "Hey Nova" in it, and for a second after that. F9 still interrupts then.
 - It can open apps, but not click or type inside them. It can read your screen, but not control it.
 - Romanian and French work, but not as well as English. The Romanian voice sounds a bit robotic, and a 12B model makes small grammar mistakes in Romanian. Very short commands can be detected as the wrong language.
-- The first question after Nova has been idle for 2 minutes is slow (10 to 20 seconds), because the AI model has to load into the graphics card again. It unloads so your games get the VRAM back. Instant commands are not affected.
+- The first question after Nova has been idle for 2 minutes is slow (10 to 20 seconds), because the AI model has to load into the graphics card again. Loading starts when you say "Hey Nova", and the model also reads its instructions then, while you are still talking. It unloads so your games get the VRAM back. Instant commands are not affected.
 - Song searches use the internet: the song name goes to YouTube or Spotify. The setup, or else the first start, also downloads the Whisper and wake word models. Your voice, questions, notes, screenshots and clipboard stay on your PC.
 
 ## License

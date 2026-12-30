@@ -245,7 +245,7 @@ class EveryRequestUsesTheRightModel(GamingTest):
             clipboard.ask("summarise")
             screen.look("what is this")
         self.ollama.answer = '{"action": "none", "reply": "Hi."}'
-        self.assertEqual(len(self.ollama.chats), 4)
+        self.assertEqual(len(self.ollama.chats), 5)
         return self.ollama.chats
 
     def test_all_requests(self):

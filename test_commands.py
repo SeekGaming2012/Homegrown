@@ -96,7 +96,7 @@ class Matching(CommandTest):
                 "Set a timer for 1 hour and 30 minutes": 90, "Set an hour timer": 60,
                 "Setează un cronometru de cinci minute": 5, "Pune un timer de 20 de minute": 20,
                 "Pune-mi un cronometru de o oră și 5 minute": 65,
-                "Règle un minuteur de cinq minutes": 5, "Mets un minuteur d'une heure": None,
+                "Règle un minuteur de cinq minutes": 5, "Mets un minuteur d'une heure": 60,
                 "Lance un minuteur de 2 heures": 120,
                 "Pune un cronometru de 10 minute": 10, "Mets un minuteur de 10 minutes": 10}.items():
             with self.subTest(text=text):
@@ -229,7 +229,8 @@ class Running(CommandTest):
     def test_history_stays_short(self):
         for _ in range(brain.MAX_MESSAGES):
             self.say("Next")
-        self.assertLessEqual(len(brain.history), brain.MAX_MESSAGES + 1)
+            self.assertLessEqual(len(brain.history), brain.MAX_MESSAGES + brain.FORGET_AT_ONCE + 1)
+        self.assertGreater(len(brain.history), brain.MAX_MESSAGES)
 
     def test_log_shows_the_time(self):
         self.model = {"Tell me the date and open Steam": '{"action": "open_steam"}'}

@@ -11,72 +11,90 @@ import coding
 import gaming
 import language
 
-# Polite words around a command don't change it
-_BEFORE = re.compile(r"(hey nova|nova|hey|ok|okay|please|now|can you|could you|would you|te rog"
-                     r"|s il te plait|est ce que tu peux|tu peux|peux tu) ")
-_AFTER = re.compile(r" (please|right now|now|for me|nova|thanks|thank you|te rog|acum|multumesc"
-                    r"|s il te plait|maintenant|merci)")
-_A_BIT = re.compile(r"\b(a (little )?bit|a little|un pic|putin|un peu) ?")
+_A_BIT = re.compile(r"\b(a (little )?bit|a little|un (picut|pic)|putin|nitel|un (petit )?peu)\b ?")
 
-_SONG = r"(music|song|track|video|muzica|melodia|piesa|musique|chanson)"
-_THE = r"(the |my |this |that |la |ma |cette )?"
+_SONG = (r"(music|song|track|video|muzica|melodia|piesa|cantecul|videoclipul|clipul"
+         r"|musique|chanson|piste|morceau|titre)")
+_THE = r"(the |my |this |that |la |ma |le |mon |ce |cette )?"
+_ASTA = r"( asta| aceasta| acesta)?"
 _SOUND = r"(the )?(volume|sound|music|audio)"
-_SUNET = r"(volumul|sonorul|sunetul|muzica)"
+_SUNET = r"(volumu?l?|sonorul?|sunetul?|muzica)"
 _SON = r"(le son|le volume|la musique)"
+
+# "The next song" etc. in Romanian and French, where "next" follows the noun and changes with it
+_MELODIA, _CANTECUL = r"(melodia|piesa)", r"(cantecul|videoclipul|clipul)"
+_LA_CHANSON, _LE_MORCEAU = r"(chanson|musique|piste|video)", r"(morceau|titre)"
 
 _SIMPLE = [(action, re.compile("|".join(patterns))) for action, patterns in {
     "play_pause": [
-        r"play|pause|resume|unpause|pauza|(pune|da) (pe )?(pauza|play)|(mets|met) (en |sur )?pause|lecture",
+        r"play|pause|resume|unpause|pauza|(pune|da) (i |l |o )?(pe )?(pauza|play|stop)"
+        r"|(mets|remets|fais|appuie) (la |le )?(en |sur )?(pause|play)|lecture",
         rf"(pause|unpause|resume|stop) {_THE}{_SONG}|pause (it|spotify)",
-        rf"pune {_SONG} pe pauza|opreste {_SONG}",
-        rf"(mets|met) {_THE}{_SONG} (en|sur) pause|(arrete|coupe) {_THE}{_SONG}"],
+        rf"pune {_SONG}{_ASTA} pe (pauza|stop)|(opreste|stop) {_SONG}{_ASTA}"
+        rf"|(reia|continua) ({_MELODIA}|{_CANTECUL})",
+        rf"(mets|remets) {_THE}{_SONG} (en|sur) pause|(arrete|coupe|stoppe) {_THE}{_SONG}|reprends la chanson"],
     "resume_spotify": [
         r"(play|continue|start|resume) (my |the )?music",
-        r"(porneste|pune|continua|reia) muzica( mea)?|da drumul la muzica",
-        r"(mets|lance|relance|continue|reprends|joue) (la |ma |de la )?musique"],
+        r"(porneste|reporneste|pune|continua|reia) muzica( mea)?|da (i )?drumul la muzica",
+        r"(mets|remets|lance|relance|continue|reprends|joue|rallume) (la |ma |de la |de )?musique"],
     "next_song": [
         r"next|(play |go to |skip to )?(the )?next (song|track)|skip|skip (it|(this |the )?(song|track))",
-        r"(pune |treci la |da )?(urmatoarea( melodie| piesa)?|(melodia|piesa) urmatoare)|sari (peste )?(melodia|piesa)( asta)?",
-        r"suivante?|((mets|joue|passe a) )?(la )?((chanson|musique|piste) )?suivante|(le )?morceau suivant"
-        r"|passe (la|cette) chanson"],
+        rf"(pune |treci la |da |sari la )?(urmatoarea( melodie| piesa)?|urmatorul( cantec| videoclip| clip)?"
+        rf"|{_MELODIA} urmatoare|{_CANTECUL} urmator)",
+        rf"(sari|treci|schimba) (peste )?({_MELODIA}|{_CANTECUL}){_ASTA}|schimba muzica|sari peste asta"
+        r"|(pune |da )(i )?skip|(pune |da )?(alta (melodie|piesa)|alt cantec)",
+        rf"((mets|joue|passe a) )?(la )?({_LA_CHANSON} )?suivante|((mets|joue|passe au) )?(le )?({_LE_MORCEAU} )?suivant"
+        rf"|(mets |joue |passe a )?(la )?prochaine {_LA_CHANSON}|(mets |joue |passe au )?(le )?prochain {_LE_MORCEAU}"
+        rf"|(mets |joue )?une autre {_LA_CHANSON}|(mets |joue )?un autre {_LE_MORCEAU}"
+        rf"|change de ({_LA_CHANSON}|{_LE_MORCEAU})|passe (la|cette) chanson|passe (le|ce) {_LE_MORCEAU}"
+        rf"|(saute|zappe) (la|cette|le|ce) ({_LA_CHANSON}|{_LE_MORCEAU})"],
     "previous_song": [
         r"previous|(play |go back to |go to )?(the )?previous (song|track)|go back (a|one) (song|track)",
-        r"(pune |treci la )?(melodia|piesa) (precedenta|anterioara|de dinainte)|precedenta|anterioara",
-        r"precedente?|((mets|joue|reviens a|passe a) )?(la )?((chanson|musique|piste) )?precedente"
-        r"|(le )?morceau precedent"],
+        rf"(pune |treci la |inapoi la |intoarce te la )?({_MELODIA} (precedenta|anterioara|de dinainte)"
+        rf"|{_CANTECUL} (precedent|anterior|de dinainte)|precedenta|anterioara)|da inapoi o (melodie|piesa)",
+        rf"((mets|remets|joue|reviens a|passe a) )?(la )?({_LA_CHANSON} )?precedente"
+        rf"|((mets|remets|joue|reviens au|passe au) )?(le )?({_LE_MORCEAU} )?precedent"
+        rf"|(mets |remets |reviens a |reviens au )?(la {_LA_CHANSON}|(le )?{_LE_MORCEAU}) d avant"],
     "volume_up": [
         rf"volume up|louder|(make|turn) it (louder|up)|turn {_SOUND} up|turn up {_SOUND}|(increase|raise) {_SOUND}",
-        rf"((da|pune|fa) (l |o )?)?({_SUNET} )?mai tare|(mareste|creste|ridica) {_SUNET}",
-        rf"plus fort|(mets|met) {_SON} plus fort|(monte|augmente) {_SON}"],
+        rf"((da|pune|fa|vreau) (l |o )?)?({_SUNET} )?mai tare( {_SUNET})?|(da |pune )?{_SUNET} mai sus|mai sus {_SUNET}"
+        rf"|(mareste|creste|ridica) {_SUNET}",
+        rf"((mets|remets) (la |le |{_SON} )?)?plus fort( {_SON})?|(monte|remonte|augmente|hausse) {_SON}"],
     "volume_down": [
         rf"volume down|quieter|(make it|turn it) (quieter|down)|turn {_SOUND} down|turn down {_SOUND}"
         rf"|(lower|decrease|reduce) {_SOUND}",
-        rf"((da|pune|fa) (l |o )?)?({_SUNET} )?mai incet|(micsoreaza|scade|redu|coboara) {_SUNET}",
-        rf"moins fort|(mets|met) {_SON} moins fort|(baisse|diminue|reduis) {_SON}"],
+        rf"((da|pune|fa|vreau) (l |o )?)?({_SUNET} )?mai incet( {_SUNET})?|(da |pune )?{_SUNET} mai jos|mai jos {_SUNET}"
+        rf"|(micsoreaza|scade|redu|reduce|coboara) {_SUNET}",
+        rf"((mets|remets) (la |le |{_SON} )?)?moins fort( {_SON})?|(baisse|rebaisse|diminue|reduis) {_SON}"],
     "mute": [
         r"(mute|unmute)( it| the (sound|volume|audio|music|pc|computer))?|turn (off|on) the sound"
         r"|turn the sound (off|on)",
-        r"fara sunet|(pune )?pe mut|(opreste|taie|porneste) (sunetul|sonorul)",
-        r"muet|(mets |met )?en sourdine|(coupe|remets) le son"],
+        r"fara (sunet|sonor)|(pune |da )?(pe )?(mut|mute|silentios)"
+        r"|(opreste|taie|porneste|reporneste|inchide|deschide) (sunetul|sonorul)|da (i )?drumul la sunet",
+        r"muet|sourdine|((mets|passe) )?(en|sur) (sourdine|muet|silencieux)|mode (muet|silencieux)"
+        r"|(coupe|remets|arrete|enleve|active|desactive|rallume|eteins) le son"],
     "tell_time": [
         r"what time is it|what( s| is) the time( today)?|(do you know|tell me) what time it is|tell me the time",
-        r"(spune mi )?(cat (e|este) (ceasul|ora)|ce ora (e|este))|spune mi ora",
-        r"quelle heure (est il|il est)|il est quelle heure|(dis|donne) moi l heure|dis moi quelle heure il est"],
+        r"((spune|zi|stii) )?(cat (e|este|i|ii) (ceasul|ora)|ce ora (e|este|i|avem))|(spune|zi) ora",
+        r"((dis|donne) |((est ce que )?tu sais|sais tu) )?(quelle heure (est il|il est)( la)?|il est quelle heure( la)?|l heure)"
+        r"|c est quoi l heure|quelle est l heure|(est ce que )?(tu as|t as|as tu) l heure"],
 }.items()]
 
-_OPEN = re.compile(r"(open up|open|launch|start|run|deschide mi|deschide|porneste|lanseaza|ouvre moi|ouvre"
-                   r"|ouvrir|lance|lancer|demarre) (the app |the |aplicatia |l application |l app |le |la )?"
+_OPEN = re.compile(r"(open up|open|launch|start|run|deschide|porneste|lanseaza|da (i )?drumul la|intra (pe|in)"
+                   r"|ouvre|lance|demarre) (the app |the |aplicatia |programul |jocul |un |l application |l appli |l app "
+                   r"|le programme |le logiciel |le jeu |mon |le |la |les |l )?"
                    r"(?P<app>.+?)( app| application| ul)?")
-_BROWSER = {"browser", "my browser", "browserul", "navigateur"}
+_BROWSER = {"browser", "my browser", "browserul", "browserul meu", "broserul", "navigatorul", "navigateur", "navigateur web"}
 _OWN_ACTION = {"steam": "open_steam", "spotify": "open_spotify"}
 
 # ---- Timers and reminders ----
-_TIMER = r"timer(s|ul|e|ele)?|cronometr(u|ul|e|ele)|minuteurs?|chronometres?"
-_REMINDER = r"reminder(s|ul|e|ele)?|memento(ul|uri|urile)?|rappels?"
+_TIMER = (r"(timer|taimer)(s|ul|e|ele|uri|urile)?|cro[nm]ometr(u|ul|e|ele)|temporizato(r|rul|are|arele)"
+          r"|minuteurs?|minuteries?|chronometres?|chronos?")
+_REMINDER = r"reminder(s|ul|e|ele|uri|urile)?|memento(ul|uri|urile)?|mement[uo]l|mementuri(le)?|rappels?"
 _BOTH = (r"timers? (and|or) (my )?reminders?|cronometre(le)? (si|sau) memento(uri|urile)"
          r"|minuteurs? (et|ou) (mes |les )?rappels?|alarm(s|a|e|ele|es)?")
 _KIND = rf"(?P<kind>{_BOTH}|{_TIMER}|{_REMINDER})"
-_PLURAL = re.compile(r".*s|.*(ele|urile|mementouri|cronometre|timere|remindere)")
+_PLURAL = re.compile(r".*s|.*(ele|uri|urile|cronometre|temporizatoare|timere|remindere)")
 
 _NUMBERS = {w: n for n, words in {
     1: "a an one un o une", 2: "two doua deux", 3: "three trei trois", 4: "four patru quatre",
@@ -85,46 +103,131 @@ _NUMBERS = {w: n for n, words in {
     for w in words.split()}
 _NUMBER = r"\d+|" + "|".join(_NUMBERS)
 _UNIT = r"seconds?|secund[ae]|secondes?|minut[ae]?|minutes?|hours?|or[ae]|heures?"
-_THIS = (rf"((the|my|that|this|le|la|les|l|mon|ma|mes) )?((?P<n1>{_NUMBER}) (?P<u1>{_UNIT}) )?{_KIND}( meu| mea| mele)?"
-         rf"( (of|for|de|pour|pentru) (?P<n2>{_NUMBER}) (de )?(?P<u2>{_UNIT}))?"
-         r"( (about|to|for|despre|cu|sa|pentru|de|pour|du|des) (?P<text>.+))?")
 
-_CANCEL = re.compile(r"(cancel|delete|remove|clear|stop|turn off|anuleaza|sterge|opreste|annule|supprime|arrete"
-                     rf"|efface) (?P<all>(all|all of|every|toate|tous|toutes) )?{_THIS}")
+
+def _bigger_numbers():
+    """The Romanian and French numbers from 11 to 99: {"douazeci si cinci": 25, "vingt cinq": 25}."""
+    numbers = {word: n for n, words in enumerate((
+        "unsprezece unspe onze", "douasprezece doisprezece douaspe doispe douze", "treisprezece treispe treize",
+        "paisprezece patrusprezece paispe quatorze", "cincisprezece cinsprezece cinspe quinze",
+        "saisprezece saispe seize", "saptesprezece saptespe", "optsprezece optispe", "nouasprezece nouaspe"), 11)
+        for word in words.split()}
+    numbers.update({"dix sept": 17, "dix huit": 18, "dix neuf": 19})
+    ones = "un doi trei patru cinci sase sapte opt noua".split()
+    for tens, word in enumerate("douazeci treizeci patruzeci cincizeci saizeci saptezeci optzeci nouazeci".split(), 2):
+        numbers[word] = tens * 10
+        numbers.update({f"{word} si {one}": tens * 10 + n for n, one in enumerate(ones, 1)})
+        numbers.update({f"{word} si {one}": tens * 10 + n for one, n in (("unu", 1), ("una", 1), ("o", 1), ("doua", 2))})
+    ones = ("un deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze seize".split()
+            + ["dix sept", "dix huit", "dix neuf"])
+    for start, word, last in ((20, "vingt", 9), (30, "trente", 9), (40, "quarante", 9), (50, "cinquante", 9),
+                              (60, "soixante", 19), (80, "quatre vingt", 19)):
+        numbers[word] = start
+        numbers.update({f"{word} {one}": start + n for n, one in enumerate(ones[:last], 1)})
+        numbers.update({f"{word} {one}": start + n for one, n in (("et un", 1), ("et une", 1), ("une", 1))})
+    numbers.update({"soixante et onze": 71, "quatre vingts": 80})
+    return numbers
+
+
+_BIGGER = _bigger_numbers()
+_ANY_BIGGER = "|".join(sorted(_BIGGER, key=len, reverse=True))
+_BEFORE_UNIT = re.compile(rf"\b({_ANY_BIGGER})(?= (de )?({_UNIT}|min|sec)\b)")
+_AFTER_UNIT = re.compile(rf"\b((?:heures?|minutes?) (?:et )?)({_ANY_BIGGER}|dix|cinq)$")      # "une heure trente"
+# Other ways to say how long, as (pattern, the same with numbers). In this order
+_LENGTHS = [(re.compile(rf"\b{pattern}\b"), same) for pattern, same in (
+    # What Whisper writes for a spoken "une heure trente" and "cinq minutes"
+    (r"(\d+) ?h ?(\d\d?)( ?min(utes?)?)?", r"\1 heures \2 minutes"), (r"(\d+) ?h", r"\1 heures"),
+    (rf"({_NUMBER}) ?min", r"\1 minutes"), (r"(\d+) ?(sec|s)", r"\1 secondes"),
+    # Romanian
+    (r"(cronometru|timer) de ora", r"\1 de 1 ora"),       # the "o" of "de o oră" is hard to hear
+    (r"(o )?jumatate de ora", "30 minute"), (r"(o )?jumatate de minut", "30 secunde"),
+    (r"trei sferturi de ora", "45 minute"), (r"(un )?sfert de ora", "15 minute"),
+    (r"(ora|ore) (si jumatate|jumate|si jumate)", r"\1 30 minute"), (r"(ora|ore) si un sfert", r"\1 15 minute"),
+    (r"(minut|minute) (si jumatate|jumate|si jumate)", r"\1 30 secunde"),
+    # French
+    (r"(une )?demi heure", "30 minutes"), (r"(une )?demi minute", "30 secondes"),
+    (r"trois quarts d heure", "45 minutes"), (r"(un )?quart d heure", "15 minutes"),
+    (r"(heures?) et demie?", r"\1 30 minutes"), (r"(heures?) et quart", r"\1 15 minutes"),
+    (r"(minutes?) et demie?", r"\1 30 secondes"),
+    (r"(heures?) (?:et )?(\d+)(?! (?:minutes?|heures?|secondes?))", r"\1 \2 minutes"),
+    (r"(minutes?) (?:et )?(\d+)(?! (?:minutes?|heures?|secondes?))", r"\1 \2 secondes"))]
+
+
+def _with_numbers(said):
+    """"un minuteur d une heure et demie" -> "un minuteur d une heure 30 minutes". Only next to a time unit,
+    so a reminder about "trei pastile" stays the same."""
+    said = _BEFORE_UNIT.sub(lambda m: str(_BIGGER[m[1]]), said)
+    said = _AFTER_UNIT.sub(lambda m: m[1] + str(_BIGGER.get(m[2]) or _NUMBERS[m[2]]), said)
+    for pattern, same in _LENGTHS:
+        said = pattern.sub(same, said)
+    return said
+
+
+_THIS = (rf"((the|my|that|this|le|la|les|l|mon|ma|mes|ce|cette|acest) )?((?P<n1>{_NUMBER}) (?P<u1>{_UNIT}) )?{_KIND}"
+         r"( meu| mea| mele| asta| acesta)?"
+         rf"( (of|for|de|d|pour|pentru) (?P<n2>{_NUMBER}) (de )?(?P<u2>{_UNIT}))?"
+         r"( (about|to|for|despre|cu|sa|pentru|de|d|pour|du|des) (?P<text>.+))?")
+
+_CANCEL = re.compile(r"(cancel|delete|remove|clear|stop|turn off|anuleaza|sterge|opreste|inchide|scoate|elimina"
+                     r"|renunta la|annule|supprime|arrete|efface|enleve|stoppe|coupe|retire) "
+                     rf"(?P<all>(all|all of|every|toate|tous|toutes) )?{_THIS}")
 _LIST = re.compile("|".join(p.replace("KIND", "(" + _KIND.replace("?P<kind>", f"?P<kind{i}>") + ")")
                             for i, p in enumerate([
     r"(what|which)( are)?( the| my)? KIND( do i have| are there| are| is)?( set| running| active| on)?",
     r"(list|show|read|tell)( me)?( all)?( of)?( my| the)? KIND",
     r"(do i have|are there)( any| a)? KIND( set| running| active)?",
     r"how many KIND (do i have|are there)( set| running| active)?",
-    r"(ce|cate) KIND (am|mai am|sunt)( setate| pornite| active)?",
-    r"(arata|spune|citeste|listeaza)( mi)?( toate)? KIND( mele)?",
-    r"(mai )?am (vreun |vreo )?KIND( setat| pornit| activ)?",
-    r"quel(le)?s( sont)?( mes| les)? KIND( est ce que)?( j ai| ai je| sont actifs)?",
+    r"((spune|zi|arata) )?(ce|cate) KIND (am|mai am|sunt|mai sunt)( setate| pornite| active)?",
+    r"care sunt KIND( mele)?( setate| pornite| active)?",
+    r"(arata|spune|zi|citeste|listeaza)( mi)?( toate)? KIND( mele)?",
+    r"(mai )?am (vreun |vreo )?KIND( setate?| pornite?| active?| activ)?",
+    r"((dis|montre) )?quel(le)?s( sont)?( mes| les)? KIND( est ce que)?( j ai| ai je)?( sont)?( actifs| actives| en cours)?",
     r"(liste|montre|lis|donne|dis)( moi)?( tous| toutes)?( mes| les) KIND",
-    r"(est ce que )?(j ai|ai je) (un|une|des) KIND"])))
-_LEFT = [re.compile(p.replace("THIS", _THIS)) for p in (
+    r"c est quoi mes KIND",
+    r"(est ce que )?(j ai|ai je) (un|une|des) KIND( actifs?| actives?| en cours)?",
+    r"combien de KIND (est ce que )?(j ai|ai je)( en cours)?"])))
+_ENDS = r"(suna|se termina|sonne|se termine|finit)"
+_LEFT = [re.compile(p.replace("THIS", _THIS).replace("ENDS", _ENDS)) for p in (
     r"how (much time|long|many minutes)( is| are| do i have)?( there)? (left|remaining)( (on|for|in|until) THIS)?",
     r"how (much time|long) (does|do) THIS have( left)?",
     r"(how much longer|how (much time|long)( is it)?) (on|until) THIS",
     r"when (does|will|do) THIS (go off|ring|end|finish)",
-    r"cat( timp)?( mai)?( e| este| are| am| dureaza| ramane| a ramas| a mai ramas)?( pana la| la| din| pe| pentru)? THIS",
-    r"cat timp (mai am|a ramas|a mai ramas)",
-    r"combien de temps( il)?( me)?( reste)?( t il)?( encore)?( a| au| sur| pour| avant| dans)? THIS",
-    r"combien de temps( il)?( me)? reste( t il)?|il( me)? reste combien de temps( (a|au|sur|pour|avant) THIS)?")]
+    r"((spune|zi) )?cat( timp)?( mai)?( e| este| are| am| dureaza| ramane| a ramas| a mai ramas)?"
+    r"( pana la| pana ENDS| la| din| pe| pentru)? THIS",
+    r"((spune|zi) )?(cat timp (mai am|mai e|mai este|a ramas|a mai ramas)|cat a mai ramas)",
+    r"(cand|(peste|in) cat timp) ENDS THIS",
+    r"(dis )?combien de temps( est ce qu)?( il)?( me)?( reste)?( t il)?( encore)?"
+    r"( a| au| sur| pour| avant( la fin (du|de))?| dans)? THIS",
+    r"(dis )?combien de temps( il)?( me)? reste( t il)?|il( me)? reste combien de temps( (a|au|sur|pour|avant) THIS)?",
+    r"(il( me)? reste combien|combien il( me)? reste) (a|au|sur|pour) THIS",
+    r"(quand|dans combien de temps) ENDS THIS", r"quand est ce que THIS ENDS",
+    r"THIS ENDS (quand|dans combien de temps)")]
+
+
+def _plain(text):
+    """The sentence as in the patterns. Whisper writes "timer-ul" and "memento-urile" too."""
+    return re.sub(r"\b(timer|reminder|memento|browser) (ul|uri|urile|ele)\b", r"\1\2",
+                  language.command(re.sub(r"(?i)\b(timer|reminder|memento)-(?=\w)", r"\1", text)))
+
+
+# "Delete the last note, that's all" is not about all notes, and "all right" not about all timers
+_THAT_IS_ALL = re.compile(r"\b(that( s| is| ll be| will be| would be)? (all|everything)|all right|after all"
+                          r"|(asta|aia|atata|atat) (e |este |i |a fost |ar fi )?tot"
+                          r"|(c est|c etait|ce sera|ca sera|voila) tout|tout (de suite|a l heure))\b")
 
 
 def says_all(text):
     """Did you really say "all" (or "my timers")? Otherwise only one may be cancelled."""
     return any(w in {"all", "every", "everything", "both", "toate", "tot", "amandoua", "tous", "toutes", "tout"}
-               or re.fullmatch(_KIND, w) and _PLURAL.fullmatch(w) for w in language.plain(text).split())
+               or re.fullmatch(_KIND, w) and _PLURAL.fullmatch(w)
+               for w in _THAT_IS_ALL.sub("", _plain(text)).split())
 
 
 def says_all_notes(text):
     """Did you say "all", with nothing after it? "All my notes about milk" are not all of them."""
     return bool(re.search(r"\b(all|every|everything|toate|tot|toutes|tous|tout)( of)?( my| the| mes| les)?"
-                          r"( them| notes?| notitele| notele)?( mele)?( please| te rog| s il te plait)?$",
-                          language.plain(text)))
+                          r"( them| notes?| notitele| notele)?( mele)?$",
+                          _THAT_IS_ALL.sub("", language.command(text)).strip()))
 
 
 # Notes, timers and reminders are only deleted when you say so. The model sometimes picks a delete action for
@@ -145,11 +248,9 @@ _SAVED_THING = re.compile(rf"\b(notes?|notita|notitele|notite|notitei|nota|notel
 
 def delete_wish(text):
     """What you want with a note, timer or reminder: "yes" (delete it), "no" (don't), or "ask" if it isn't clear."""
-    said = language.plain(re.sub(r"^\W*(no|nu|non)\s*[,.!]", "", text.lower()))      # "No, delete the note"
+    said = _plain(re.sub(r"(?i)^\W*(no|nu|non)\s*[,.!]", "", text))      # "No, delete the note"
     if _DONT_DELETE.search(said):
         return "no"
-    while _BEFORE.match(said):
-        said = said[_BEFORE.match(said).end():]
     clear = _DELETE.search(said) and _SAVED_THING.search(said) and not _ABOUT_DELETING.match(said)
     return "yes" if clear else "ask"
 
@@ -163,7 +264,7 @@ _NOT_A_NAME = set("""please that this them last first from about with note list 
 def names(text, thing):
     """False if you named another note, timer or reminder than thing: the model may have taken the wrong one.
     thing: the text of a note or reminder, or the minutes of a timer."""
-    said = language.plain(text)
+    said = _in_minutes(_with_numbers(_plain(text)))
     if not isinstance(thing, str):
         lengths = [_minutes(n, unit) for n, unit in re.findall(rf"\b({_NUMBER}) (?:de )?({_UNIT})\b", said)]
         return not lengths or thing in lengths or abs(sum(lengths) - thing) < 0.01
@@ -182,13 +283,26 @@ _LENGTH = (rf"(?P<n1>{_NUMBER}) (de )?(?P<u1>{_UNIT})"
 _SET = [re.compile(p.replace("LENGTH", _LENGTH)) for p in (
     r"((set|start|make|create|put)( me)? )?((a|the|another) )?(new )?timer (for |of |to )?LENGTH",
     r"(set|start|make|create|put)( me)? ((a|the|another) )?(new )?LENGTH timer",
-    r"((pune|seteaza|porneste|fa)( mi)? )?(un )?(cronometru|cronometrul|timer) (nou )?(de |pentru |la |pe )?LENGTH",
-    r"((mets|met|regle|lance|demarre|programme)( moi)? )?((un|le) )?(nouveau )?(minuteur|chronometre|timer) "
-    r"(de |pour |sur |a )?LENGTH")]
+    r"((pune|seteaza|porneste|fa|da|lanseaza|programeaza|creeaza|vreau|da (i )?drumul la|am nevoie de) )?(un |inca un )?"
+    r"(cro[nm]ometru|cro[nm]ometrul|timer|timerul|taimer|temporizator|temporizatorul) (nou )?(de |pentru |la |pe )?LENGTH",
+    r"cronometreaza LENGTH", r"(pune|seteaza) LENGTH (pe|la) (cronometru|timer)",
+    r"((mets|regle|lance|demarre|programme|fais|cree|declenche|je (veux|voudrais)) )?((un|une|le|la) )?"
+    r"(nouveau |nouvelle )?(minuteur|minuterie|chronometre|chrono|timer) (de |d |pour |sur |a )?LENGTH",
+    r"mets LENGTH (au|sur le) (minuteur|chronometre|chrono|timer)")]
+_HOUR_AND = re.compile(rf"\b({_NUMBER}) (?:de )?(hours?|or[ae]|heures?) (?:and |si |et )?(\d+) (?:de )?minut(?:es?|e)\b")
+# "Un minuteur à 5 heures" rings at five o'clock, not in five hours
+_AT_A_TIME = re.compile(rf".*(minuteur|minuterie|chronometre|chrono|timer) a ({_NUMBER}) heures?( .*)?")
+
+
+def _in_minutes(said):
+    """"The timer of 1 hour 30 minutes" -> "the timer of 90 minutes"."""
+    return _HOUR_AND.sub(lambda m: f"{_minutes(m[1], m[2]) + int(m[3])} minutes", said)
 
 
 def _set_timer(said):
     """ "Set a timer for 1 hour and 30 minutes". Reminders go to the model."""
+    if _AT_A_TIME.fullmatch(said):
+        return None
     for pattern in _SET:
         found = pattern.fullmatch(said)
         if found:
@@ -270,13 +384,10 @@ def match(text):
     mode = coding.command(text)
     if mode:
         return {"action": f"coding_mode_{mode}"}
-    said = language.plain(text)
-    while _BEFORE.match(said):
-        said = said[_BEFORE.match(said).end():]
-    while (end := re.search(_AFTER.pattern + "$", said)):
-        said = said[:end.start()]
+    said = _plain(text)
     short = _A_BIT.sub("", said).strip()
     for action, pattern in _SIMPLE:
         if pattern.fullmatch(short):
             return {"action": action}
-    return _set_timer(said) or _alarms(said) or _open(said)
+    timed = _with_numbers(said)
+    return _set_timer(timed) or _alarms(said) or _alarms(_in_minutes(timed)) or _open(said)

@@ -2,6 +2,7 @@
 
 Test it on its own:  python mouth.py
 """
+import contextlib
 import glob
 import io
 import os
@@ -14,8 +15,10 @@ import numpy as np
 
 from piper import PiperVoice
 
+import aloud
 import config
 import sounds
+import timing
 from wakescore import has_wake_word
 
 _voice = None
@@ -87,6 +90,15 @@ def _voice_for(lang):
     return _voice
 
 
+def prepare(lang):
+    """Load the voice for this language already, so the first answer doesn't have to wait for it."""
+    try:
+        with _making_speech:
+            _voice_for(lang)
+    except Exception as e:      # speak() has the same problem then, and there it counts
+        print(f"(could not load the {lang} voice yet: {e})")
+
+
 # Set this to make Nova stop talking right away (wake.py does that when you
 # say the wake word while it's talking). Cleared again before the next answer.
 STOP = threading.Event()
@@ -104,8 +116,16 @@ def saying_wake_word():
     return _saying > 0 or time.monotonic() < _echo_until
 
 
+talking = contextlib.nullcontext      # tray.py replaces it: it makes the icon blue as long as Nova talks
+
+
 def speak(text, lang="en"):
     """Say text out loud. Returns False if it was interrupted."""
+    with talking():
+        return _speak(text, lang)
+
+
+def _speak(text, lang):
     global _saying, _echo_until
     if not has_wake_word(text):
         return _say(text, lang)
@@ -133,13 +153,15 @@ def speak(text, lang="en"):
 def _say(text, lang):
     if STOP.is_set():
         return False
+    timing.done("thinking")
     sound = io.BytesIO()
     with _making_speech, wave.open(sound, "wb") as wav_file:
-        _voice_for(lang).synthesize_wav(text, wav_file)
+        _voice_for(lang).synthesize_wav(aloud.for_voice(text, lang), wav_file)
     sound.seek(0)
     with wave.open(sound, "rb") as w:
         rate = w.getframerate()
         audio = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+    timing.done("voice")
     return sounds.play(audio.astype(np.float32) / 32768, rate, STOP)
 
 if __name__ == "__main__":

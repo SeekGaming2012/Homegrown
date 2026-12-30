@@ -5,6 +5,7 @@ Test it:          python wake.py
 Run it hidden:    pythonw wake.py   (no terminal window)
 """
 import os
+import re
 import sys
 import time
 import traceback
@@ -12,9 +13,22 @@ import traceback
 # Always work from this project's folder (needed when started from the Startup folder)
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 
+MAX_LOG = 1_000_000      # bytes, about 10,000 lines
+
+
+def _open_log(name="homegrown.log", old="homegrown.old.log"):
+    """What you say is in the log, so don't keep it forever: a full one becomes the old one, and that one goes."""
+    try:
+        if os.path.getsize(name) > MAX_LOG:
+            os.replace(name, old)
+    except OSError:          # there is no log yet, or another copy of Nova has it open
+        pass
+    return open(name, "a", buffering=1, encoding="utf-8")
+
+
 # With pythonw there is no terminal, so write messages and errors to a log file instead
 if sys.stdout is None or sys.stderr is None:
-    sys.stdout = sys.stderr = open("homegrown.log", "a", buffering=1, encoding="utf-8")
+    sys.stdout = sys.stderr = _open_log()
 
 # Only allow ONE copy of Jarvis to run (double-clicking the shortcut twice used to start two)
 import ctypes
@@ -25,6 +39,7 @@ if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
     print("Jarvis is already running - not starting a second copy.")
     sys.exit(0)
 
+import offline      # before openwakeword, which loads ONNX Runtime
 import openwakeword
 import sounddevice as sd
 from openwakeword.model import Model
@@ -42,8 +57,10 @@ import language
 from ears import _input_device, listen
 import mouth
 from mouth import speak
+import timing
 from wakescore import FRAME, Scorer
 
+offline.no_reports()
 THRESHOLD = getattr(config, "WAKE_THRESHOLD", 0.3)
 HITS_NEEDED = 1       # how many 80 ms chunks in a row must sound like the wake word
 
@@ -71,10 +88,14 @@ except Exception as e:   # e.g. a name that isn't a built-in wake word
 FOLLOW_UP_SECONDS = getattr(config, "FOLLOW_UP_SECONDS", 0)   # 0 = only listen after the wake word
 
 
+def _in_background(work, *args, **options):
+    threading.Thread(target=work, args=args, kwargs=options, daemon=True).start()
+
+
 def _listening_sound(ms):
     """High beep = I'm listening. What you say before this returns is lost, so the silence after it is short."""
     tray.set_state("listening")
-    sounds.beep((880, ms), tail=0.1)
+    sounds.beep((880, ms), tail=0.1, awake=True)
 
 
 def _thinking_sound():
@@ -82,10 +103,12 @@ def _thinking_sound():
     hotkey.pressed.clear()           # pressed while you were talking: Nova was listening already
     tray.set_state("thinking")
     # Low "bloop" = got it, thinking. In the background, so Whisper doesn't wait for it.
-    threading.Thread(target=sounds.beep, args=((500, 90),), daemon=True).start()
+    # The answer does have to wait for it, so the silence after it is short.
+    _in_background(sounds.beep, (500, 90), tail=0.2, awake=True)
 
 
 def _done_sound():
+    timing.forget()
     tray.set_state("waiting")
     sounds.beep((660, 70), (440, 110))   # falling tone = back to waiting for "Hey Jarvis"
 
@@ -94,19 +117,33 @@ def _done_sound():
 # the reply needs a yes word, and every other word must be a harmless one from OK_WORDS.
 # Anything else ("I'm not sure", "yes, but wait", a misheard word) leaves the game open.
 # Written without accents, because language.plain() removes them.
-YES_WORDS = set("yes yeah yep yup sure confirm da sigur sigura oui ouais sur".split())
+YES_WORDS = set("yes yeah yep yup sure confirm "
+                "da sigur sigura siguranta confirm confirma desigur bineinteles exact evident absolut categoric "
+                "oui ouais sur certain certaine confirme absolument exactement evidemment affirmatif carrement".split())
 CLOSE_WORDS = set("close inchide ferme".split())                    # also a yes, if Nova asked to close something
 DELETE_WORDS = set("delete sterge stergi supprime".split())         # not "cancel": that can also mean "no, stop"
 OK_WORDS = set("i m am it the game please do ok okay now go ahead just that and nova thank you thanks "
-               "te rog jocul l il o acum sunt bine ca multumesc "
-               "le la jeu s te plait vas y je suis bien merci".split())
+               "te rog jocul l il o acum sunt bine ca multumesc cu chiar hai poti sa inchizi va "
+               "le la jeu s te plait vas y je suis bien merci vous tu peux fermer".split())
+# These mean yes too, but one of their words could also be in a no, like "vreau să mai joc" and "oui, mais attends"
+YES_PHRASES = {"da vreau", "da vreau sa l inchizi",
+               "oui je veux", "mais oui", "mais bien sur", "bien sur que oui", "tout a fait", "oui tout a fait"}
+# These can be next to a yes. "Stop it" alone is no yes, because it can also mean: don't do it
+_WITH_YES = re.compile(r"\b(e in regula|j en|c est)\b|\b(stop|opreste|arrete) (it|l|le|jocul|the game|le jeu|qwen|coding mode|modul coding|le mode code)$")
+# These only look like a yes. "Sûr" (sure) without its accent is "sur" (on): "je suis sur le jeu".
+# "Ferme-la" and "închide-te" are for Nova, not for the game
+_NO_YES = re.compile(r"\bsur (le|la|les|l|un|une|ce|cet|cette|mon|ma|mes)\b|\bferme la\b|\binchide te\b(?! rog)")
 
 
 def is_yes(reply, game="", verbs=CLOSE_WORDS):
     """True only for a clear yes, in English, Romanian or French."""
-    said = set(language.plain(reply).split())
-    yes = YES_WORDS | verbs
-    if "?" in reply or not said <= yes | OK_WORDS | set(language.plain(game).split()):
+    plain = language.plain(reply)
+    if "?" in reply or _NO_YES.search(plain):
+        return False
+    if plain in YES_PHRASES:
+        return True
+    said, yes = set(_WITH_YES.sub("", plain).split()), YES_WORDS | verbs
+    if not said <= yes | OK_WORDS | set(language.plain(game).split()):
         return False
     return bool(said & yes) or {"do", "it"} <= said
 
@@ -198,8 +235,18 @@ brain.interrupted = mouth.STOP.is_set
 
 STOP_WORDS = {"stop", "be quiet", "quiet", "shut up", "never mind", "nevermind", "cancel",
               "that's enough", "enough",
-              "taci", "gata", "ajunge", "las-o baltă", "lasă", "oprește-te", "tais-toi", "arrête", "arrête-toi", "ça suffit"}
+              "taci", "taci din gură", "gata", "ajunge", "destul", "e destul", "liniște", "oprește", "oprește-te",
+              "încetează", "termină", "stai", "las-o baltă", "las-o", "lasă", "lasă asta", "renunță", "anulează",
+              "nu contează", "nu mai contează", "nimic",
+              "tais-toi", "ferme-la", "silence", "chut", "arrête", "arrête-toi", "arrête de parler", "stoppe", "ça suffit", "assez",
+              "c'est bon", "laisse", "laisse tomber", "oublie", "oublie ça", "annule", "peu importe", "rien", "non rien"}
 STOP_WORDS = {language.plain(words) for words in STOP_WORDS}      # Whisper doesn't always write the accents
+
+
+def is_stop(heard):
+    """Did you only say "stop", also like "Gata, ajunge" or "Arrête, s'il te plaît"?"""
+    parts = {language.command(part) for part in re.split(r"[,.!]+", heard)} - {""}
+    return language.command(heard) in STOP_WORDS or bool(parts) and parts <= STOP_WORDS
 
 
 def _think_and_talk(heard):
@@ -217,8 +264,7 @@ def _think_and_talk(heard):
             if first:
                 print(f"(first sentence ready after {time.time() - started:.1f}s)")
                 first = False
-            tray.set_state("talking")
-            speak(sentence, ears.last_language)
+            speak(sentence, ears.last_language)      # blue only for this: the model may still be thinking
 
     class _Interrupted(Exception):
         pass
@@ -246,10 +292,11 @@ def _think_and_talk(heard):
 
 
 def _warm_up():
-    """Load the model while you talk, unless you're playing: then only a sentence that needs it loads it.
-    Never in coding mode.
+    """Get the model ready while you talk, unless you're playing: then only a sentence that needs it loads it.
     Runs in its own thread, so looking for the game never delays the beep or the recording."""
-    if not gaming.on and not gaming.coding and not actions.running_game():
+    if gaming.coding:
+        coding.warm_up()
+    elif not gaming.on and not actions.running_game():
         brain.warm_up()
 
 
@@ -260,7 +307,8 @@ def handle_command(stream):
     so you don't have to say "Hey Jarvis" again for every command.
     """
     _listening_sound(150)
-    threading.Thread(target=_warm_up, daemon=True).start()
+    _in_background(_warm_up)
+    _in_background(mouth.prepare, ears.last_language)
     first = True
     while True:
         brain.pending_action = None      # an "are you sure?" that was interrupted or failed is cancelled
@@ -276,14 +324,16 @@ def handle_command(stream):
             _done_sound()
             return
         print("You:", heard)
-        if language.plain(heard) in STOP_WORDS:    # "stop" = just go quiet
+        _in_background(mouth.prepare, ears.last_language)
+        if is_stop(heard):                         # "stop" = just go quiet
             _done_sound()
             return
         with _InterruptWatcher(stream):
             asked = time.time()
             answer, already_spoken = _think_and_talk(heard)
             print(f"(model answered after {time.time() - asked:.1f}s)")
-            print(f"{config.ASSISTANT_NAME}:", answer)
+            print(f"{config.ASSISTANT_NAME}:", f"(about your screen or what you copied: {len(answer)} characters, "
+                  "not written down)" if brain.was_private else answer)
             if not already_spoken:               # actions: say the result now
                 print(f"(end of speech to action: {time.time() - ears.speech_ended:.1f}s, "
                       f"{'instant' if brain.was_instant else 'model'})")
@@ -382,6 +432,7 @@ def run_forever():
             tray.set_state("waiting")
             last_device = None
             time.sleep(2)
+            hotkey.pressed.clear()       # or Nova starts listening by itself when the microphone is back
 
 
 # Load Whisper now (graphics card if it works, otherwise CPU),
