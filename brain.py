@@ -3,6 +3,7 @@
 Test it on its own:  python brain.py
 """
 import datetime
+import functools
 import json
 import re
 import time
@@ -257,6 +258,19 @@ def translate(text, lang):
         return text
 
 
+def _forget_if_it_fails(act):
+    """If an action crashes, it didn't happen: take it and your question out of the history."""
+    @functools.wraps(act)
+    def wrapper(raw, lang):
+        try:
+            return act(raw, lang)
+        except Exception:
+            del history[-2:]
+            raise
+    return wrapper
+
+
+@_forget_if_it_fails
 def _act(raw, lang):
     """Do what raw (the JSON answer) says, and return what to say. For an action, the last message in the
     history also gets that as its "result", so follow-up questions make sense."""
@@ -286,11 +300,7 @@ def _instant(user_text, lang):
     raw = json.dumps(data, ensure_ascii=False)
     history.append({"role": "user", "content": _tagged(user_text, lang)})
     history.append({"role": "assistant", "content": raw})
-    try:
-        answer = _act(raw, lang)
-    except Exception:
-        del history[-2:]                     # it didn't happen
-        raise
+    answer = _act(raw, lang)
     _trim_history()
     return answer
 

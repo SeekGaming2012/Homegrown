@@ -261,6 +261,14 @@ class Bug2OneErrorStopsNova(NovaTest):
             self.check_next_command_works("Open Spotify", error="no spotify")
         self.assertIn("Sorry, something went wrong.", self.said)
 
+    def test_failed_action_is_forgotten(self):
+        """Otherwise the model thinks it worked."""
+        self.model["Note that I need milk"] = '{"action": "add_note", "text": "milk"}'
+        with mock.patch.object(actions, "_save_list", side_effect=PermissionError("no access")):
+            self.check_next_command_works("Note that I need milk", error="no access")
+        self.assertIn("Sorry, something went wrong.", self.said)
+        self.assertNotIn("milk", str(brain.history))
+
     def test_ollama_stops_halfway(self):
         self.model["Hello"] = {"error": "out of memory"}
         self.check_next_command_works("Hello", error="out of memory")
