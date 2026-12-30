@@ -417,6 +417,7 @@ def run_forever():
                     if by_hotkey:                        # hotkey = same as saying the wake word
                         hotkey.pressed.clear()
                         print("(hotkey pressed)")
+                        mouth.hush()                     # a reminder. "Hey Nova" waits for its end: that may be its echo
                         hits = HITS_NEEDED - 1
                     if by_hotkey or score > THRESHOLD:
                         hits += 1
@@ -424,13 +425,17 @@ def run_forever():
                             if not by_hotkey:
                                 print(f"(woke up: {phrase} score {score:.2f}, needs {THRESHOLD}, mic level "
                                       f"{scorer.level:.2f}, boost x{scorer.gain:.1f}, at {time.strftime('%H:%M:%S')})")
-                            try:
-                                with gaming.lock:      # the tray can't switch modes halfway
-                                    handle_command(stream, None if by_hotkey else np.concatenate(just_heard))
-                            except sd.PortAudioError:
-                                raise                # mic problem: reconnect below
-                            except Exception:
-                                _command_failed()
+                            woke_up = time.monotonic()
+                            with gaming.lock:      # the tray can't switch modes halfway
+                                # If Nova was saying a reminder, that is what the microphone heard since then
+                                waited = time.monotonic() - woke_up > 0.2
+                                try:
+                                    mouth.STOP.clear()     # hush() may have set it
+                                    handle_command(stream, None if by_hotkey or waited else np.concatenate(just_heard))
+                                except sd.PortAudioError:
+                                    raise            # mic problem: reconnect below
+                                except Exception:
+                                    _command_failed()
                             detector.reset()
                             just_heard.clear()
                             hits, best = 0, 0.0

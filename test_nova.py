@@ -70,7 +70,8 @@ def _load_wake():
     _fake("faster_whisper", WhisperModel=mock.MagicMock())
     _fake("faster_whisper.vad", get_speech_timestamps=mock.Mock(return_value=[]), collect_chunks=mock.Mock(),
           get_vad_model=lambda: hears_speech)
-    _fake("mouth", STOP=threading.Event(), speak=mock.Mock(), prepare=mock.Mock(), saying_wake_word=lambda: False)
+    _fake("mouth", STOP=threading.Event(), speak=mock.Mock(), prepare=mock.Mock(), hush=mock.Mock(),
+          saying_wake_word=lambda: False)
     _fake("sounds", beep=mock.Mock())
     _fake("tray", set_state=mock.Mock(), start=mock.Mock(), refresh_menu=mock.Mock())
     _fake("hotkey", pressed=threading.Event(), start=mock.Mock())

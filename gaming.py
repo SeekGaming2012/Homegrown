@@ -134,6 +134,9 @@ def switch_on(said=""):
         if on:
             _try(problems, "I couldn't switch Whisper, so I'm keeping the one I had.",
                  _switch_whisper, True)
+        elif not coding:           # it failed. After coding mode the small Whisper is still loaded
+            _try(problems, "I couldn't switch Whisper, so I'm keeping the one I had.",
+                 _switch_whisper, False)
         if not was_on:
             if config.GAMING_OPEN_DISCORD:
                 _try(problems, "I couldn't open Discord.", _open_app, "Discord")

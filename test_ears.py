@@ -194,7 +194,8 @@ class DuringTheBeep(HearingTest):
             with ears.EarlyWords(mic):
                 pass
 
-    def test_nova_records_from_the_wake_word_on(self):
+    def woken_up(self, reminder=0.0):
+        """What Nova already heard when it starts to record. reminder: seconds until Nova is done saying it."""
         seen = []
 
         class Early:
@@ -206,15 +207,30 @@ class DuringTheBeep(HearingTest):
 
             def __exit__(self, *exc):
                 pass
+
+        class Lock:
+            def __enter__(self):
+                time.sleep(reminder)
+
+            def __exit__(self, *exc):
+                pass
         with mock.patch.object(ears, "EarlyWords", Early), mock.patch.object(wake, "listen", return_value=""), \
                 mock.patch.object(wake, "speak"), mock.patch.object(wake, "_warm_up"), \
                 mock.patch.object(wake, "_input_device", lambda refresh=False: 1), \
                 mock.patch.object(wake.sd, "InputStream", test_nova.FakeStream), \
                 mock.patch.object(wake.detector, "predict",
-                                  side_effect=[{"hey_nova": 0.0}] * 30 + [{"hey_nova": 1.0}, KeyboardInterrupt]):
+                                  side_effect=[{"hey_nova": 0.0}] * 30 + [{"hey_nova": 1.0}, KeyboardInterrupt]), \
+                mock.patch.object(wake.gaming, "lock", Lock()):
             with contextlib.suppress(KeyboardInterrupt):
                 wake.run_forever()
-        self.assertEqual([len(audio) for audio in seen], [15 * 1280])
+        return seen
+
+    def test_nova_records_from_the_wake_word_on(self):
+        self.assertEqual([len(audio) for audio in self.woken_up()], [15 * 1280])
+
+    def test_a_reminder_is_no_command(self):
+        """"Hey Nova" during a reminder waits for its end, and then the microphone still has the reminder."""
+        self.assertEqual(self.woken_up(reminder=0.3), [None])
 
 
 class ChoosingTheLanguage(unittest.TestCase):
