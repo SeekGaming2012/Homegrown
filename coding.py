@@ -1,11 +1,11 @@
 """Coding mode: gives the graphics card to a big coding model in LM Studio.
 
 On:  Nova's own AI models are unloaded, Whisper runs on the processor, and LM Studio opens and loads the model.
-     Nova can't answer questions then, only instant commands work (see commands.py).
+     From then on that model answers your questions too (see "Asking the model" below).
 Off: the model is unloaded, LM Studio closes, and the normal Whisper comes back.
-The settings are in config.py (CODING_...). After a restart it is always off.
+The settings are in config.py (CODING_...). If the model is still loaded when Nova starts, it is on again.
 
-Whether it is on is kept in gaming.coding, because gaming.llm() has to refuse every request then.
+Whether it is on is kept in gaming.coding, because gaming.llm() has to keep Ollama out then.
 """
 import json
 import os
@@ -28,6 +28,7 @@ TRY_AGAIN = 1                  # seconds between looks, while LM Studio is openi
 
 _job = None                    # set while coding mode is starting: job.set() cancels it
 _work = threading.Lock()       # held while something is done with LM Studio
+_server = None                 # the address of LM Studio's server, once it is known
 
 
 class Problem(Exception):
@@ -70,8 +71,8 @@ def _lms(*args, job=None, timeout=60):
     return text
 
 
-def _json(*args, job=None):
-    return json.loads(_lms(*args, "--json", job=job))
+def _json(*args, job=None, timeout=60):
+    return json.loads(_lms(*args, "--json", job=job, timeout=timeout))
 
 
 def _try_lms(*args):
@@ -95,6 +96,10 @@ def _close():
             time.sleep(1.5)
     if _is_open():
         raise RuntimeError("LM Studio is still running")
+
+
+def is_starting():
+    return _job is not None
 
 
 def busy():
@@ -175,6 +180,112 @@ def _undo(was_open, was_loaded, was_serving):
             _try_lms("server", "stop")
 
 
+# ---- Asking the model ----
+STARTING = "I can't answer questions while coding mode is starting."
+NOT_THERE = "I can't reach Qwen. Say coding mode off to go back to normal."
+
+
+def _loaded():
+    """The coding model as lms ps shows it, or None if it isn't loaded. Never opens LM Studio."""
+    if not _is_open():
+        return None
+    return next(filter(_is_wanted, _json("ps", timeout=15)), None)
+
+
+def _url():
+    """Always this PC (127.0.0.1), so nothing you say leaves it."""
+    global _server
+    if not _server:
+        status = _json("server", "status", timeout=15)
+        if not status.get("running"):
+            _lms("server", "start", timeout=30)
+            status = _json("server", "status", timeout=15)
+        _server = f"http://127.0.0.1:{status.get('port') or 1234}/v1/chat/completions"
+    return _server
+
+
+def _post(messages, stream, timeout):
+    global _server
+    if _job:
+        raise Problem(STARTING)
+    try:
+        model = _loaded()          # asking for a model that isn't loaded would load it, with the wrong settings
+    except Exception as e:
+        print(f"(coding mode: can't see if the model is loaded: {e})")
+        model = None
+    if not model:
+        raise Problem(NOT_THERE)
+    # Qwen only accepts one system message, at the start
+    system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+    messages = [m for m in messages if m["role"] != "system"]
+    if system:
+        messages.insert(0, {"role": "system", "content": system})
+    body = {"model": model["identifier"], "messages": messages, "stream": stream,
+            "reasoning_effort": "none"}        # answer right away, without thinking first
+    for _ in range(3):
+        try:
+            r = requests.post(_url(), json=body, timeout=timeout, stream=stream)
+        except (requests.ConnectionError, RuntimeError, ValueError) as e:     # ValueError: lms didn't write JSON
+            print(f"(coding mode: {e})")
+            _server = None         # the server was stopped, or has another port now
+            continue
+        if r.status_code == 400 and "reasoning_effort" in body:
+            print("(coding mode: this model can't turn off thinking, so answers take longer)")
+            r.close()
+            del body["reasoning_effort"]
+            continue
+        r.raise_for_status()
+        return r
+    raise Problem(NOT_THERE)
+
+
+def _without_thinking(text):
+    """Some LM Studio settings put the model's thoughts in the answer, as <think>...</think>."""
+    text = text.lstrip()
+    if text.startswith("<think>"):
+        return text.partition("</think>")[2].lstrip()
+    return "" if "<think>".startswith(text) else text        # "<thi": wait for the rest
+
+
+def stream(messages):
+    """The model's answer, piece by piece while it is being written."""
+    with _post(messages, True, 120) as response:
+        text, sent = "", 0
+        for line in response.iter_lines():
+            if not line.startswith(b"data:"):
+                continue
+            data = line[5:].strip()
+            if data == b"[DONE]":
+                break
+            chunk = json.loads(data)
+            if "error" in chunk:                 # LM Studio stopped halfway
+                raise RuntimeError(chunk["error"])
+            for choice in chunk.get("choices", []):
+                text += choice.get("delta", {}).get("content") or ""
+            answer = _without_thinking(text)
+            if len(answer) > sent:
+                yield answer[sent:]
+                sent = len(answer)
+
+
+def ask(prompt, timeout=120, images=()):
+    """One question that isn't part of the conversation. Returns the whole answer."""
+    content = prompt
+    if images:
+        content = [{"type": "text", "text": prompt}] + [
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + image}} for image in images]
+    with _post([{"role": "user", "content": content}], False, timeout) as response:
+        return _without_thinking(response.json()["choices"][0]["message"]["content"] or "").strip()
+
+
+def can_see():
+    """False if LM Studio says that the model can't look at pictures."""
+    try:
+        return (_loaded() or {}).get("vision") is not False
+    except Exception:
+        return False
+
+
 # ---- Ollama ----
 def _unload_ollama():
     """Unload Nova's own models and wait until they have really left the graphics card."""
@@ -202,6 +313,25 @@ def _unload_ollama():
 
 
 # ---- On and off ----
+def resume():
+    """When Nova starts: is the coding model still loaded from before? Then coding mode is still on.
+    Otherwise Nova's own model would be loaded next to it, and they don't fit together."""
+    try:
+        if (not _is_open() or _json("daemon", "status", timeout=10)["status"] != "running"
+                or not _loaded()):
+            return False
+    except Exception as e:
+        print(f"(coding mode: can't see if the model is still loaded: {e})")
+        return False
+    gaming.coding = True
+    print("(the coding model is still loaded, so coding mode is on)")
+    try:
+        _unload_ollama()
+    except Problem as e:
+        print(f"(coding mode: {e} {e.__cause__ or ''})")
+    return True
+
+
 def _start(job, say):
     """The slow part of turning it on, in the background. say(sentences) is called at the end."""
     problem, notes = None, []
@@ -258,7 +388,7 @@ def switch_on(say):
 def switch_off(whisper=True):
     """Free everything again. Returns the sentences to say. The normal AI model isn't loaded: that
     happens the next time you use Nova. whisper=False leaves Whisper alone (for gaming mode)."""
-    global _job
+    global _job, _server
     problems = []
     with gaming.lock:
         if _job:
@@ -269,7 +399,7 @@ def switch_off(whisper=True):
                 _try_lms("unload", "--all")
                 _try_lms("server", "stop")
                 gaming._try(problems, "I couldn't close LM Studio.", _close)
-        gaming.coding = False
+        gaming.coding, _server = False, None
         if whisper and not gaming.on:
             gaming._try(problems, "I couldn't switch Whisper, so I'm keeping the one I had.",
                         gaming._switch_whisper, False)

@@ -14,6 +14,7 @@ import threading
 import time
 import urllib.parse
 
+import emojis
 import language
 import sounds
 
@@ -334,8 +335,9 @@ def set_timer(minutes=None):
         return "I can only set timers up to 10 hours."
     _schedule({"id": _new_id(), "kind": "timer", "minutes": minutes,
                "due": time.time() + minutes * 60})
-    shown = int(minutes) if minutes == int(minutes) else minutes
-    return f"Timer set for {shown} minute" + ("." if shown == 1 else "s.")
+    if minutes != int(minutes):
+        return f"Timer set for {_span(minutes * 60)}."
+    return f"Timer set for {int(minutes)} minute" + ("." if minutes == 1 else "s.")
 
 
 # ---- Reminders ----
@@ -343,7 +345,7 @@ def _say_reminder(text, missed=False, lang="en"):
     import brain
     import mouth                      # imported here so actions.py also works without a voice
     sounds.beep((1000, 200), (1300, 200), (1000, 200))
-    said = brain.translate(f"Missed reminder: {text}" if missed else f"Reminder: {text}", lang)
+    said = emojis.strip(brain.translate(f"Missed reminder: {text}" if missed else f"Reminder: {text}", lang))
     print(said)
     mouth.STOP.clear()
     mouth.speak(said, lang)

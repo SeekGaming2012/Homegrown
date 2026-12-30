@@ -450,7 +450,7 @@ class SavedFiles(NovaTest):
         day = mock.Mock(wraps=actions.datetime.date, today=lambda: actions.datetime.datetime(2026, 12, 29).date())
         with mock.patch.object(brain.datetime, "date", day), mock.patch.object(requests, "post") as post:
             brain.history.append({"role": "user", "content": "[English] Remind me on Friday"})
-            brain._ask_model(extra="Game notes")
+            list(brain._ask_model(extra="Game notes"))
         first, extra, question = post.call_args.kwargs["json"]["messages"]
         for part in ("today/azi/aujourd'hui = Tuesday 2026-12-29", "poimâine/après-demain = Thursday 2026-12-31",
                      ", Friday 2027-01-01", ", Tuesday 2027-01-05."):
@@ -689,7 +689,7 @@ class AuditFixes(NovaTest):
 
     def test_streamed_answer_with_codes_for_letters(self):
         """JSON may write "ă" as \\u0103 and a smiley as two of those, and they can arrive in pieces."""
-        raw = dumps({"action": "none", "reply": 'Bună ziua! Zi "Nova"?\nE în C:\\Nova 😀. Gata'})
+        raw = dumps({"action": "none", "reply": 'Bună ziua! Zi "Nova"?\nE în C:\\Nova \U0001F600. Gata'})
         self.assertIn(r"\u0103", raw)
         for size in (1, 5, len(raw)):
             pieces, said = [], []
@@ -703,8 +703,8 @@ class AuditFixes(NovaTest):
             response.__enter__.return_value = response
             with self.subTest(size=size), mock.patch.object(requests, "post", return_value=response):
                 answer = brain.think_stream("Salut", lambda sentence: said.append((sentence, len(pieces))), "ro")
-                self.assertEqual([s for s, _ in said], ["Bună ziua!", 'Zi "Nova"?', "E în C:\\Nova 😀.", "Gata"])
-                self.assertEqual(answer, ('Bună ziua! Zi "Nova"? E în C:\\Nova 😀. Gata', True))
+                self.assertEqual([s for s, _ in said], ["Bună ziua!", 'Zi "Nova"?', "E în C:\\Nova.", "Gata"])
+                self.assertEqual(answer, ('Bună ziua! Zi "Nova"? E în C:\\Nova. Gata', True))
                 if size == 1:
                     self.assertLess(said[0][1], len(pieces) / 2)      # it talks while the model still writes
 
