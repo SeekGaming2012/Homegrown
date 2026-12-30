@@ -251,7 +251,8 @@ class ChoosingTheLanguage(unittest.TestCase):
     def test_invented_commands(self):
         for text, fit, command in (("Coding mode on.", -0.97, ""), ("Coding mode on.", -0.3, "Coding mode on."),
                                    ("Open WhatsApp.", -0.8, "Open WhatsApp."), ("Cough. Cough.", -1.02, ""),
-                                   ("Turn it up. Open Spotify. Open Spotify.", -0.7, "")):
+                                   ("Turn it up. Open Spotify. Open Spotify.", -0.7, ""),
+                                   ("What time is it? " * 4, -0.2, ""), ("Yes, yes, yes.", -0.2, "Yes, yes, yes.")):
             self.assertEqual(self.understand({"en": 0.9}, {"en": (text, fit)}), (command, "en"))
 
     def test_only_noise(self):

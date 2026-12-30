@@ -147,6 +147,13 @@ def _is_hint(text, hints):
     return said <= commands | {""}
 
 
+def _is_loop(text):
+    """Hearing only a scrap of a word, Whisper sometimes writes the same thing over and over, and is sure of it.
+    Four times counts: "yes, yes, yes" can be you."""
+    said = [language.plain(part) for part in re.split(r"[.,?!]", text)]
+    return any(said.count(part) >= 4 for part in said if part)
+
+
 def _write_down(audio, lang):
     """What was said, if it was in this language, and how well that fits the sound (0 = perfect, -1 = badly)."""
     hints = language.HINTS.get(lang)
@@ -160,7 +167,7 @@ def _write_down(audio, lang):
     if _is_echo(text, hints) or fit < DOUBT_HINTS and _is_hint(text, hints):
         print(f"(Whisper repeated its hint words: {text!r}, fits {fit:.2f} - ignored)")
         return "", NOTHING
-    if text and fit < DOUBT:
+    if text and (fit < DOUBT or _is_loop(text)):
         print(f"(Whisper only guessed: {text!r}, fits {fit:.2f} - ignored)")
         return "", NOTHING
     return text, fit
