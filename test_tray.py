@@ -41,6 +41,30 @@ class TrayTest(unittest.TestCase):
         self.addCleanup(self.tray.atexit.unregister, self.tray._remove_icon)
 
 
+def new_threads(act):
+    """Do it, and return the threads it started."""
+    before = set(threading.enumerate())
+    act()
+    return set(threading.enumerate()) - before
+
+
+class Voice(TrayTest):
+    def test_example_waits_until_you_are_done_talking(self):
+        self.mouth.available_voices = lambda: {"Amy": "amy.onnx"}
+        item = sys.modules["pystray"].MenuItem
+        self.tray._voice_items()
+        choose = item.call_args.args[1]
+        with self.gaming.lock:                        # Nova is listening to you
+            threads = new_threads(lambda: choose(self.icon, None))
+            for t in threads:
+                t.join(0.2)
+            self.mouth.set_voice.assert_called_once_with("amy.onnx")
+            self.mouth.speak.assert_not_called()
+        for t in threads:
+            t.join(5)
+        self.mouth.speak.assert_called_once_with("This is my new voice.")
+
+
 class Quit(TrayTest):
     def test_no_icon_stays_behind(self):
         self.start()

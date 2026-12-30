@@ -55,14 +55,18 @@ def _open_log(icon, item):
 
 def _voice_items():
     """The "Voice" submenu: every voice in the models folder, the current one ticked."""
+    import gaming
     import mouth
     voices = mouth.available_voices()
+
+    def example():
+        with gaming.lock:            # not while you're talking to Nova: the mic would hear it
+            mouth.speak("This is my new voice.")
 
     def choose(path):
         def action(icon, item):
             mouth.set_voice(path)
-            threading.Thread(target=mouth.speak, args=("This is my new voice.",),
-                             daemon=True).start()
+            threading.Thread(target=example, daemon=True).start()
         return action
 
     def is_current(path):
