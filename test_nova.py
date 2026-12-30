@@ -520,6 +520,28 @@ class AuditFixes(NovaTest):
             with mock.patch.object(actions, "_running_exes", side_effect=[{"phasmophobia.exe"}, set()]):
                 self.assertEqual(actions._close_programs_in(folder), "Game closed.")
 
+    def test_screen_and_clipboard_problems_in_your_language(self):
+        """The model may be the problem, so these must be written out in phrases.py."""
+        import screen
+        clipboard, off = brain.clipboard, requests.ConnectionError("ollama is off")
+        for lang in ("en", "ro", "fr"):
+            said = []
+            with mock.patch.object(brain, "_lang", lang), mock.patch.object(brain.gaming, "ask") as ask:
+                with mock.patch.object(clipboard, "get_text", return_value=""):
+                    said.append(clipboard.ask("summarise"))
+                with mock.patch.object(screen, "_screenshot_jpeg", side_effect=OSError):
+                    said.append(screen.look("what is this"))
+                ask.assert_not_called()
+                with mock.patch.object(clipboard, "get_text", return_value="copied"), \
+                        mock.patch.object(screen, "_screenshot_jpeg", return_value=""):
+                    for ask.side_effect, ask.return_value in ((off, None), (None, "")):
+                        said += [clipboard.ask("summarise"), screen.look("what is this")]
+            with self.subTest(lang=lang):
+                if lang == "en":
+                    english = said
+                else:
+                    self.assertEqual(said, [brain.phrases.lookup(text, lang) for text in english])
+
     def test_two_voices_at_once(self):
         """The real mouth.py with a fake Piper: both threads must play their own sentence."""
         played = {}
