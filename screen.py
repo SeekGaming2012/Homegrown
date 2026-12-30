@@ -30,7 +30,7 @@ def look(question, language_name="English"):
     question = question or "What is on my screen?"
     prompt = (f"This is a screenshot of the user's screen. {question}\n"
               f"Answer in {language_name}, in at most 4 short sentences, because it is read "
-              "out loud. No lists, no markdown. If you can't read something, say so.")
+              "out loud. No lists, no markdown, no emojis. If you can't read something, say so.")
     try:
         return gaming.ask(prompt, images=[image]) or "I couldn't make sense of the screen."
     except Exception as e:

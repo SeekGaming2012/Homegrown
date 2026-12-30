@@ -14,6 +14,7 @@ import threading
 import time
 import urllib.parse
 
+import emojis
 import language
 import sounds
 
@@ -343,7 +344,7 @@ def _say_reminder(text, missed=False, lang="en"):
     import brain
     import mouth                      # imported here so actions.py also works without a voice
     sounds.beep((1000, 200), (1300, 200), (1000, 200))
-    said = brain.translate(f"Missed reminder: {text}" if missed else f"Reminder: {text}", lang)
+    said = emojis.strip(brain.translate(f"Missed reminder: {text}" if missed else f"Reminder: {text}", lang))
     print(said)
     mouth.STOP.clear()
     mouth.speak(said, lang)
