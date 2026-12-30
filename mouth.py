@@ -102,6 +102,15 @@ def prepare(lang):
 # Set this to make Nova stop talking right away (wake.py does that when you
 # say the wake word while it's talking). Cleared again before the next answer.
 STOP = threading.Event()
+
+
+def hush():
+    """Stop what Nova is saying by itself, like a reminder. Only if you can hear it already: a reminder that
+    is stopped doesn't come back, and STOP would also silence the next thing Nova says."""
+    if sounds.speaking:
+        STOP.set()
+
+
 _making_speech = threading.Lock()     # Piper makes one sentence at a time (a reminder can come during an answer)
 
 

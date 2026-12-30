@@ -24,6 +24,7 @@ STUCK_AFTER = 10        # a speaker that needs this many seconds more than the s
 _lock = threading.Lock()
 _last_end = 0.0         # in the future while the headphones are being kept awake
 _cache = {}
+speaking = False        # is a voice playing right now, and not a beep?
 
 
 def _almost_silence(rate, seconds):
@@ -36,7 +37,7 @@ def play(audio, rate, stop_event=None, tail=TAIL_SILENCE, awake=False):
     """Play float audio (-1..1) and `tail` seconds of silence. Waits until done.
     awake: afterwards, keep the headphones awake in the background until the next sound.
     Returns False if stop_event cut it off."""
-    global _last_end
+    global _last_end, speaking
     with _lock:
         kept_awake = _last_end > time.time()
         if kept_awake and not sd.get_stream().active:       # not any more: they were disconnected
@@ -60,15 +61,19 @@ def play(audio, rate, stop_event=None, tail=TAIL_SILENCE, awake=False):
         end = time.monotonic() + seconds
         give_up = end + STUCK_AFTER
         finished = True
-        while sd.get_stream().active and not (awake and time.monotonic() >= end):
-            if stop_event is not None and stop_event.is_set():
-                sd.stop()
-                finished = False
-                break
-            if time.monotonic() > give_up:      # unplugged halfway: Windows may never say that it's done
-                sd.stop()
-                raise sd.PortAudioError("the speaker stopped working")
-            time.sleep(0.03)
+        speaking = stop_event is not None
+        try:
+            while sd.get_stream().active and not (awake and time.monotonic() >= end):
+                if stop_event is not None and stop_event.is_set():
+                    sd.stop()
+                    finished = False
+                    break
+                if time.monotonic() > give_up:      # unplugged halfway: Windows may never say that it's done
+                    sd.stop()
+                    raise sd.PortAudioError("the speaker stopped working")
+                time.sleep(0.03)
+        finally:
+            speaking = False
         _last_end = time.time() + (STAY_AWAKE if awake else 0)
         return finished
 

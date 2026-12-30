@@ -443,7 +443,7 @@ First run `python check.py` in Nova's folder. It finds most problems with the se
 - "Hey Nova" misses more often than "Hey Jarvis". "Hey Jarvis" and F9 always work as a backup.
 - Without Spotify Premium it cannot start a specific song by itself. It opens the search results and you click play.
 - Reminders can be set up to a year ahead, timers up to 10 hours.
-- Timers and reminders are saved in `alarms.json` and survive a restart. If one went off while Nova was closed (less than 12 hours ago), it is said right after starting. If one goes off while the PC sleeps, it is said when the PC wakes up. If one goes off while you're talking to Nova, it comes right after the answer.
+- Timers and reminders are saved in `alarms.json` and survive a restart. If one went off while Nova was closed (less than 12 hours ago), it is said right after starting. If one goes off while the PC sleeps, it is said when the PC wakes up. If one goes off while you're talking to Nova, it comes right after the answer. F9 (or a click on the dot) stops a reminder that Nova is saying. "Hey Nova" doesn't, because the mic may be hearing the reminder: Nova finishes it and then listens.
 - Interrupting while it talks works best with headphones. With speakers, the mic can hear Nova's own voice, so Nova ignores the wake word while it says a sentence with "Hey Nova" in it, and for a second after that. F9 still interrupts then.
 - It can open apps, but not click or type inside them. It can read your screen, but not control it.
 - Romanian and French work, but not as well as English. The Romanian voice sounds a bit robotic, and a 12B model makes small grammar mistakes in Romanian. Very short commands can be detected as the wrong language.
