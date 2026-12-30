@@ -704,8 +704,8 @@ class AuditFixes(NovaTest):
 
         response = mock.MagicMock(iter_lines=lines)
         response.__enter__.return_value = response
-        for name, post, said in (("before the answer", lambda url, **kwargs: hangs.wait(10), []),
-                                 ("halfway", lambda url, **kwargs: response, ["One."])):
+        for name, post, said, kept in (("before the answer", lambda url, **kwargs: hangs.wait(10), [], 0),
+                                       ("halfway", lambda url, **kwargs: response, ["One."], 2)):
             with self.subTest(name), mock.patch.object(requests, "post", post), mock.patch.object(wake, "_warm_up"):
                 self.said.clear()
                 interrupt = threading.Timer(0.3, wake.mouth.STOP.set)
@@ -713,7 +713,8 @@ class AuditFixes(NovaTest):
                 started = actions.time.monotonic()
                 self.nova_hears("Tell a story", "stop")
                 self.assertLess(actions.time.monotonic() - started, 3)
-                self.assertEqual((self.said, brain.history), (said, before))
+                self.assertEqual((self.said, brain.history[:len(before)]), (said, before))
+                self.assertEqual(len(brain.history) - len(before), kept)     # "explain that again" must make sense
 
     def test_game_notes_only_for_that_game(self):
         import gamehelp

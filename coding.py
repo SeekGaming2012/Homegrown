@@ -21,6 +21,7 @@ import requests
 import actions
 import config
 import gaming
+import interruptible
 
 OPEN_TIMEOUT = 90              # seconds
 LOAD_TIMEOUT = 600             # seconds. Loading 22 GB from a slow disk takes minutes
@@ -226,6 +227,8 @@ def _post(messages, stream, timeout):
         try:
             r = requests.post(_url(), json=body, timeout=timeout, stream=stream)
         except (requests.ConnectionError, RuntimeError, ValueError) as e:     # ValueError: lms didn't write JSON
+            if interruptible.hung_up():
+                raise
             print(f"(coding mode: {e})")
             _server = None         # the server was stopped, or has another port now
             continue
@@ -248,7 +251,11 @@ def _without_thinking(text):
 
 
 def stream(messages):
-    """The model's answer, piece by piece while it is being written."""
+    """The model's answer, piece by piece while it is being written. You can interrupt it."""
+    return interruptible.pieces(_stream(messages))
+
+
+def _stream(messages):
     with _post(messages, True, 120) as response:
         text, sent = "", 0
         for line in response.iter_lines():

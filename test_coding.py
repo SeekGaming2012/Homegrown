@@ -52,7 +52,7 @@ class FakeLmStudio:
         self.answer = '{"action": "none", "reply": "Paris. It is in France."}'
         self.deltas = None                  # the pieces it is sent in, if that matters
         self.can_turn_off_thinking = True
-        self.closed_early = False
+        self.closed_early = threading.Event()
 
     def post(self, url, json, stream=False, **kwargs):
         """Its server. It would load a model that isn't loaded, so Nova must never ask for one."""
@@ -76,7 +76,7 @@ class FakeLmStudio:
                     yield b""
                 yield b"data: [DONE]"
             except GeneratorExit:
-                self.closed_early = True
+                self.closed_early.set()
                 raise
 
         response.iter_lines = lines
@@ -529,7 +529,7 @@ class Questions(CodingTest):
     def test_interrupting_stops_the_model(self):
         with self.assertRaises(KeyboardInterrupt):
             brain.think_stream("Tell me a story", mock.Mock(side_effect=KeyboardInterrupt))
-        self.assertTrue(self.lm.closed_early)
+        self.assertTrue(self.lm.closed_early.wait(2))
 
     def test_model_is_gone(self):
         def closed():

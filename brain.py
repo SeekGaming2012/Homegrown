@@ -231,8 +231,8 @@ def confirmed(action, lang):
     return actions.run(action)
 
 
-class Interrupted(Exception):
-    """You interrupted Nova before it did anything."""
+class Interrupted(BaseException):
+    """You interrupted Nova. Not an Exception, so nothing takes it for a problem to talk about."""
 
 
 interrupted = lambda: False     # noqa: E731 - wake.py replaces it: did you interrupt this command?
@@ -302,7 +302,7 @@ def translate(text, lang):
     try:
         return gaming.ask(f"Translate into {language.name(lang)}. Keep names, numbers and times "
                           f"as they are. Reply with only the translation:\n{text}", timeout=30) or text
-    except Exception:
+    except (Exception, Interrupted):      # interrupted: it isn't spoken any more, but it did happen
         return text
 
 
@@ -312,7 +312,7 @@ def _forget_if_it_fails(act):
     def wrapper(raw, lang):
         try:
             return act(raw, lang)
-        except Exception:
+        except (Exception, Interrupted):
             del history[-2:]
             raise
     return wrapper
@@ -403,6 +403,10 @@ def think_stream(user_text, say, lang="en"):
     except coding.Problem as e:                  # the coding model isn't there (any more)
         history.pop()
         return translate(str(e), lang), False
+    except Interrupted:
+        if spoken:           # answered, as far as the model knows: "explain that again" must still make sense
+            history.append({"role": "assistant", "content": '{"action": "none", "reply": "(interrupted)"}'})
+        raise
 
     raw = _only_json(raw)
     if start is not None:
