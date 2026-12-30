@@ -650,6 +650,35 @@ class AuditFixes(NovaTest):
                 self.assertEqual(len(self.said), 1 if too_early else 0)
                 self.assertEqual(self.replies, [])
 
+    def test_log_says_what_woke_nova(self):
+        scores = [{"hey_nova": 0.25, "hey_jarvis": 0.0}, {"hey_nova": 0.0, "hey_jarvis": 0.0},
+                  {"hey_nova": 0.1, "hey_jarvis": 0.8}]
+        self.replies = ["What time is it?"]
+        with mock.patch.object(wake.detector, "predict", side_effect=scores + [KeyboardInterrupt]), \
+                self.assertRaises(KeyboardInterrupt):
+            wake.run_forever()
+        self.assertIn("(almost: Hey Nova score 0.25, needs 0.3", self.log.getvalue())
+        self.assertIn("(woke up: Hey Jarvis score 0.80, needs 0.3", self.log.getvalue())
+
+    def test_log_when_f9_wakes_nova(self):
+        self.addCleanup(wake.hotkey.pressed.clear)
+        wake.hotkey.pressed.set()
+        self.replies = ["What time is it?"]
+        with mock.patch.object(wake.detector, "predict", side_effect=[{"hey_nova": 0.0}, KeyboardInterrupt]), \
+                self.assertRaises(KeyboardInterrupt):
+            wake.run_forever()
+        self.assertEqual(self.replies, [])
+        self.assertIn("(hotkey pressed)", self.log.getvalue())
+        self.assertNotIn("woke up", self.log.getvalue())
+
+    def test_log_says_what_interrupted_nova(self):
+        with mock.patch.object(wake.detector, "predict", return_value={"hey_nova": 0.7}):
+            watcher = self.real_watcher(FakeStream())
+            with watcher:
+                watcher.thread.join(5)
+        self.assertTrue(wake.mouth.STOP.is_set())
+        self.assertIn("(interrupted by Hey Nova, score 0.70", self.log.getvalue())
+
     def test_listens_soon_after_every_beep(self):
         """Nova hears nothing until the beep returns, and that includes the silence after it."""
         silences = []
