@@ -9,6 +9,7 @@ import os
 import re
 import site
 import sys
+import threading
 import time
 from ctypes import wintypes
 
@@ -28,13 +29,27 @@ _add_nvidia_dlls()
 import numpy as np  # noqa: E402
 import sounddevice as sd  # noqa: E402
 from faster_whisper import WhisperModel, download_model  # noqa: E402
+from faster_whisper.vad import collect_chunks, get_speech_timestamps  # noqa: E402
 
 import config  # noqa: E402
 import language  # noqa: E402
+import timing  # noqa: E402
 
 SAMPLE_RATE = 16000
 _model = None
 _on_gpu = False
+
+
+def _remember_last(encode):
+    """Whisper listens to everything twice: to find out the language, and to write down what you said.
+    By far the slowest part ("encode") is the same both times, so this keeps the last result."""
+    last = []
+
+    def encode_once(features):
+        if not last or not np.array_equal(last[0], features):
+            last[:] = features, encode(features)
+        return last[1]
+    return encode_once
 
 
 def _whisper(size, **options):
@@ -47,7 +62,9 @@ def _whisper(size, **options):
             size = folder
     except Exception:       # not downloaded yet, or size is a folder of your own
         pass
-    return WhisperModel(size, **options)
+    model = WhisperModel(size, **options)
+    model.encode = _remember_last(model.encode)
+    return model
 
 
 def _load(gpu):
@@ -115,14 +132,18 @@ def _is_echo(text, hints):
 
 def _transcribe(audio):
     global last_language
+    parts = get_speech_timestamps(audio)
+    if not parts:
+        return ""
+    audio = np.concatenate(collect_chunks(audio, parts)[0])     # skip silent parts
     chosen = language.setting()
     if chosen != "auto":
         lang = chosen
     else:
         # Let Whisper guess, but only choose between the languages Nova speaks
         # (otherwise Romanian often gets mistaken for Italian, Spanish, ...).
-        _, info = _model.transcribe(audio, language=None, vad_filter=True)
-        probs = dict(info.all_language_probs or [(info.language, info.language_probability)])
+        # Without the last bit (0.01 s), because transcribe() leaves that out too: see _remember_last()
+        probs = dict(_model.detect_language(features=_model.feature_extractor(audio)[..., :-1])[2])
         ours = {code: probs.get(code, 0.0) for code in language.LANGUAGES}
         best = max(ours, key=ours.get)
         # Whisper isn't sure (short sound, noise): stay in the language you used last
@@ -132,8 +153,7 @@ def _transcribe(audio):
     last_language = lang
     print(f"(language: {language.name(lang)})")
     hints = language.HINTS.get(lang)
-    segments, _ = _model.transcribe(audio, language=lang, initial_prompt=hints,
-                                    vad_filter=True)  # skip silent parts
+    segments, _ = _model.transcribe(audio, language=lang, initial_prompt=hints)
     text = " ".join(s.text for s in segments).strip()
     if _is_echo(text, hints):
         print(f"(Whisper repeated its hint words: {text!r} - ignored)")
@@ -268,6 +288,7 @@ def _input_device(refresh=False):
 MAX_SECONDS = 20         # never record longer than this, counted from when you start talking
 WAIT_FOR_SPEECH = 5      # give up if you don't start talking within this time
 SILENCE_TO_STOP = 0.8    # stop this long after you stop talking
+HEAD_START = 0.4         # on the graphics card, Whisper already starts after this much of that silence
 
 # Things Whisper "hears" in silence or noise - treat them as nothing
 _HALLUCINATIONS = {"thanks for watching", "thank you for watching", "thank you",
@@ -287,10 +308,47 @@ def _flush(stream):
 
 
 speech_ended = 0.0      # when you stopped talking (time.time()), for the log
+silence_level = 0.0     # anything softer than this in the last recording is not a word, not even a soft one
+BLOCK = SAMPLE_RATE // 10                       # record in pieces of 100 ms
 
 
-def _record_until_quiet(stream=None, wait_for_speech=None):
+class _HeadStart:
+    """Lets Whisper start while Nova still waits to see if you're really done talking. If you go on
+    talking, or if there was any sound after all, that work is thrown away."""
+
+    def __init__(self):
+        self.thread = None
+
+    def start(self, audio):
+        if self.thread and self.thread.is_alive():      # still busy with an earlier pause
+            return
+        self.length, self.text, self.language_before = len(audio), None, last_language
+        self.thread = threading.Thread(target=self._work, args=(audio,), daemon=True)
+        self.thread.start()
+
+    def _work(self, audio):
+        try:
+            self.text = _transcribe(audio)
+        except Exception as e:              # listen() tries again, and knows what to do then
+            print(f"(Whisper's head start failed: {e})")
+
+    def finish(self, audio):
+        """The text, or None if Whisper has to listen to the whole recording."""
+        global last_language
+        if not self.thread:
+            return None
+        self.thread.join()
+        rest = audio[self.length:]
+        rest = rest[:len(rest) // BLOCK * BLOCK].reshape(-1, BLOCK)
+        if self.text is not None and np.sqrt(np.mean(rest ** 2, axis=1)).max(initial=0) <= silence_level:
+            return self.text
+        last_language = self.language_before
+        return None
+
+
+def _record_until_quiet(stream=None, wait_for_speech=None, on_pause=None):
     """Record until you stop talking (instead of always waiting a fixed time).
+    on_pause: gets the recording so far when you have been quiet for HEAD_START seconds.
 
     If an open mic stream is passed in, it records from that one, so a
     Bluetooth headset doesn't have to reconnect its mic (which cuts the sound).
@@ -298,13 +356,12 @@ def _record_until_quiet(stream=None, wait_for_speech=None):
     if stream is None:
         with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32",
                             device=_input_device()) as own:
-            return _record_until_quiet(own, wait_for_speech)
-    global speech_ended
+            return _record_until_quiet(own, wait_for_speech, on_pause)
+    global speech_ended, silence_level
     _flush(stream)
-    block = int(SAMPLE_RATE * 0.1)                 # 100 ms pieces
     chunks, noise, peak, heard, quiet = [], None, 0.0, False, 0
     for i in itertools.count():
-        data, _ = stream.read(block)
+        data, _ = stream.read(BLOCK)
         chunks.append(data.copy())
         rms = float(np.sqrt(np.mean(data ** 2)))
         noise = rms if noise is None else min(noise, rms)
@@ -318,7 +375,10 @@ def _record_until_quiet(stream=None, wait_for_speech=None):
             quiet = quiet + 1 if rms < max(0.25 * peak, 2 * noise) else 0
             if quiet * 0.1 >= SILENCE_TO_STOP or (i - started + 1) * 0.1 >= MAX_SECONDS:
                 break
+            if on_pause and quiet == round(HEAD_START * 10):
+                on_pause(np.concatenate(chunks)[:, 0])
     speech_ended = time.time() - quiet * 0.1
+    silence_level = max(2 * noise, 0.02 * peak)
     audio = np.squeeze(np.concatenate(chunks))
     print(f"(recorded {len(audio)/SAMPLE_RATE:.1f}s, speech heard: {heard}, "
           f"loudest {peak:.3f}, background {noise or 0:.4f})")
@@ -350,15 +410,20 @@ def listen(stream=None, wait_for_speech=None, on_recorded=None):
         load_best()
 
     print("Listening...")
-    audio, heard = _record_until_quiet(stream, wait_for_speech)
+    early = _HeadStart()        # not on the processor: too slow to be done in time, and your game needs it
+    audio, heard = _record_until_quiet(stream, wait_for_speech, early.start if _on_gpu else None)
     if on_recorded:
         on_recorded()
     if not heard:
         return ""   # nobody talked - don't let Whisper invent something
 
+    timing.start(speech_ended)
+    timing.done("silence")
     started = time.time()
     try:
-        text = _transcribe(audio)
+        text = early.finish(audio)
+        if text is None:
+            text = _transcribe(audio)
     except RuntimeError:
         if not _on_gpu:
             raise
@@ -366,6 +431,7 @@ def listen(stream=None, wait_for_speech=None, on_recorded=None):
         print("(GPU Whisper failed, switching to CPU)")
         _load(gpu=False)
         text = _transcribe(audio)
+    timing.done("Whisper")
     print(f"(understood in {time.time() - started:.1f}s)")
     if text.strip() and not _clean(text):
         print(f"(Whisper heard: {text.strip()!r} - ignored)")
