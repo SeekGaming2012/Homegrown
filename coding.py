@@ -1,11 +1,11 @@
 """Coding mode: gives the graphics card to a big coding model in LM Studio.
 
 On:  Nova's own AI models are unloaded, Whisper runs on the processor, and LM Studio opens and loads the model.
-     Nova can't answer questions then, only instant commands work (see commands.py).
+     From then on that model answers your questions too (see "Asking the model" below).
 Off: the model is unloaded, LM Studio closes, and the normal Whisper comes back.
-The settings are in config.py (CODING_...). After a restart it is always off.
+The settings are in config.py (CODING_...). If the model is still loaded when Nova starts, it is on again.
 
-Whether it is on is kept in gaming.coding, because gaming.llm() has to refuse every request then.
+Whether it is on is kept in gaming.coding, because gaming.llm() has to keep Ollama out then.
 """
 import json
 import os
@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import threading
 import time
 
@@ -20,7 +21,10 @@ import requests
 
 import actions
 import config
+import emojis
 import gaming
+import interruptible
+import offline
 
 OPEN_TIMEOUT = 90              # seconds
 LOAD_TIMEOUT = 600             # seconds. Loading 22 GB from a slow disk takes minutes
@@ -28,6 +32,10 @@ TRY_AGAIN = 1                  # seconds between looks, while LM Studio is openi
 
 _job = None                    # set while coding mode is starting: job.set() cancels it
 _work = threading.Lock()       # held while something is done with LM Studio
+_server = None                 # the address of LM Studio's server, once it is known
+CHECK_IS_GOOD_FOR = 30         # seconds
+_checking = threading.Lock()   # held while warm_up() looks if the model is loaded
+_checked = 0.0, None           # when that was, and the model
 
 
 class Problem(Exception):
@@ -70,8 +78,8 @@ def _lms(*args, job=None, timeout=60):
     return text
 
 
-def _json(*args, job=None):
-    return json.loads(_lms(*args, "--json", job=job))
+def _json(*args, job=None, timeout=60):
+    return json.loads(_lms(*args, "--json", job=job, timeout=timeout))
 
 
 def _try_lms(*args):
@@ -95,6 +103,10 @@ def _close():
             time.sleep(1.5)
     if _is_open():
         raise RuntimeError("LM Studio is still running")
+
+
+def is_starting():
+    return _job is not None
 
 
 def busy():
@@ -175,6 +187,237 @@ def _undo(was_open, was_loaded, was_serving):
             _try_lms("server", "stop")
 
 
+# ---- Asking the model ----
+STARTING = "I can't answer questions while coding mode is starting."
+NOT_THERE = "I can't reach Qwen. Say coding mode off to go back to normal."
+
+
+def _loaded():
+    """The coding model as lms ps shows it, or None if it isn't loaded. Never opens LM Studio."""
+    if not _is_open():
+        return None
+    return next(filter(_is_wanted, _json("ps", timeout=15)), None)
+
+
+def warm_up():
+    """While you're still talking: look if the model is loaded, so your question doesn't have to wait for lms."""
+    global _checked
+    if _job:
+        return
+    with _checking:
+        try:
+            _checked = time.monotonic(), _loaded()
+        except Exception:
+            _checked = 0.0, None   # _post() looks again
+
+
+def _loaded_now():
+    """What warm_up() just found, but only for one question. Otherwise look now."""
+    global _checked
+    with _checking:                # if warm_up() is still looking, wait for that
+        (when, model), _checked = _checked, (0.0, None)
+    return model if model and time.monotonic() - when < CHECK_IS_GOOD_FOR else _loaded()
+
+
+def _url():
+    """Always this PC (127.0.0.1), so nothing you say leaves it."""
+    global _server
+    if not _server:
+        status = _json("server", "status", timeout=15)
+        if not status.get("running"):
+            _lms("server", "start", timeout=30)
+            status = _json("server", "status", timeout=15)
+        _server = f"http://127.0.0.1:{status.get('port') or 1234}/v1/chat/completions"
+    return _server
+
+
+def _post(messages, stream, timeout):
+    global _server
+    if _job:
+        raise Problem(STARTING)
+    try:
+        model = _loaded_now()      # asking for a model that isn't loaded would load it, with the wrong settings
+    except Exception as e:
+        print(f"(coding mode: can't see if the model is loaded: {e})")
+        model = None
+    if not model:
+        raise Problem(NOT_THERE)
+    # Qwen only accepts one system message, at the start
+    system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+    messages = [m for m in messages if m["role"] != "system"]
+    if system:
+        messages.insert(0, {"role": "system", "content": system})
+    body = {"model": model["identifier"], "messages": messages, "stream": stream,
+            "reasoning_effort": "none"}        # answer right away, without thinking first
+    for _ in range(3):
+        try:
+            r = requests.post(_url(), json=body, timeout=timeout, stream=stream, proxies=offline.DIRECT)
+        except (requests.ConnectionError, RuntimeError, ValueError) as e:     # ValueError: lms didn't write JSON
+            if interruptible.hung_up():
+                raise
+            print(f"(coding mode: {e})")
+            _server = None         # the server was stopped, or has another port now
+            continue
+        if r.status_code == 400 and "reasoning_effort" in body:
+            print("(coding mode: this model can't turn off thinking, so answers take longer)")
+            r.close()
+            del body["reasoning_effort"]
+            continue
+        r.raise_for_status()
+        return r
+    raise Problem(NOT_THERE)
+
+
+def _without_thinking(text):
+    """Some LM Studio settings put the model's thoughts in the answer, as <think>...</think>."""
+    text = text.lstrip()
+    if text.startswith("<think>"):
+        return text.partition("</think>")[2].lstrip()
+    return "" if "<think>".startswith(text) else text        # "<thi": wait for the rest
+
+
+def stream(messages):
+    """The model's answer, piece by piece while it is being written. You can interrupt it."""
+    return interruptible.pieces(_stream(messages))
+
+
+def _stream(messages):
+    with _post(messages, True, 120) as response:
+        text, sent = "", 0
+        for line in response.iter_lines():
+            if not line.startswith(b"data:"):
+                continue
+            data = line[5:].strip()
+            if data == b"[DONE]":
+                break
+            chunk = json.loads(data)
+            if "error" in chunk:                 # LM Studio stopped halfway
+                raise RuntimeError(chunk["error"])
+            for choice in chunk.get("choices", []):
+                text += choice.get("delta", {}).get("content") or ""
+            answer = _without_thinking(text)
+            if len(answer) > sent:
+                yield answer[sent:]
+                sent = len(answer)
+
+
+def ask(prompt, timeout=120, images=()):
+    """One question that isn't part of the conversation. Returns the whole answer."""
+    content = prompt
+    if images:
+        content = [{"type": "text", "text": prompt}] + [
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + image}} for image in images]
+    with _post([{"role": "user", "content": content}], False, timeout) as response:
+        return _without_thinking(response.json()["choices"][0]["message"]["content"] or "").strip()
+
+
+# ---- Code in the answer ----
+# Added to Nova's normal instructions while coding mode is on
+CODE_PROMPT = """
+Coding mode is on. When the user asks you to write, change or fix code, or for a command, never put the code in
+"reply". Always write the JSON first, in every language, and after it the complete code in ONE block. This is the
+only answer with something after the JSON:
+{"action": "none", "reply": "<one or two spoken sentences in the user's language: what the code does>"}
+```
+<the code>
+```
+Nova puts the code on the user's clipboard and says so itself, so never mention the clipboard in "reply".
+You can't run code or change files, so never say you did.
+Do the same to change code from earlier in the conversation. If the user means code they copied, use use_clipboard.
+If the code has ``` in it, like a Markdown file, put ```` around it instead of ```.
+If the answer doesn't need code, write only the JSON and explain it in plain words.
+Never put emojis in code. If the code needs one, write its escape code, like "\\U0001F600"."""
+COPIED = "The code is on your clipboard."
+CUT_OFF = "The code isn't complete. What I have is on your clipboard."
+NOT_COPIED = "I couldn't put the code on your clipboard."
+
+# ```code``` on one line, or ```python and a new line. Then the block goes on until its closing line
+_OPENING = re.compile(r"(^[ \t]*)?(?<!`)(`{3,})([^`\n]*)(\2|\n|\Z)", re.M)
+_FLAT_JSON = re.compile(r'\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*\}', re.S)
+_OTHER_ACTIONS = {"none", "look_at_screen", "use_clipboard", "gaming_mode_on", "gaming_mode_off",
+                  "coding_mode_on", "coding_mode_off"}         # the rest is in actions.py
+
+
+def _end_of_block(text, start, indent, fence):
+    """Where the code ends that begins at start, where the block itself ends, and if the model finished it."""
+    # Comments in the code can have ``` too. Those have something before them, or are further to the right
+    line = re.compile(rf"^(?:{indent})? {{0,3}}(`{{{len(fence)},}})[ \t]*([^`\s]*)[ \t\r]*$", re.M)
+    open_fences, last = [fence], None
+    for last in line.finditer(text, start):
+        if last[2]:                          # ```bash inside a Markdown file: that one is closed first
+            open_fences.append(last[1])
+        elif len(last[1]) >= len(open_fences[-1]):
+            open_fences.pop()
+            if not open_fences:
+                return last.start(), last.end(), True
+    if last and not last[2] and not text[last.end():].strip():
+        return last.start(), len(text), True             # the last line closes it, whatever was in between
+    code = text[start:].rstrip()
+    if code.endswith(fence):                             # x = 1```
+        return start + len(code) - len(fence), len(text), True
+    return len(text), len(text), False
+
+
+def code_blocks(text):
+    """Returns (the text before the first ``` block, the code in all blocks, are they all finished)."""
+    blocks, before, complete, position = [], text, True, 0
+    while opening := _OPENING.search(text, position):
+        if opening[4] == opening[2]:
+            code, position = opening[3], opening.end()
+        else:
+            end, position, finished = _end_of_block(text, opening.end(), opening[1] or "", opening[2])
+            code, complete = text[opening.end():end], complete and finished
+        # No new line at the end: in a terminal, pasting that would run the command right away
+        code = textwrap.dedent(code.rstrip()).strip("\n")
+        if code:
+            before = text[:opening.start()].strip() if not blocks else before
+            blocks.append(code)
+        if position >= len(text):
+            break
+    code = emojis.from_code("\n\n".join(blocks))
+    return (before, code, complete) if code.strip() else (text, "", True)
+
+
+def _find_json(raw, fix_json):
+    """Nova's own JSON in the model's answer: (where it is, what is in it), or (None, {})."""
+    for found in _FLAT_JSON.finditer(raw):
+        try:
+            data = json.loads(fix_json(found[0]), strict=False)
+        except json.JSONDecodeError:
+            continue
+        if "action" in data or "reply" in data:
+            action = str(data.get("action", "none"))
+            in_block = re.search(r"```\w*\s*$", raw[:found.start()])
+            if in_block and not (action in _OTHER_ACTIONS or action in actions.ACTIONS):
+                break                        # code that you asked for, like {"action": "send"}
+            return found, data
+    return None, {}
+
+
+def split_answer(raw, fix_json):
+    """Take the code out of the model's answer. Returns (the answer without it, the explanation, the code or "",
+    is it complete). The model doesn't always write it the way CODE_PROMPT asks, so code inside "reply" and an
+    answer without any JSON work too. fix_json repairs the JSON, and must not touch the code after it."""
+    found, data = _find_json(raw, fix_json)
+    if not found:
+        return raw, *code_blocks(raw)
+    if data.get("action", "none") != "none":
+        return found[0], "", "", True
+    reply, after = str(data.get("reply") or ""), raw[found.end():]
+    if re.search(r"```\w*\s*$", raw[:found.start()]):      # the JSON has its own ```json around it
+        after = after.lstrip().removeprefix("```")
+    _, code, complete = code_blocks(after)
+    return found[0], *((reply, code, complete) if code else code_blocks(reply))
+
+
+def can_see():
+    """False if LM Studio says that the model can't look at pictures."""
+    try:
+        return (_loaded() or {}).get("vision") is not False
+    except Exception:
+        return False
+
+
 # ---- Ollama ----
 def _unload_ollama():
     """Unload Nova's own models and wait until they have really left the graphics card."""
@@ -182,7 +425,7 @@ def _unload_ollama():
     ours = {m if ":" in m else m + ":latest" for m in (config.MODEL_NAME, config.GAMING_MODEL)}
 
     def loaded():
-        r = requests.get(url, timeout=10)
+        r = requests.get(url, timeout=10, proxies=offline.DIRECT)
         r.raise_for_status()
         return ours & {m["name"] for m in r.json().get("models", [])}
 
@@ -202,6 +445,25 @@ def _unload_ollama():
 
 
 # ---- On and off ----
+def resume():
+    """When Nova starts: is the coding model still loaded from before? Then coding mode is still on.
+    Otherwise Nova's own model would be loaded next to it, and they don't fit together."""
+    try:
+        if (not _is_open() or _json("daemon", "status", timeout=10)["status"] != "running"
+                or not _loaded()):
+            return False
+    except Exception as e:
+        print(f"(coding mode: can't see if the model is still loaded: {e})")
+        return False
+    gaming.coding = True
+    print("(the coding model is still loaded, so coding mode is on)")
+    try:
+        _unload_ollama()
+    except Problem as e:
+        print(f"(coding mode: {e} {e.__cause__ or ''})")
+    return True
+
+
 def _start(job, say):
     """The slow part of turning it on, in the background. say(sentences) is called at the end."""
     problem, notes = None, []
@@ -258,7 +520,7 @@ def switch_on(say):
 def switch_off(whisper=True):
     """Free everything again. Returns the sentences to say. The normal AI model isn't loaded: that
     happens the next time you use Nova. whisper=False leaves Whisper alone (for gaming mode)."""
-    global _job
+    global _job, _server, _checked
     problems = []
     with gaming.lock:
         if _job:
@@ -269,7 +531,7 @@ def switch_off(whisper=True):
                 _try_lms("unload", "--all")
                 _try_lms("server", "stop")
                 gaming._try(problems, "I couldn't close LM Studio.", _close)
-        gaming.coding = False
+        gaming.coding, _server, _checked = False, None, (0.0, None)
         if whisper and not gaming.on:
             gaming._try(problems, "I couldn't switch Whisper, so I'm keeping the one I had.",
                         gaming._switch_whisper, False)

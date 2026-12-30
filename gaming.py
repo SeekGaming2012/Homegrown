@@ -11,7 +11,10 @@ import requests
 
 import actions
 import config
+import emojis
+import interruptible
 import language
+import offline
 
 on = False
 coding = False                 # coding mode (coding.py): then no AI model may be loaded here
@@ -21,7 +24,7 @@ loading = threading.Lock()     # held while a model loads, so a late warm-up can
 
 
 class NoModel(requests.RequestException):
-    """Coding mode is on: the graphics card and the memory belong to LM Studio."""
+    """Coding mode is on: the graphics card and the memory belong to LM Studio, so Ollama loads nothing."""
 
 
 def llm():
@@ -40,23 +43,34 @@ def llm():
 
 
 def _ollama(path, timeout=120, **body):
-    r = requests.post(config.OLLAMA_URL.replace("/api/chat", path), json=body, timeout=timeout)
+    r = requests.post(config.OLLAMA_URL.replace("/api/chat", path), json=body, timeout=timeout,
+                      proxies=offline.DIRECT)
     r.raise_for_status()
     return r.json()
 
 
 def ask(prompt, timeout=120, **extra):
-    """One question that isn't part of the conversation. Returns the whole answer."""
-    return _ollama("/api/chat", timeout, **llm(), stream=False, think=False,
-                   messages=[{"role": "user", "content": prompt, **extra}])["message"]["content"].strip()
+    """One question that isn't part of the conversation. Returns the whole answer, without emojis.
+    Raises brain.Interrupted if you interrupt Nova."""
+    if coding:
+        import coding as coding_mode    # imported here because coding.py imports this file
+        answer = interruptible.wait(coding_mode.ask, prompt, timeout, **extra)
+    else:
+        answer = interruptible.wait(_ollama, "/api/chat", timeout, **llm(), stream=False, think=False,
+                                    messages=[{"role": "user", "content": prompt, **extra}])["message"]["content"]
+    return emojis.strip(answer).strip()
 
 
 def can_see():
-    """False if gaming mode is on and its small model can't look at pictures."""
+    """False if the small model (gaming mode) or the coding model can't look at pictures."""
+    if coding:
+        import coding as coding_mode
+        return interruptible.wait(coding_mode.can_see)
     if not on:
         return True
     try:
-        return "vision" in _ollama("/api/show", model=config.GAMING_MODEL).get("capabilities", [])
+        return "vision" in interruptible.wait(_ollama, "/api/show",
+                                              model=config.GAMING_MODEL).get("capabilities", [])
     except (requests.RequestException, ValueError):
         return False
 
