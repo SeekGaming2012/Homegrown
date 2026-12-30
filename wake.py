@@ -211,8 +211,7 @@ def _think_and_talk(heard):
             if first:
                 print(f"(first sentence ready after {time.time() - started:.1f}s)")
                 first = False
-            tray.set_state("talking")
-            speak(sentence, ears.last_language)
+            speak(sentence, ears.last_language)      # blue only for this: the model may still be thinking
 
     class _Interrupted(Exception):
         pass

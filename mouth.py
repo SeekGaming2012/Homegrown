@@ -2,6 +2,7 @@
 
 Test it on its own:  python mouth.py
 """
+import contextlib
 import glob
 import io
 import os
@@ -104,8 +105,16 @@ def saying_wake_word():
     return _saying > 0 or time.monotonic() < _echo_until
 
 
+talking = contextlib.nullcontext      # tray.py replaces it: it makes the icon blue as long as Nova talks
+
+
 def speak(text, lang="en"):
     """Say text out loud. Returns False if it was interrupted."""
+    with talking():
+        return _speak(text, lang)
+
+
+def _speak(text, lang):
     global _saying, _echo_until
     if not has_wake_word(text):
         return _say(text, lang)

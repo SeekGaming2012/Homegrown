@@ -10,6 +10,7 @@ Right-click it to open the log or quit.
 If pystray or Pillow aren't installed, everything still works, just without the icon.
 """
 import atexit
+import contextlib
 import os
 import threading
 
@@ -36,6 +37,8 @@ LABELS = {
 
 _icon = None
 _images = {}
+_state, _talking = "waiting", 0         # what Nova is doing, and how many sentences it's saying meanwhile
+_state_lock = threading.Lock()
 _menu_is_open = False
 _menu_lock = threading.Lock()
 WM_NOTIFY, WM_RBUTTONUP = 0x400 + 11, 0x0205       # the message pystray gets for its icon, and a right-click
@@ -282,6 +285,8 @@ def start():
     )
     _icon._message_handlers[WM_NOTIFY] = _fresh_menu(_icon._message_handlers[WM_NOTIFY])
     threading.Thread(target=_icon.run, daemon=True).start()
+    import mouth
+    mouth.talking = talking
     atexit.register(_remove_icon)           # Ctrl+C, or an error that stops Nova
     threading.Thread(target=_keep_menu_on_top, daemon=True).start()
     try:
@@ -302,6 +307,29 @@ def show_menu():
 
 def set_state(state):
     """Change the icon colour: "waiting", "listening", "thinking" or "talking"."""
+    global _state
+    with _state_lock:
+        _state = state
+        _show_state()
+
+
+@contextlib.contextmanager
+def talking():
+    """Blue while Nova says something, also when you didn't ask for it just now, like a reminder."""
+    global _talking
+    with _state_lock:
+        _talking += 1
+        _show_state()
+    try:
+        yield
+    finally:
+        with _state_lock:
+            _talking -= 1
+            _show_state()
+
+
+def _show_state():
+    state = "talking" if _talking else _state
     try:
         import taskbar_dot
         taskbar_dot.set_state(state)

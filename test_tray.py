@@ -65,6 +65,27 @@ class Voice(TrayTest):
         self.mouth.speak.assert_called_once_with("This is my new voice.")
 
 
+class Colour(TrayTest):
+    def colour(self):
+        return self.dot.set_state.call_args.args[0]
+
+    def test_blue_while_nova_talks(self):             # also for a reminder, when nothing else sets the colour
+        self.start()
+        self.tray.set_state("thinking")
+        with self.mouth.talking():
+            self.assertEqual(self.colour(), "talking")
+            with self.mouth.talking():
+                self.tray.set_state("waiting")
+            self.assertEqual(self.colour(), "talking")
+        self.assertEqual(self.colour(), "waiting")
+
+    def test_not_blue_for_ever_if_the_voice_fails(self):
+        self.start()
+        with self.assertRaises(OSError), self.mouth.talking():
+            raise OSError("no speaker")
+        self.assertEqual(self.colour(), "waiting")
+
+
 class Quit(TrayTest):
     def test_no_icon_stays_behind(self):
         self.start()
