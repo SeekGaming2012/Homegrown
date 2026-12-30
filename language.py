@@ -11,16 +11,17 @@ import config
 LANGUAGES = {"en": "English", "ro": "Romanian", "fr": "French"}   # what Nova supports
 CHOICE_FILE = "language.txt"
 
-# Whisper gets these to spell names right ("FC 27" instead of "AC27"), and each language (with ă, î, ș, ț, é...)
+# Whisper gets these to spell names right ("FC 27" instead of "AC27"), and each language (with ă, î, ș, ț, é...).
+# In silence it sometimes writes a hint as if you said it, so nothing here may cancel or delete anything
 HINTS = {"en": f"{getattr(config, 'WAKE_PHRASE', 'Hey Jarvis')}, open Claude, Spotify, Steam, Discord, "
                "Obsidian, Chrome, FC 27, Phasmophobia, gaming mode off, stop gaming mode, "
                "coding mode on, coding mode off",
          "ro": "Salut, Nova. Deschide Spotify. Spune-mi o glumă. Pune o melodie pe YouTube. "
                "Setează un cronometru de cinci minute. Cât e ceasul? Mulțumesc! Oprește modul gaming. "
-               "Pornește modul coding.",
+               "Pornește modul coding. Îmi place jocul FC 27. Ce mementouri am? Ce timere am?",
          "fr": "Salut, Nova. Ouvre Spotify. Raconte-moi une blague. Mets une chanson sur YouTube. "
                "Règle un minuteur de cinq minutes. Quelle heure est-il ? Merci ! Arrête le mode jeu. "
-               "Active le mode code."}
+               "Active le mode code. J'aime le jeu FC 27. Quels sont mes rappels ?"}
 
 
 def plain(text):

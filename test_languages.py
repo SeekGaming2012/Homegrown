@@ -26,11 +26,12 @@ def setUpModule():
 SENTENCES = {
     "play_pause": {
         "ro": """Vreau să opresc muzica | Pot să opresc muzica? | Pauză | Pune pauză | Pune pe pauză | Dă pauză |
-            Dă-i pauză | Pune muzica pe pauză | Oprește muzica | Oprește melodia | Oprește melodia asta |
-            Oprește cântecul | Oprește piesa | Poți să oprești muzica? | Poți să pui pauză, te rog? |
-            Stop muzica | Pune cântecul pe pauză | Ai putea să oprești muzica? | Oprește muzica, vă rog |
-            Vreau să oprești muzica | Dă play | Pune play | Pune melodia asta pe pauză | Oprește-mi muzica |
-            Hai, pune pauză | Oprește videoclipul | Pune videoclipul pe pauză""",
+            Dă-i pauză | Dăi pauză | Pune muzica pe pauză | Oprește muzica | Oprește melodia |
+            Oprește melodia asta | Oprește cântecul | Oprește piesa | Poți să oprești muzica? |
+            Poți să pui pauză, te rog? | Stop muzica | Pune cântecul pe pauză | Ai putea să oprești muzica? |
+            Oprește muzica, vă rog | Vreau să oprești muzica | Dă play | Pune play |
+            Pune melodia asta pe pauză | Oprește-mi muzica | Hai, pune pauză | Oprește videoclipul |
+            Pune videoclipul pe pauză""",
         "fr": """Je veux arrêter la musique | Je voudrais mettre en pause | Mais en pause | Pause | Mets pause |
             Mets en pause | Mets sur pause | Mets la musique en pause | Arrête la musique | Coupe la musique |
             Tu peux mettre en pause ? | Peux-tu mettre la musique en pause ? |
@@ -152,9 +153,9 @@ SENTENCES = {
             Cronometru 5 minute | Timer 5 minute | Pune cronometrul la 5 minute | Setează timer-ul la 5 minute |
             Pune un timer pentru 5 minute | Cronometru de cinci minute |
             Dă drumul la un cronometru de 5 minute | Vreau un cronometru de 5 minute |
-            Pune un cronometru pe 5 minute | Setează-mi un timer de 5 min | Fă un timer de 5 minute |
-            Poți să setezi un timer de 5 minute, te rog? | Pune un temporizator de 5 minute |
-            Cronometrează 5 minute""",
+            Pune un cronometru pe 5 minute | Setează-mi un timer de 5 min | Setează un timer de cinci min |
+            Fă un timer de 5 minute | Poți să setezi un timer de 5 minute, te rog? |
+            Pune un temporizator de 5 minute | Cronometrează 5 minute""",
         "fr": """Je voudrais mettre un minuteur de 5 minutes | Mais un minuteur de 5 minutes |
             Mets un minuteur de 5 minutes | Règle un minuteur de cinq minutes | Lance un minuteur de 5 minutes |
             Tu peux mettre un minuteur de 5 minutes ? | Mets-moi un minuteur de 5 minutes | Minuteur 5 minutes |
@@ -183,7 +184,7 @@ SENTENCES = {
         "ro": """Pune un timer de douăzeci și cinci de minute | Cronometru 25 de minute""",
         "fr": """Lance un minuteur de vingt-cinq minutes | Minuteur de 25 minutes"""},
     "set_timer 60": {
-        "ro": """Pune un cronometru de o oră | Pune un timer de 1 oră | Timer o oră""",
+        "ro": """Pune un cronometru de oră | Pune un cronometru de o oră | Pune un timer de 1 oră | Timer o oră""",
         "fr": """Mets un minuteur d'une heure | Lance un minuteur de 1 heure | Minuteur d'une heure |
             Mets un minuteur de 60 minutes | Mets un minuteur de 1h"""},
     "set_timer 90": {
@@ -263,8 +264,8 @@ SENTENCES = {
             Annule mes minuteurs | Tu peux annuler tous les minuteurs ? | Annule les minuteurs |
             Supprimer tous les minuteurs | Annule toutes les minuteries"""},
     "cancel_alarm reminder": {
-        "ro": """Anulează mementoul | Șterge mementoul | Anulează reminderul | Anulează reminder-ul |
-            Anulează memento-ul | Șterge reminder-ul | Poți să ștergi mementoul?""",
+        "ro": """Anulează mementul | Anulează mementoul | Șterge mementoul | Anulează reminderul |
+            Anulează reminder-ul | Anulează memento-ul | Șterge reminder-ul | Poți să ștergi mementoul?""",
         "fr": """Annule le rappel | Supprime le rappel | Tu peux supprimer le rappel ? | Annule mon rappel |
             Enlève le rappel | Efface le rappel"""},
     "cancel_alarm reminder all": {
@@ -500,6 +501,14 @@ class Sentences(test_commands.CommandTest):
                               "cinquante-neuf": 59, "soixante-dix": 70, "soixante et onze": 71, "quatre-vingts": 80,
                               "quatre-vingt-dix-neuf": 99}.items():
             self.assertEqual(understood("", f"Mets un minuteur de {text} minutes"), f"set_timer {minutes}")
+
+
+class Hints(test_commands.CommandTest):
+    def test_heard_in_silence_they_delete_nothing(self):
+        for lang, hints in language.HINTS.items():
+            for hint in re.split(r"(?<=[.!?,]) ", hints):
+                action = (commands.match(hint) or {}).get("action", "")
+                self.assertNotIn(action, {"cancel_alarm", "delete_notes"}, hint)
 
 
 class Deleting(test_commands.CommandTest):

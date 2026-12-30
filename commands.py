@@ -18,7 +18,7 @@ _SONG = (r"(music|song|track|video|muzica|melodia|piesa|cantecul|videoclipul|cli
 _THE = r"(the |my |this |that |la |ma |le |mon |ce |cette )?"
 _ASTA = r"( asta| aceasta| acesta)?"
 _SOUND = r"(the )?(volume|sound|music|audio)"
-_SUNET = r"(volumul|sonorul|sunetul|muzica)"
+_SUNET = r"(volumu?l?|sonorul?|sunetul?|muzica)"
 _SON = r"(le son|le volume|la musique)"
 
 # "The next song" etc. in Romanian and French, where "next" follows the noun and changes with it
@@ -90,7 +90,7 @@ _OWN_ACTION = {"steam": "open_steam", "spotify": "open_spotify"}
 # ---- Timers and reminders ----
 _TIMER = (r"(timer|taimer)(s|ul|e|ele|uri|urile)?|cro[nm]ometr(u|ul|e|ele)|temporizato(r|rul|are|arele)"
           r"|minuteurs?|minuteries?|chronometres?|chronos?")
-_REMINDER = r"reminder(s|ul|e|ele|uri|urile)?|memento(ul|uri|urile)?|mementuri(le)?|rappels?"
+_REMINDER = r"reminder(s|ul|e|ele|uri|urile)?|memento(ul|uri|urile)?|mement[uo]l|mementuri(le)?|rappels?"
 _BOTH = (r"timers? (and|or) (my )?reminders?|cronometre(le)? (si|sau) memento(uri|urile)"
          r"|minuteurs? (et|ou) (mes |les )?rappels?|alarm(s|a|e|ele|es)?")
 _KIND = rf"(?P<kind>{_BOTH}|{_TIMER}|{_REMINDER})"
@@ -137,8 +137,9 @@ _AFTER_UNIT = re.compile(rf"\b((?:heures?|minutes?) (?:et )?)({_ANY_BIGGER}|dix|
 _LENGTHS = [(re.compile(rf"\b{pattern}\b"), same) for pattern, same in (
     # What Whisper writes for a spoken "une heure trente" and "cinq minutes"
     (r"(\d+) ?h ?(\d\d?)( ?min(utes?)?)?", r"\1 heures \2 minutes"), (r"(\d+) ?h", r"\1 heures"),
-    (r"(\d+) ?min", r"\1 minutes"), (r"(\d+) ?(sec|s)", r"\1 secondes"),
+    (rf"({_NUMBER}) ?min", r"\1 minutes"), (r"(\d+) ?(sec|s)", r"\1 secondes"),
     # Romanian
+    (r"(cronometru|timer) de ora", r"\1 de 1 ora"),       # the "o" of "de o oră" is hard to hear
     (r"(o )?jumatate de ora", "30 minute"), (r"(o )?jumatate de minut", "30 secunde"),
     (r"trei sferturi de ora", "45 minute"), (r"(un )?sfert de ora", "15 minute"),
     (r"(ora|ore) (si jumatate|jumate|si jumate)", r"\1 30 minute"), (r"(ora|ore) si un sfert", r"\1 15 minute"),
