@@ -68,7 +68,7 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `coding.py` | Coding mode: starts and stops the coding model in LM Studio |
 | `screen.py` | Takes a screenshot when you ask about your screen |
 | `clipboard.py` | Reads the text you copied and puts the answer back |
-| `offline.py` | Keeps your questions on your own PC, also when Windows uses a proxy |
+| `offline.py` | Keeps your questions on your own PC, also when Windows uses a proxy, and turns off usage reports to Microsoft |
 | `config.py` | Settings: model, mic, voice, wake word, hotkey, assistant name |
 
 ## Sounds

@@ -38,6 +38,7 @@ if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
     print("Jarvis is already running - not starting a second copy.")
     sys.exit(0)
 
+import offline      # before openwakeword, which loads ONNX Runtime
 import openwakeword
 import sounddevice as sd
 from openwakeword.model import Model
@@ -57,6 +58,7 @@ import mouth
 from mouth import speak
 from wakescore import FRAME, Scorer
 
+offline.no_reports()
 THRESHOLD = getattr(config, "WAKE_THRESHOLD", 0.3)
 HITS_NEEDED = 1       # how many 80 ms chunks in a row must sound like the wake word
 

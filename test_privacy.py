@@ -86,6 +86,14 @@ class StaysOnThisPc(unittest.TestCase):
                                        "/api/ps", "/api/ps"])
 
 
+    def test_no_usage_reports(self):
+        self.assertEqual(os.environ.get("ORT_DISABLE_TELEMETRY"), "1")
+        with mock.patch.dict("sys.modules", onnxruntime=mock.Mock()) as modules, \
+                mock.patch("builtins.print"), mock.patch("subprocess.run", return_value=mock.Mock(stdout="")):
+            test_nova._load_wake()
+            modules["onnxruntime"].disable_telemetry_events.assert_called_once_with()
+
+
 class Log(NovaTest):
     def test_no_screen_or_clipboard_in_the_log(self):
         """What you copied can be a password or a private message, and the log is kept for a long time."""
