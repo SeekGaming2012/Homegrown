@@ -3,6 +3,8 @@ or in the tray icon menu. Your choice is remembered in personality.txt.
 
 To add your own, add a line to STYLES: the name, then how it should talk.
 """
+import language
+
 CHOICE_FILE = "personality.txt"
 
 STYLES = {
@@ -33,8 +35,18 @@ def instructions():
     return f"\nYour personality: {style} Keep the JSON format exactly the same." if style else ""
 
 
+# Romanian and French names, without accents
+_OTHER_NAMES = {"comentator": "Football commentator", "commentateur": "Football commentator",
+                "pirat": "Pirate", "majordom": "Butler", "valet": "Butler", "scurt": "Short and direct",
+                "court": "Short and direct", "bref": "Short and direct", "direct": "Short and direct"}
+
+
 def find(wanted):
-    """Match what the user said ("commentator", "pirate mode") to a personality name."""
+    """Match what the user said ("commentator", "pirate mode", "majordome") to a personality name."""
+    for word in language.plain(str(wanted or "")).split():
+        for start, name in _OTHER_NAMES.items():
+            if word.startswith(start) and name in STYLES:
+                return name
     w = str(wanted or "").lower().replace(" mode", "").strip()
     for name in STYLES:
         if w and (w in name.lower() or name.lower().split()[0] in w):

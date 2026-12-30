@@ -5,6 +5,7 @@ Test it:          python wake.py
 Run it hidden:    pythonw wake.py   (no terminal window)
 """
 import os
+import re
 import sys
 import time
 import traceback
@@ -13,9 +14,22 @@ from collections import deque
 # Always work from this project's folder (needed when started from the Startup folder)
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 
+MAX_LOG = 1_000_000      # bytes, about 10,000 lines
+
+
+def _open_log(name="homegrown.log", old="homegrown.old.log"):
+    """What you say is in the log, so don't keep it forever: a full one becomes the old one, and that one goes."""
+    try:
+        if os.path.getsize(name) > MAX_LOG:
+            os.replace(name, old)
+    except OSError:          # there is no log yet, or another copy of Nova has it open
+        pass
+    return open(name, "a", buffering=1, encoding="utf-8")
+
+
 # With pythonw there is no terminal, so write messages and errors to a log file instead
 if sys.stdout is None or sys.stderr is None:
-    sys.stdout = sys.stderr = open("homegrown.log", "a", buffering=1, encoding="utf-8")
+    sys.stdout = sys.stderr = _open_log()
 
 # Only allow ONE copy of Jarvis to run (double-clicking the shortcut twice used to start two)
 import ctypes
@@ -27,6 +41,7 @@ if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
     sys.exit(0)
 
 import numpy as np
+import offline      # before openwakeword, which loads ONNX Runtime
 import openwakeword
 import sounddevice as sd
 from openwakeword.model import Model
@@ -47,6 +62,7 @@ from mouth import speak
 import timing
 from wakescore import FRAME, Scorer
 
+offline.no_reports()
 THRESHOLD = getattr(config, "WAKE_THRESHOLD", 0.3)
 HITS_NEEDED = 1       # how many 80 ms chunks in a row must sound like the wake word
 JUST_HEARD = 15       # chunks (1.2 seconds) that are kept: long enough for "Hey Nova"
@@ -106,17 +122,30 @@ def _done_sound():
 # Anything else ("I'm not sure", "yes, but wait", a misheard word) leaves the game open.
 # Written without accents, because language.plain() removes them.
 YES_WORDS = set("yes yeah yep yup sure confirm close "
-                "da sigur sigura inchide confirm "
-                "oui ouais sur ferme".split())
+                "da sigur sigura siguranta inchide confirm confirma desigur bineinteles exact evident absolut categoric "
+                "oui ouais sur ferme certain certaine confirme absolument exactement evidemment affirmatif carrement".split())
 OK_WORDS = set("i m am it the game please do ok okay now go ahead just that and nova thank you thanks "
-               "te rog jocul l il o acum sunt bine ca multumesc "
-               "le la jeu s te plait vas y je suis bien merci".split())
+               "te rog jocul l il o acum sunt bine ca multumesc cu chiar hai poti sa inchizi va "
+               "le la jeu s te plait vas y je suis bien merci vous tu peux fermer".split())
+# These mean yes too, but one of their words could also be in a no, like "vreau să mai joc" and "oui, mais attends"
+YES_PHRASES = {"da vreau", "da vreau sa l inchizi",
+               "oui je veux", "mais oui", "mais bien sur", "bien sur que oui", "tout a fait", "oui tout a fait"}
+# These can be next to a yes. "Stop it" alone is no yes, because it can also mean: don't do it
+_WITH_YES = re.compile(r"\b(e in regula|j en|c est)\b|\b(stop|opreste|arrete) (it|l|le|jocul|the game|le jeu|qwen|coding mode|modul coding|le mode code)$")
+# These only look like a yes. "Sûr" (sure) without its accent is "sur" (on): "je suis sur le jeu".
+# "Ferme-la" and "închide-te" are for Nova, not for the game
+_NO_YES = re.compile(r"\bsur (le|la|les|l|un|une|ce|cet|cette|mon|ma|mes)\b|\bferme la\b|\binchide te\b(?! rog)")
 
 
 def is_yes(reply, game=""):
     """True only for a clear yes, in English, Romanian or French."""
-    said = set(language.plain(reply).split())
-    if "?" in reply or not said <= YES_WORDS | OK_WORDS | set(language.plain(game).split()):
+    plain = language.plain(reply)
+    if "?" in reply or _NO_YES.search(plain):
+        return False
+    if plain in YES_PHRASES:
+        return True
+    said = set(_WITH_YES.sub("", plain).split())
+    if not said <= YES_WORDS | OK_WORDS | set(language.plain(game).split()):
         return False
     return bool(said & YES_WORDS) or {"do", "it"} <= said
 
@@ -203,8 +232,18 @@ brain.interrupted = mouth.STOP.is_set
 
 STOP_WORDS = {"stop", "be quiet", "quiet", "shut up", "never mind", "nevermind", "cancel",
               "that's enough", "enough",
-              "taci", "gata", "ajunge", "las-o baltă", "lasă", "oprește-te", "tais-toi", "arrête", "arrête-toi", "ça suffit"}
+              "taci", "taci din gură", "gata", "ajunge", "destul", "e destul", "liniște", "oprește", "oprește-te",
+              "încetează", "termină", "stai", "las-o baltă", "las-o", "lasă", "lasă asta", "renunță", "anulează",
+              "nu contează", "nu mai contează", "nimic",
+              "tais-toi", "ferme-la", "silence", "chut", "arrête", "arrête-toi", "arrête de parler", "stoppe", "ça suffit", "assez",
+              "c'est bon", "laisse", "laisse tomber", "oublie", "oublie ça", "annule", "peu importe", "rien", "non rien"}
 STOP_WORDS = {language.plain(words) for words in STOP_WORDS}      # Whisper doesn't always write the accents
+
+
+def is_stop(heard):
+    """Did you only say "stop", also like "Gata, ajunge" or "Arrête, s'il te plaît"?"""
+    parts = {language.command(part) for part in re.split(r"[,.!]+", heard)} - {""}
+    return language.command(heard) in STOP_WORDS or bool(parts) and parts <= STOP_WORDS
 
 
 def _think_and_talk(heard):
@@ -222,8 +261,7 @@ def _think_and_talk(heard):
             if first:
                 print(f"(first sentence ready after {time.time() - started:.1f}s)")
                 first = False
-            tray.set_state("talking")
-            speak(sentence, ears.last_language)
+            speak(sentence, ears.last_language)      # blue only for this: the model may still be thinking
 
     class _Interrupted(Exception):
         pass
@@ -231,7 +269,8 @@ def _think_and_talk(heard):
     def say(sentence):
         if mouth.STOP.is_set():      # you interrupted - stop reading the answer
             raise _Interrupted
-        sentences.put(sentence)
+        if sentence:                 # "" only asks if you interrupted, while there is nothing to say
+            sentences.put(sentence)
 
     t = threading.Thread(target=speaker, daemon=True)
     t.start()
@@ -286,14 +325,15 @@ def handle_command(stream, just_heard=None):
             return
         print("You:", heard)
         _in_background(mouth.prepare, ears.last_language)
-        if language.plain(heard) in STOP_WORDS:    # "stop" = just go quiet
+        if is_stop(heard):                         # "stop" = just go quiet
             _done_sound()
             return
         with _InterruptWatcher(stream):
             asked = time.time()
             answer, already_spoken = _think_and_talk(heard)
             print(f"(model answered after {time.time() - asked:.1f}s)")
-            print(f"{config.ASSISTANT_NAME}:", answer)
+            print(f"{config.ASSISTANT_NAME}:", f"(about your screen or what you copied: {len(answer)} characters, "
+                  "not written down)" if brain.was_private else answer)
             if not already_spoken:               # actions: say the result now
                 print(f"(end of speech to action: {time.time() - ears.speech_ended:.1f}s, "
                       f"{'instant' if brain.was_instant else 'model'})")
@@ -396,6 +436,7 @@ def run_forever():
             tray.set_state("waiting")
             last_device = None
             time.sleep(2)
+            hotkey.pressed.clear()       # or Nova starts listening by itself when the microphone is back
 
 
 # Load Whisper now (graphics card if it works, otherwise CPU),
@@ -412,6 +453,8 @@ else:
     ears.load_best()
 
 # Write every microphone Windows reports into the log (helps when choosing INPUT_DEVICE)
+with gaming.lock:             # not while Nova says a missed reminder
+    ears.restart_audio()      # loading took a while: maybe a headset was connected since then
 print("Microphones found:")
 _seen = set()
 for _d in sd.query_devices():

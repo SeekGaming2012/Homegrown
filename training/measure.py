@@ -14,12 +14,13 @@ import numpy as np
 from audio import DATA, HERE, RATE, load, recordings
 
 sys.path.insert(0, os.path.dirname(HERE))
+import config  # noqa: E402
 from wake_tune import wake_ups  # noqa: E402
 from wakescore import FRAME, Scorer  # noqa: E402
 
 THRESHOLDS = (0.2, 0.3, 0.4, 0.5)
 NEW = os.path.join(DATA, "hey_nova_new.onnx")
-CURRENT = os.path.join(os.path.dirname(HERE), "wakewords", "hey_nova.onnx")
+CURRENT = os.path.join(os.path.dirname(HERE), config.WAKE_WORD)
 CHECK = os.path.join(DATA, "validation_set_features.npy")   # 11 hours of speech, music and noise
 
 

@@ -66,6 +66,7 @@ def _load_wake():
           _terminate=lambda: None, _initialize=lambda: None)
     _fake("openwakeword", utils=mock.Mock())
     _fake("openwakeword.model", Model=mock.Mock())
+    _fake("onnxruntime", disable_telemetry_events=mock.Mock())
     _fake("faster_whisper", WhisperModel=mock.MagicMock())
     _fake("faster_whisper.vad", get_speech_timestamps=mock.Mock(return_value=[]), collect_chunks=mock.Mock(),
           get_vad_model=lambda: hears_speech)
@@ -74,6 +75,7 @@ def _load_wake():
     _fake("tray", set_state=mock.Mock(), start=mock.Mock(), refresh_menu=mock.Mock())
     _fake("hotkey", pressed=threading.Event(), start=mock.Mock())
     sys.modules["sounddevice"].stop = lambda: None
+    sys.modules["sounddevice"]._initialize = mock.Mock()
     sys.modules["faster_whisper"].download_model = mock.Mock(side_effect=OSError)      # nothing downloaded yet
     sys.modules.pop("ears", None)        # or it keeps the fakes from an earlier test file
 
@@ -84,6 +86,7 @@ def _load_wake():
             spec.loader.exec_module(module)
         except KeyboardInterrupt:
             pass
+    module.looked_for_devices = sys.modules["sounddevice"]._initialize.call_count
     return module
 
 
@@ -313,6 +316,29 @@ class Bug2OneErrorStopsNova(NovaTest):
         self.nova_hears(PortAudioError("headset off"))
         self.assertEqual(self.states[-1], "waiting")
 
+    def test_a_click_without_a_microphone_does_nothing_later(self):
+        """F9 or a click on the dot while the headset is off: that can be hours before it's back."""
+        self.addCleanup(wake.hotkey.pressed.clear)
+        tries, listened = [], []
+
+        def microphone(**kwargs):
+            tries.append(1)
+            if len(tries) < 3:
+                wake.hotkey.pressed.set()
+                raise PortAudioError("headset off")
+            return FakeStream()
+
+        def predict(pcm):                             # nobody says "Hey Nova"
+            if len(tries) == 3 and listened.append(wake.hotkey.pressed.is_set()) is None and len(listened) > 2:
+                raise KeyboardInterrupt
+            return {"hey_nova": 0.0}
+
+        with mock.patch.object(wake.sd, "InputStream", microphone), \
+                mock.patch.object(wake.detector, "predict", predict), \
+                mock.patch.object(wake, "handle_command") as command:
+            self.nova_hears()
+        command.assert_not_called()
+
     def test_ctrl_c_during_a_command_still_quits(self):
         self.replies = [KeyboardInterrupt(), "What time is it?"]
         with self.assertRaises(KeyboardInterrupt):
@@ -483,7 +509,7 @@ class SavedFiles(NovaTest):
 
     def test_model_can_look_up_the_date(self):
         day = mock.Mock(wraps=actions.datetime.date, today=lambda: actions.datetime.datetime(2026, 12, 29).date())
-        with mock.patch.object(brain.datetime, "date", day), mock.patch.object(requests, "post") as post:
+        with mock.patch.object(brain.datetime, "date", day), mock.patch.object(brain.requests, "post") as post:
             brain.history.append({"role": "user", "content": "[English] Remind me on Friday"})
             list(brain._ask_model(extra="Game notes"))
         first, extra, question = post.call_args.kwargs["json"]["messages"]
@@ -547,11 +573,11 @@ class AuditFixes(NovaTest):
             for name in ("Phasmophobia.exe", "UnityCrashHandler64.exe"):
                 open(os.path.join(folder, name), "w").close()
             self.assertEqual(actions._game_exe_names(folder), {"phasmophobia.exe"})
-            with mock.patch.object(actions, "_running_exes", return_value={"unitycrashhandler64.exe"}):
+            with mock.patch.object(actions, "_running_programs", return_value=[("unitycrashhandler64.exe", 1)]):
                 self.assertEqual(actions._close_programs_in(folder), "That game isn't running.")
-            with mock.patch.object(actions, "_running_exes", return_value={"phasmophobia.exe"}):
+            with mock.patch.object(actions, "_running_programs", return_value=[("phasmophobia.exe", 1)]):
                 self.assertEqual(actions._close_programs_in(folder), "I couldn't close the game.")
-            with mock.patch.object(actions, "_running_exes", side_effect=[{"phasmophobia.exe"}, set()]):
+            with mock.patch.object(actions, "_running_programs", side_effect=[[("phasmophobia.exe", 1)], [], []]):
                 self.assertEqual(actions._close_programs_in(folder), "Game closed.")
 
     def test_screen_and_clipboard_problems_in_your_language(self):
@@ -590,7 +616,7 @@ class AuditFixes(NovaTest):
 
         with tempfile.TemporaryDirectory() as folder, \
                 mock.patch.dict(actions._folder_cache, clear=True), mock.patch.dict(actions._exe_cache, clear=True), \
-                mock.patch.object(actions, "_running_exes", return_value={"fc27.exe"}), \
+                mock.patch.object(actions, "_running_programs", return_value=[("fc27.exe", 1)]), \
                 mock.patch.object(actions, "_steam_game_folder", return_value=None) as find:
             self.assertIsNone(actions.running_game(["fc_27"]))      # not installed
             find.return_value = folder
@@ -701,7 +727,7 @@ class AuditFixes(NovaTest):
 
     def test_interrupt_a_model_that_hangs(self):
         """Nova only reacted when the model answered, or after 2 minutes."""
-        hangs, before = threading.Event(), list(brain.history)
+        hangs = threading.Event()
         self.addCleanup(hangs.set)
         half = [dumps({"message": {"content": '{"action": "none", "reply": "One. Tw'}})]
 
@@ -711,16 +737,44 @@ class AuditFixes(NovaTest):
 
         response = mock.MagicMock(iter_lines=lines)
         response.__enter__.return_value = response
-        for name, post, said in (("before the answer", lambda url, **kwargs: hangs.wait(10), []),
-                                 ("halfway", lambda url, **kwargs: response, ["One."])):
+        for name, post, said, kept in (("halfway", lambda url, **kwargs: response, ["One."], 2),
+                                       ("before the answer", lambda url, **kwargs: hangs.wait(10), [], 0)):
             with self.subTest(name), mock.patch.object(requests, "post", post), mock.patch.object(wake, "_warm_up"):
                 self.said.clear()
+                before = list(brain.history)
                 interrupt = threading.Timer(0.3, wake.mouth.STOP.set)
                 interrupt.start()
                 started = actions.time.monotonic()
                 self.nova_hears("Tell a story", "stop")
                 self.assertLess(actions.time.monotonic() - started, 3)
-                self.assertEqual((self.said, brain.history), (said, before))
+                self.assertEqual((self.said, brain.history[:len(before)]), (said, before))
+                self.assertEqual(len(brain.history) - len(before), kept)     # "explain that again" must make sense
+
+    def test_interrupted_question_does_not_load_the_big_model_later(self):
+        """You interrupt while the 12B loads, and turn gaming mode on: it must be gone after that."""
+        import gaming
+        asked, loaded, order = threading.Event(), threading.Event(), []
+
+        def post(url, json=None, stream=False, **kwargs):
+            if stream:
+                asked.set()
+                loaded.wait(5)
+            order.append((json["model"], json.get("keep_alive") != 0))
+            return mock.MagicMock()
+
+        def interrupt():
+            asked.wait(5)
+            wake.mouth.STOP.set()
+
+        self.addCleanup(setattr, gaming, "on", False)
+        big, small = wake.config.MODEL_NAME, wake.config.GAMING_MODEL
+        with mock.patch.object(requests, "post", post), mock.patch.object(gaming, "_switch_whisper"), \
+                mock.patch.object(gaming, "_open_app"):
+            threading.Thread(target=interrupt).start()
+            self.assertEqual(wake._think_and_talk("Tell a story"), ("(interrupted)", True))
+            threading.Timer(0.3, loaded.set).start()
+            gaming.switch_on()
+        self.assertEqual(order, [(big, True), (small, True), (big, False)])
 
     def test_game_notes_only_for_that_game(self):
         import gamehelp
@@ -990,6 +1044,10 @@ class AuditFixes(NovaTest):
             mics, speakers, name = wake.ears._look_at_devices()
         self.assertEqual(bool(name), speakers > 0, (mics, speakers, name))
         self.assertEqual(ctypes.sizeof(wake.ears._WAVEOUTCAPS), 84)      # what Windows expects
+
+    def test_looks_for_devices_after_loading(self):
+        """A headset can connect while Nova starts, and loading Whisper takes a while."""
+        self.assertEqual(wake.looked_for_devices, 1)
 
     def test_restarting_the_sound(self):
         steps = mock.Mock()                      # stop first: that closes the last sound while it still exists

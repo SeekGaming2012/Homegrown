@@ -2,6 +2,7 @@
 
 Test it on its own:  python mouth.py
 """
+import contextlib
 import glob
 import io
 import os
@@ -14,6 +15,7 @@ import numpy as np
 
 from piper import PiperVoice
 
+import aloud
 import config
 import sounds
 import timing
@@ -114,8 +116,16 @@ def saying_wake_word():
     return _saying > 0 or time.monotonic() < _echo_until
 
 
+talking = contextlib.nullcontext      # tray.py replaces it: it makes the icon blue as long as Nova talks
+
+
 def speak(text, lang="en"):
     """Say text out loud. Returns False if it was interrupted."""
+    with talking():
+        return _speak(text, lang)
+
+
+def _speak(text, lang):
     global _saying, _echo_until
     if not has_wake_word(text):
         return _say(text, lang)
@@ -146,7 +156,7 @@ def _say(text, lang):
     timing.done("thinking")
     sound = io.BytesIO()
     with _making_speech, wave.open(sound, "wb") as wav_file:
-        _voice_for(lang).synthesize_wav(text, wav_file)
+        _voice_for(lang).synthesize_wav(aloud.for_voice(text, lang), wav_file)
     sound.seek(0)
     with wave.open(sound, "rb") as w:
         rate = w.getframerate()

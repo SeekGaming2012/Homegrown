@@ -331,7 +331,8 @@ _HALLUCINATIONS = {"thanks for watching", "thank you for watching", "thank you",
                    "you", "bye", "subtitles by the amara.org community",
                    # French and Romanian versions of the same thing
                    "merci d'avoir regardé cette vidéo", "merci d'avoir regardé", "merci",
-                   "sous-titrage st' 501", "sous-titres réalisés par la communauté d'amara.org",
+                   "sous-titrage st' 501", "sous-titrage société radio-canada",
+                   "sous-titres réalisés par la communauté d'amara.org",
                    "mulțumesc pentru vizionare", "vă mulțumesc pentru vizionare",
                    "abonează-te", "nu uitați să vă abonați"}
 

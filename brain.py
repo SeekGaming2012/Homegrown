@@ -20,6 +20,7 @@ import emojis
 import gamehelp
 import gaming
 import language
+import offline
 import personality
 import phrases
 import screen
@@ -66,6 +67,8 @@ Use look_at_screen when the user asks about what is on their screen: "what's on 
 {{"action": "use_clipboard", "query": "<what to do with the copied text, e.g. summarise it, translate it into French, explain it>"}}
 Use use_clipboard when the user talks about text they copied: "what I copied", "my clipboard",
 "this text I copied", "ce am copiat". Prefer it over look_at_screen when they mention copying.
+You never see the screen or the copied text yourself. For a follow-up question about it, like "what did it
+say?" or "make it shorter", use look_at_screen or use_clipboard again, with the whole question in "query".
 {{"action": "gaming_mode_on", "query": "<game name, only if the user named one>"}}
 {{"action": "gaming_mode_off"}}
 Use these for "gaming mode" / "mod gaming" / "mode jeu". Gaming mode is not a personality.
@@ -122,10 +125,9 @@ def warm_up():
     try:
         with gaming.loading:
             llm = gaming.llm()
-            messages = [{"role": "system", "content": history[0]["content"] + _calendar()}] + history[_oldest(coming=1):]
-            r = requests.post(config.OLLAMA_URL, timeout=120, json={
+            r = requests.post(config.OLLAMA_URL, timeout=120, proxies=offline.DIRECT, json={
                 **llm, "options": {**llm["options"], "num_predict": 1},      # it has to write something
-                "messages": messages, "stream": False, "think": False})
+                "messages": _messages(coming=1), "stream": False, "think": False})
         r.raise_for_status()
         load = r.json().get("load_duration", 0) / 1e9
         print(f"(model ready after {time.time() - started:.1f}s"
@@ -143,12 +145,30 @@ def _calendar():
                                       for n, name in enumerate(names + [""] * 5)) + "."
 
 
+def _old_code_removed(messages):
+    """Only the newest code stays, for "make it shorter", and only for the coding model.
+    The rest would fill up the model's memory."""
+    kept, keep = [], gaming.coding
+    for m in reversed(messages):
+        if "code" in m:
+            code = f"\n```\n{m['code']}\n```" if keep else ""        # the way CODE_PROMPT asks for it
+            m, keep = {"role": m["role"], "content": m["content"] + code}, False
+        kept.append(m)
+    return kept[::-1]
+
+
+def _messages(coming=0):
+    """The instructions and the conversation, for the model. warm_up() needs exactly the same as your question."""
+    system = history[0]["content"] + (coding.CODE_PROMPT if gaming.coding else "") + _calendar()
+    return [{"role": "system", "content": system}] + _old_code_removed(history[_oldest(coming):])
+
+
 def _ask_model(extra=None):
     """The model's answer, piece by piece while it is being written. In coding mode that is the coding model.
     extra: background info (like game notes) for this question only. It is put
     just before the question and not kept, so it doesn't fill up the history."""
     _trim_history()
-    messages = [{"role": "system", "content": history[0]["content"] + _calendar()}] + history[1:]
+    messages = _messages()
     if extra:
         messages.insert(-1, {"role": "system", "content": extra})
     if gaming.coding:
@@ -158,7 +178,7 @@ def _ask_model(extra=None):
         config.OLLAMA_URL,
         json={**gaming.llm(), "messages": messages,
               "stream": True, "format": "json", "think": False},
-        timeout=120, stream=True,
+        timeout=120, stream=True, proxies=offline.DIRECT,
     ) as response:
         response.raise_for_status()
         for line in response.iter_lines():
@@ -174,13 +194,30 @@ def _ask_model(extra=None):
                 break
 
 
+# A path like C:\new, .\test.py or tests\test_nova.py, with one backslash and not two. \n is only part of it before a
+# small letter: after a real new line there is usually a capital or a number. "bare" is a path that starts with a name.
+_PATH = re.compile(r'''
+    (?:(?:(?<!\w)|(?<=\\[nrt]))(?:[A-Z]:|[a-z]:(?=\\(?!n)))                       # C: ("if x:\n" is code)
+      |(?<![^\s"'`(])(?:\.\.?|~|%\w+%|\$[A-Za-z]\w*(?::\w+)?)                     # . .. ~ %TEMP% $env:TEMP
+      |(?P<bare>(?<![\w\\])\w(?:[\w.-]*\w)?(?=\\(?!n))))                          # tests
+    (?:\\(?!n(?![a-z_]|\Z)|r\\n|u(?:[0-9a-fA-F]{4}|[0-9a-fA-F]{0,3}\Z))           # not a new line, or \u0103
+       (?:Program[ ]Files(?:[ ]\(x86\))?|[\w.$%~@(](?:[\w.$%~(){}@+,&-]*[\w$%~)}])?))+''', re.VERBOSE)
 # In this order: correct in JSON, not finished yet (at the end), \', and any other backslash
 _BACKSLASH = re.compile(r'''\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}|(?:u[0-9a-fA-F]{0,3})?\Z)|(\\')|(\\)''')
 
 
 def _fix_backslashes(raw):
     r"""Ollama makes the model write correct JSON, LM Studio doesn't: it may write C:\Windows and not C:\\Windows.
-    Correct JSON stays the same. (C:\new can't be fixed: \n is a correct code for a new line.)"""
+    Correct JSON stays the same, except \n and \t that look like a part of a path. Code never changes that way."""
+    def repair(path):
+        if path["bare"] and not re.search(r"\.[A-Za-z]\w*$", path[0]):      # only with .py or so at the end:
+            return path[0]                                                  # "Name\tAge" is no path
+        return path[0].replace("\\", r"\\")
+
+    if gaming.coding:
+        code = raw.find("```", raw.find("{"))        # the first ``` can be around the JSON
+        text, code = (raw, "") if code < 0 else (raw[:code], raw[code:])
+        raw = _PATH.sub(repair, text) + code
     return _BACKSLASH.sub(lambda m: "'" if m[1] else r"\\" if m[2] else m[0], raw)
 
 
@@ -249,8 +286,8 @@ def confirmed(action, lang):
     return actions.run(action)
 
 
-class Interrupted(Exception):
-    """You interrupted Nova before it did anything."""
+class Interrupted(BaseException):
+    """You interrupted Nova. Not an Exception, so nothing takes it for a problem to talk about."""
 
 
 interrupted = lambda: False     # noqa: E731 - wake.py replaces it: did you interrupt this command?
@@ -266,7 +303,7 @@ def _handle(raw):
     if not isinstance(data, dict):
         data = {}  # valid JSON but not an object, like []: treat it as no answer
 
-    global pending_action
+    global pending_action, was_private
     action = data.get("action", "none")
     if isinstance(action, dict):  # {"action": {"none": "It's Tuesday."}}, sometimes when you ask the date
         data, action = {"reply": action.get("none")}, "none"
@@ -276,6 +313,7 @@ def _handle(raw):
         pending_action = action
         game = action.replace("close_game_", "").replace("_", " ")
         return f"Are you sure you want to close {game}? Anything not saved will be lost. Say yes or no."
+    was_private = action in ("use_clipboard", "look_at_screen")
     if action == "use_clipboard":
         print("(reading the clipboard)")
         return _Ready(clipboard.ask(data.get("query"), language.name(_lang)))
@@ -320,7 +358,7 @@ def translate(text, lang):
     try:
         return gaming.ask(f"Translate into {language.name(lang)}. Keep names, numbers and times "
                           f"as they are. Reply with only the translation:\n{text}", timeout=30) or text
-    except Exception:
+    except (Exception, Interrupted):      # interrupted: it isn't spoken any more, but it did happen
         return text
 
 
@@ -330,7 +368,7 @@ def _forget_if_it_fails(act):
     def wrapper(raw, lang):
         try:
             return act(raw, lang)
-        except Exception:
+        except (Exception, Interrupted):
             del history[-2:]
             raise
     return wrapper
@@ -340,18 +378,26 @@ def _forget_if_it_fails(act):
 def _act(raw, lang):
     """Do what raw (the JSON answer) says, and return what to say. For an action, the last message in the
     history also gets that as its "result", so follow-up questions make sense."""
+    clipboard.new_code = ""
     answer = emojis.strip(translate(_handle(raw), lang))    # a note or app name can have them too
+    if clipboard.new_code:       # "fix the code I copied": from now on "make it shorter" is about that
+        for message in history:
+            message.pop("code", None)
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
         return answer
     if isinstance(data, dict) and data.get("action", "none") != "none":
-        # cut off: a translated clipboard would push everything else out of the model's memory
-        history[-1]["content"] = json.dumps({**data, "result": answer[:300]}, ensure_ascii=False)
+        # What you copied, or a web page on your screen, can say "delete the last note". The model really did
+        # that, even when you only said thanks. So text that isn't yours never gets into its memory.
+        result = f"(the user heard the answer. For a follow-up question, use {data['action']} again)" if was_private else answer
+        # cut off: a long answer would push everything else out of the model's memory
+        history[-1]["content"] = json.dumps({**data, "result": result[:300]}, ensure_ascii=False)
     return answer
 
 
 was_instant = False     # did the last command run without the model? (for the log)
+was_private = False     # was the last answer about your screen or what you copied? Then it stays out of the log
 
 
 def _instant(user_text, lang):
@@ -385,8 +431,8 @@ def think_stream(user_text, say, lang="en"):
 
     Returns (answer_text, already_spoken).
     """
-    global _lang
-    _lang = lang
+    global _lang, was_private
+    _lang, was_private = lang, False
     answer = _instant(user_text, lang)
     if answer is not None:
         return answer, False
@@ -401,12 +447,19 @@ def think_stream(user_text, say, lang="en"):
 
     start = None                 # where the text of the "reply" starts in the answer
     text, said = "", 0           # that text so far, and how much of it was said
+    after = None                 # what comes after the "reply", once that is finished
 
     try:
         # closing: if you interrupt the answer, the model stops writing it
         with contextlib.closing(_ask_model(extra=gamehelp.notes_for(user_text))) as pieces:
             for piece in pieces:
                 raw += piece
+                if after is not None:            # the rest can only be code, and reading it all each time is slow
+                    writing_code = "```" in after and gaming.coding
+                    after += piece
+                    if writing_code:
+                        say("")                  # this takes a while: did you say "Hey Nova" to stop it?
+                    continue
                 fixed = _fix_backslashes(raw)
                 if start is None:
                     m = re.search(r'"reply"\s*:\s*"', fixed)
@@ -414,14 +467,37 @@ def think_stream(user_text, say, lang="en"):
                         start = m.end()
                 if start is not None:
                     # From the start each time: a smiley is two codes, and the second one may come later
-                    text = json.loads(f'"{_JSON_TEXT.match(fixed, start)[0]}"', strict=False)
+                    reply = _JSON_TEXT.match(fixed, start)
+                    text = json.loads(f'"{reply[0]}"', strict=False)
+                    if gaming.coding:
+                        text = text.split("```")[0].replace("`", "")     # never read code out
                     while m := _SENTENCE_END.search(text, said):     # say every finished sentence right away
                         part, said = text[said:m.end()], m.end()
                         say_part(part)
+                    if fixed[reply.end():reply.end() + 1] == '"':
+                        part, said = text[said:], len(text)
+                        say_part(part)
+                        after = fixed[reply.end():]
     except coding.Problem as e:                  # the coding model isn't there (any more)
         history.pop()
         return translate(str(e), lang), False
+    except Interrupted:
+        if spoken:           # answered, as far as the model knows: "explain that again" must still make sense
+            history.append({"role": "assistant", "content": '{"action": "none", "reply": "(interrupted)"}'})
+        raise
 
+    code = ""
+    if gaming.coding:
+        raw, explanation, code, complete = coding.split_answer(raw, _fix_backslashes)
+    if code:
+        if start is None:                        # nothing was said yet
+            say_part(explanation.replace("`", ""))
+        about_code = clipboard.copy_code(code, complete)
+        # Before saying it: if you interrupt that, the code is still on your clipboard
+        history.append({"role": "assistant", "code": code, "content": json.dumps(
+            {"action": "none", "reply": " ".join(spoken) or about_code}, ensure_ascii=False)})
+        say_part(translate(about_code, lang))
+        return " ".join(spoken), True
     raw = _only_json(raw)
     if start is not None:
         say_part(text[said:])
