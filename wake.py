@@ -4,8 +4,10 @@ Say "Hey Jarvis" -> it beeps -> say your command -> it answers.
 Test it:          python wake.py
 Run it hidden:    pythonw wake.py   (no terminal window)
 """
+import io
 import os
 import sys
+import threading
 import time
 import traceback
 
@@ -25,14 +27,40 @@ def _open_log(name="homegrown.log", old="homegrown.old.log"):
     return open(name, "a", buffering=1, encoding="utf-8")
 
 
+class _Log(io.TextIOBase):
+    """The log file. Nova can run for weeks, so also look if it's full while Nova is running."""
+
+    def __init__(self):
+        self._lock = threading.RLock()       # more threads write at the same time
+        self._file = _open_log()
+        self._look_at = MAX_LOG
+
+    def write(self, text):
+        with self._lock:
+            self._file.write(text)
+            if text.endswith("\n") and self._file.buffer.tell() > self._look_at:
+                self._file.close()           # or Windows doesn't let it become the old one
+                self._file = _open_log()
+                # Still the full one, because another program has it open? Then try again a bit later.
+                self._look_at = max(MAX_LOG, self._file.buffer.tell() + MAX_LOG // 10)
+        return len(text)
+
+    def flush(self):
+        with self._lock:
+            self._file.flush()
+
+    def close(self):
+        super().close()
+        self._file.close()
+
+
 # With pythonw there is no terminal, so write messages and errors to a log file instead
 if sys.stdout is None or sys.stderr is None:
-    sys.stdout = sys.stderr = _open_log()
+    sys.stdout = sys.stderr = _Log()
 
 # Only allow ONE copy of Jarvis to run (double-clicking the shortcut twice used to start two)
 import ctypes
 import queue
-import threading
 _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "HomegrownJarvisSingleInstance")
 if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
     print("Jarvis is already running - not starting a second copy.")
