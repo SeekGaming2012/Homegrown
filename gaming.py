@@ -13,6 +13,7 @@ import actions
 import config
 import emojis
 import language
+import offline
 
 on = False
 coding = False                 # coding mode (coding.py): then no AI model may be loaded here
@@ -41,7 +42,8 @@ def llm():
 
 
 def _ollama(path, timeout=120, **body):
-    r = requests.post(config.OLLAMA_URL.replace("/api/chat", path), json=body, timeout=timeout)
+    r = requests.post(config.OLLAMA_URL.replace("/api/chat", path), json=body, timeout=timeout,
+                      proxies=offline.DIRECT)
     r.raise_for_status()
     return r.json()
 

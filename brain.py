@@ -20,6 +20,7 @@ import emojis
 import gamehelp
 import gaming
 import language
+import offline
 import personality
 import phrases
 import screen
@@ -110,7 +111,7 @@ def warm_up():
     try:
         with gaming.loading:
             r = requests.post(config.OLLAMA_URL.replace("/api/chat", "/api/generate"),
-                              json={**gaming.llm(), "think": False}, timeout=120)
+                              json={**gaming.llm(), "think": False}, timeout=120, proxies=offline.DIRECT)
         load = r.json().get("load_duration", 0) / 1e9
         print(f"(model ready after {time.time() - started:.1f}s"
               + (f", had to load it: {load:.1f}s)" if load > 0.5 else ")"))
@@ -142,7 +143,7 @@ def _ask_model(extra=None):
         config.OLLAMA_URL,
         json={**gaming.llm(), "messages": messages,
               "stream": True, "format": "json", "think": False},
-        timeout=120, stream=True,
+        timeout=120, stream=True, proxies=offline.DIRECT,
     ) as response:
         response.raise_for_status()
         for line in response.iter_lines():
