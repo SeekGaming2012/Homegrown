@@ -33,11 +33,11 @@ def plain(text):
 def setting():
     """ "auto" or a language code like "ro"."""
     try:
-        with open(CHOICE_FILE, encoding="utf-8") as f:
+        with open(CHOICE_FILE, encoding="utf-8-sig") as f:
             value = f.read().strip()
         if value == "auto" or value in LANGUAGES:
             return value
-    except OSError:
+    except (OSError, ValueError):     # ValueError: the file is damaged
         pass
     value = str(getattr(config, "LANGUAGE", "auto"))
     return value if value == "auto" or value in LANGUAGES else "auto"
