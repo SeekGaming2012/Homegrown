@@ -84,13 +84,13 @@ _OPEN = re.compile(r"(open up|open|launch|start|run|deschide|porneste|lanseaza|d
                    r"|ouvre|lance|demarre) (the app |the |aplicatia |programul |jocul |un |l application |l appli |l app "
                    r"|le programme |le logiciel |le jeu |mon |le |la |les |l )?"
                    r"(?P<app>.+?)( app| application| ul)?")
-_BROWSER = {"browser", "my browser", "browserul", "browserul meu", "navigatorul", "navigateur", "navigateur web"}
+_BROWSER = {"browser", "my browser", "browserul", "browserul meu", "broserul", "navigatorul", "navigateur", "navigateur web"}
 _OWN_ACTION = {"steam": "open_steam", "spotify": "open_spotify"}
 
 # ---- Timers and reminders ----
-_TIMER = (r"timer(s|ul|e|ele|uri|urile)?|cronometr(u|ul|e|ele)|temporizato(r|rul|are|arele)"
+_TIMER = (r"(timer|taimer)(s|ul|e|ele|uri|urile)?|cro[nm]ometr(u|ul|e|ele)|temporizato(r|rul|are|arele)"
           r"|minuteurs?|minuteries?|chronometres?|chronos?")
-_REMINDER = r"reminder(s|ul|e|ele|uri|urile)?|memento(ul|uri|urile)?|rappels?"
+_REMINDER = r"reminder(s|ul|e|ele|uri|urile)?|memento(ul|uri|urile)?|mementuri(le)?|rappels?"
 _BOTH = (r"timers? (and|or) (my )?reminders?|cronometre(le)? (si|sau) memento(uri|urile)"
          r"|minuteurs? (et|ou) (mes |les )?rappels?|alarm(s|a|e|ele|es)?")
 _KIND = rf"(?P<kind>{_BOTH}|{_TIMER}|{_REMINDER})"
@@ -238,7 +238,7 @@ _SET = [re.compile(p.replace("LENGTH", _LENGTH)) for p in (
     r"((set|start|make|create|put)( me)? )?((a|the|another) )?(new )?timer (for |of |to )?LENGTH",
     r"(set|start|make|create|put)( me)? ((a|the|another) )?(new )?LENGTH timer",
     r"((pune|seteaza|porneste|fa|da|lanseaza|programeaza|creeaza|vreau|da (i )?drumul la|am nevoie de) )?(un |inca un )?"
-    r"(cronometru|cronometrul|timer|timerul|temporizator|temporizatorul) (nou )?(de |pentru |la |pe )?LENGTH",
+    r"(cro[nm]ometru|cro[nm]ometrul|timer|timerul|taimer|temporizator|temporizatorul) (nou )?(de |pentru |la |pe )?LENGTH",
     r"cronometreaza LENGTH", r"(pune|seteaza) LENGTH (pe|la) (cronometru|timer)",
     r"((mets|regle|lance|demarre|programme|fais|cree|declenche|je (veux|voudrais)) )?((un|une|le|la) )?"
     r"(nouveau |nouvelle )?(minuteur|minuterie|chronometre|chrono|timer) (de |d |pour |sur |a )?LENGTH",

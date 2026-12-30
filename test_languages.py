@@ -25,14 +25,15 @@ def setUpModule():
 # "cancel_alarm timer all" cancels all timers.
 SENTENCES = {
     "play_pause": {
-        "ro": """Pauză | Pune pauză | Pune pe pauză | Dă pauză | Dă-i pauză | Pune muzica pe pauză | Oprește muzica |
-            Oprește melodia | Oprește melodia asta | Oprește cântecul | Oprește piesa |
-            Poți să oprești muzica? | Poți să pui pauză, te rog? | Stop muzica | Pune cântecul pe pauză |
-            Ai putea să oprești muzica? | Oprește muzica, vă rog | Vreau să oprești muzica | Dă play |
-            Pune play | Pune melodia asta pe pauză | Oprește-mi muzica | Hai, pune pauză | Oprește videoclipul |
-            Pune videoclipul pe pauză""",
-        "fr": """Pause | Mets pause | Mets en pause | Mets sur pause | Mets la musique en pause | Arrête la musique |
-            Coupe la musique | Tu peux mettre en pause ? | Peux-tu mettre la musique en pause ? |
+        "ro": """Vreau să opresc muzica | Pot să opresc muzica? | Pauză | Pune pauză | Pune pe pauză | Dă pauză |
+            Dă-i pauză | Pune muzica pe pauză | Oprește muzica | Oprește melodia | Oprește melodia asta |
+            Oprește cântecul | Oprește piesa | Poți să oprești muzica? | Poți să pui pauză, te rog? |
+            Stop muzica | Pune cântecul pe pauză | Ai putea să oprești muzica? | Oprește muzica, vă rog |
+            Vreau să oprești muzica | Dă play | Pune play | Pune melodia asta pe pauză | Oprește-mi muzica |
+            Hai, pune pauză | Oprește videoclipul | Pune videoclipul pe pauză""",
+        "fr": """Je veux arrêter la musique | Je voudrais mettre en pause | Mais en pause | Pause | Mets pause |
+            Mets en pause | Mets sur pause | Mets la musique en pause | Arrête la musique | Coupe la musique |
+            Tu peux mettre en pause ? | Peux-tu mettre la musique en pause ? |
             Est-ce que tu peux arrêter la musique ? | Arrêter la musique | Arrêtez la musique |
             Tu peux couper la musique, s'il te plaît ? | Mets la chanson en pause | Arrête cette chanson |
             Mets la vidéo en pause | Stoppe la musique | Stop la musique | Pourrais-tu arrêter la musique ? |
@@ -78,9 +79,10 @@ SENTENCES = {
             Dă sonorul mai tare | Dă sunetul mai tare | Mărește sunetul | Dă un picuț mai tare |
             Vreau mai tare | Ai putea să dai puțin mai tare? | Muzica mai tare | Dă mai tare muzica |
             Fă-o mai tare""",
-        "fr": """Plus fort | Mets plus fort | Monte le son | Monte le volume | Augmente le volume | Augmente le son |
-            Monte la musique | Mets la musique plus fort | Mets le son plus fort | Un peu plus fort |
-            Monte un peu le son | Monte un petit peu le son | Un petit peu plus fort | Tu peux monter le son ? |
+        "fr": """Mais plus fort | Je veux monter le son | Plus fort | Mets plus fort | Monte le son |
+            Monte le volume | Augmente le volume | Augmente le son | Monte la musique |
+            Mets la musique plus fort | Mets le son plus fort | Un peu plus fort | Monte un peu le son |
+            Monte un petit peu le son | Un petit peu plus fort | Tu peux monter le son ? |
             Tu peux augmenter le volume ? | Peux-tu monter le son ? | Tu peux mettre plus fort ? |
             Est-ce que tu peux mettre un peu plus fort ? | Monter le son | Montez le son |
             Plus fort la musique | Hausse le son | Plus fort, s'il vous plaît | Mets-la plus fort |
@@ -120,8 +122,8 @@ SENTENCES = {
             Il est quelle heure là ? | Quelle est l'heure ? | Quelle heure est il | Est-ce que tu as l'heure ? |
             Sais-tu quelle heure il est ?"""},
     "open_browser": {
-        "ro": """Deschide browserul | Deschide browser-ul | Poți să deschizi browserul? | Deschide-mi browserul |
-            Pornește browserul | Deschide navigatorul | Deschide un browser""",
+        "ro": """Deschide broserul | Deschide browserul | Deschide browser-ul | Poți să deschizi browserul? |
+            Deschide-mi browserul | Pornește browserul | Deschide navigatorul | Deschide un browser""",
         "fr": """Ouvre le navigateur | Ouvre mon navigateur | Tu peux ouvrir le navigateur ? | Lance le navigateur |
             Ouvre-moi le navigateur | Ouvre le navigateur web | Ouvre un navigateur | Démarre le navigateur"""},
     "open_spotify": {
@@ -143,15 +145,18 @@ SENTENCES = {
         "fr": """Lance FC 27 | Ouvre FC 27 | Lance le jeu FC 27 | Tu peux lancer FC 27 ? | Démarre FC 27 |
             Démarre le jeu FC 27"""},
     "set_timer 5": {
-        "ro": """Setează un cronometru de cinci minute | Pune un cronometru de 5 minute | Pune un timer de 5 minute |
-            Pune-mi un timer de 5 minute | Pune timer 5 minute | Poți să pui un cronometru de 5 minute? |
-            Pornește un cronometru de 5 minute | Cronometru 5 minute | Timer 5 minute |
-            Pune cronometrul la 5 minute | Setează timer-ul la 5 minute | Pune un timer pentru 5 minute |
-            Cronometru de cinci minute | Dă drumul la un cronometru de 5 minute |
-            Vreau un cronometru de 5 minute | Pune un cronometru pe 5 minute | Setează-mi un timer de 5 min |
-            Fă un timer de 5 minute | Poți să setezi un timer de 5 minute, te rog? |
-            Pune un temporizator de 5 minute | Cronometrează 5 minute""",
-        "fr": """Mets un minuteur de 5 minutes | Règle un minuteur de cinq minutes | Lance un minuteur de 5 minutes |
+        "ro": """Vreau să setez un timer de 5 minute | Pot să setez un timer de cinci minute |
+            Pune un taimer de 5 minute | Setează un cronometru de cinci minute |
+            Pune un cronometru de 5 minute | Pune un timer de 5 minute | Pune-mi un timer de 5 minute |
+            Pune timer 5 minute | Poți să pui un cronometru de 5 minute? | Pornește un cronometru de 5 minute |
+            Cronometru 5 minute | Timer 5 minute | Pune cronometrul la 5 minute | Setează timer-ul la 5 minute |
+            Pune un timer pentru 5 minute | Cronometru de cinci minute |
+            Dă drumul la un cronometru de 5 minute | Vreau un cronometru de 5 minute |
+            Pune un cronometru pe 5 minute | Setează-mi un timer de 5 min | Fă un timer de 5 minute |
+            Poți să setezi un timer de 5 minute, te rog? | Pune un temporizator de 5 minute |
+            Cronometrează 5 minute""",
+        "fr": """Je voudrais mettre un minuteur de 5 minutes | Mais un minuteur de 5 minutes |
+            Mets un minuteur de 5 minutes | Règle un minuteur de cinq minutes | Lance un minuteur de 5 minutes |
             Tu peux mettre un minuteur de 5 minutes ? | Mets-moi un minuteur de 5 minutes | Minuteur 5 minutes |
             Un minuteur de 5 minutes | Mets un timer de 5 minutes | Peux-tu lancer un minuteur de 5 minutes ? |
             Démarre un minuteur de 5 minutes | Programme un minuteur de 5 minutes |
@@ -240,12 +245,13 @@ SENTENCES = {
             Combien de temps il me reste ? | Quelles alarmes j'ai ? | J'ai une alarme ? |
             Il me reste combien de temps ?"""},
     "cancel_alarm timer": {
-        "ro": """Anulează cronometrul | Oprește cronometrul | Șterge cronometrul | Anulează timer-ul |
-            Anulează timerul | Oprește timer-ul | Poți să anulezi cronometrul? | Poți să oprești timer-ul? |
-            Anulează cronometrul meu | Anulează cronometrul ăsta | Anulează-mi cronometrul |
-            Renunță la cronometru | Oprește cronometrul, te rog | Scoate cronometrul | Închide cronometrul |
-            Anulează acest cronometru""",
-        "fr": """Annule le minuteur | Arrête le minuteur | Supprime le minuteur | Tu peux annuler le minuteur ? |
+        "ro": """Pot să anulez cronometrul | Vreau să anulez cronometrul | Anulează cronometrul |
+            Oprește cronometrul | Șterge cronometrul | Anulează timer-ul | Anulează timerul | Oprește timer-ul |
+            Poți să anulezi cronometrul? | Poți să oprești timer-ul? | Anulează cronometrul meu |
+            Anulează cronometrul ăsta | Anulează-mi cronometrul | Renunță la cronometru |
+            Oprește cronometrul, te rog | Scoate cronometrul | Închide cronometrul | Anulează acest cronometru""",
+        "fr": """Je veux annuler le minuteur | Je voudrais arrêter le minuteur | Annule le minuteur |
+            Arrête le minuteur | Supprime le minuteur | Tu peux annuler le minuteur ? |
             Tu peux arrêter le minuteur ? | Annule mon minuteur | Annule ce minuteur | Annuler le minuteur |
             Enlève le minuteur | Stoppe le minuteur | Annule le timer | Annule la minuterie | Arrête le chrono |
             Annulez le minuteur | Coupe le minuteur"""},
@@ -262,8 +268,8 @@ SENTENCES = {
         "fr": """Annule le rappel | Supprime le rappel | Tu peux supprimer le rappel ? | Annule mon rappel |
             Enlève le rappel | Efface le rappel"""},
     "cancel_alarm reminder all": {
-        "ro": """Șterge toate mementourile | Anulează toate reminderele | Anulează toate memento-urile |
-            Șterge toate reminder-ele""",
+        "ro": """Anulează toate mementurile | Șterge toate mementourile | Anulează toate reminderele |
+            Anulează toate memento-urile | Șterge toate reminder-ele""",
         "fr": """Annule tous mes rappels | Supprime tous les rappels | Efface tous mes rappels"""},
     "cancel_alarm all": {
         "ro": """Anulează toate alarmele | Oprește toate alarmele""",
@@ -280,14 +286,16 @@ SENTENCES = {
             Mets-toi en mode jeu | Allume le mode jeu | Démarre le mode jeu | Tu peux mettre le mode jeu ? |
             Je voudrais le mode jeu | Lance le mode jeu avec FC 27 | Mode jeu activé"""},
     "gaming_mode_off": {
-        "ro": """Oprește modul gaming | Închide modul gaming | Dezactivează modul gaming |
-            Poți să oprești modul gaming? | Ieși din modul gaming | Oprește modul de joc |
-            Poți să dezactivezi modul gaming? | Modul gaming oprit | Vreau să ieși din modul gaming |
-            Scoate modul gaming | Renunță la modul gaming | Modul gaming off | Stinge modul gaming""",
-        "fr": """Arrête le mode jeu | Désactive le mode jeu | Quitte le mode jeu | Tu peux arrêter le mode jeu ? |
-            Tu peux désactiver le mode jeu ? | Coupe le mode jeu | Sors du mode jeu | Désactivez le mode jeu |
-            Éteins le mode jeu | Ferme le mode jeu | Tu peux couper le mode jeu ? | Enlève le mode jeu |
-            Mode jeu désactivé | Peux-tu quitter le mode jeu ? | Fin du mode jeu | Stop le mode jeu"""},
+        "ro": """Vreau să opresc modul gaming | Vreau să ies din modul gaming | Oprește modul gaming |
+            Închide modul gaming | Dezactivează modul gaming | Poți să oprești modul gaming? |
+            Ieși din modul gaming | Oprește modul de joc | Poți să dezactivezi modul gaming? |
+            Modul gaming oprit | Vreau să ieși din modul gaming | Scoate modul gaming |
+            Renunță la modul gaming | Modul gaming off | Stinge modul gaming""",
+        "fr": """Je veux quitter le mode jeu | Arrête le mode jeu | Désactive le mode jeu | Quitte le mode jeu |
+            Tu peux arrêter le mode jeu ? | Tu peux désactiver le mode jeu ? | Coupe le mode jeu |
+            Sors du mode jeu | Désactivez le mode jeu | Éteins le mode jeu | Ferme le mode jeu |
+            Tu peux couper le mode jeu ? | Enlève le mode jeu | Mode jeu désactivé |
+            Peux-tu quitter le mode jeu ? | Fin du mode jeu | Stop le mode jeu"""},
     "coding_mode_on": {
         "ro": """Pornește modul coding | Modul coding | Activează modul coding | Poți să pornești modul coding? |
             Modul programare | Pornește modul de programare | Intră în modul coding | Pornește modul de codare |
@@ -327,13 +335,14 @@ SENTENCES = {
 
 # These are for the model, although they look like a command
 NOT_INSTANT = """
-    Modul coding gata? | Gata modul coding? | Dă tare | Dă încet | Cât mai e? | Ça va ? | Ça va |
-    Mai încet cu asta | Nu opri muzica | Nu anula cronometrul | Nu șterge mementoul | Să nu pornești muzica |
-    Nu da mai tare | Oprește muzica peste zece minute | Dă-mi un sfat | Spune-mi o glumă |
-    Cât e ceasul în Tokyo? | Ce oră e la New York? | La ce oră e meciul? | Deschide ușa | Deschide gura |
-    Pune o melodie de la Queen | Următoarea întrebare | Următoarea zi | Altă întrebare | Schimbă vocea |
-    Schimbă limba | Schimbă subiectul | Spune-mi mai mult | Mai mult | Mai repede | Mai sus | Mai jos |
-    Vorbește mai tare | Vorbește mai încet | De ce e cerul albastru? | Pornește calculatorul |
+    Mais non | Mais pourquoi ? | Mes amis | Pot să intru? | Vreau să mănânc | Je veux manger |
+    Pot să te întreb ceva? | Modul coding gata? | Gata modul coding? | Dă tare | Dă încet | Cât mai e? |
+    Ça va ? | Ça va | Mai încet cu asta | Nu opri muzica | Nu anula cronometrul | Nu șterge mementoul |
+    Să nu pornești muzica | Nu da mai tare | Oprește muzica peste zece minute | Dă-mi un sfat |
+    Spune-mi o glumă | Cât e ceasul în Tokyo? | Ce oră e la New York? | La ce oră e meciul? | Deschide ușa |
+    Deschide gura | Pune o melodie de la Queen | Următoarea întrebare | Următoarea zi | Altă întrebare |
+    Schimbă vocea | Schimbă limba | Schimbă subiectul | Spune-mi mai mult | Mai mult | Mai repede | Mai sus |
+    Mai jos | Vorbește mai tare | Vorbește mai încet | De ce e cerul albastru? | Pornește calculatorul |
     Oprește calculatorul | Oprește jocul | Închide jocul | Închide Discord | Închide tot | Șterge tot |
     Șterge toate notițele | Șterge notița | Șterge fișierul | Anulează abonamentul | Anulează tot |
     Pune un cronometru | Pune un cronometru de 5 minute și unul de 10 minute | Pune un cronometru la ora 5 |

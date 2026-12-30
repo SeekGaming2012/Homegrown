@@ -35,9 +35,10 @@ def plain(text):
 # "Poți să oprești muzica?", "Tu peux arrêter la musique ?". command() makes one sentence of them.
 _POLITE_START = re.compile(
     r"(hey nova|hei nova|he nova|nova|hey|ok|okay|please|now|can you|could you|would you"
-    r"|(te|va) rog( frumos)?( sa)?|(ai|ati) putea( te rog)? sa|(imi |mi )?(poti|puteti)( te rog)?( sa)?|(as )?(vrea|vreau|vrei) sa|hai( sa)?"
+    r"|(te|va) rog( frumos)?( sa)?|(ai|ati) putea( te rog)? sa|(imi |mi )?(poti|puteti)( te rog)?( sa)?|pot sa"
+    r"|(as )?(vrea|vreau|vrei) sa|hai( sa)?"
     r"|s il (te|vous) plait|stp|(est ce que )?(tu peux|tu pourrais|vous pouvez|vous pourriez)"
-    r"|peux tu|pourrais tu|pouvez vous|je (veux|voudrais|aimerais) que tu|j aimerais que tu|euh) ")
+    r"|peux tu|pourrais tu|pouvez vous|je (veux|voudrais)( que tu)?|j aimerais( que tu)?|euh) ")
 _POLITE_END = re.compile(
     r" (please|right now|now|for me|nova|thanks|thank you|(te|va) rog( frumos| mult)?|chiar acum|acum|imediat"
     r"|multumesc( frumos| mult)?|mersi|s il (te|vous) plait|stp|maintenant|tout de suite|merci( beaucoup)?)$")
@@ -45,18 +46,22 @@ _SMALL_WORD = re.compile(r"(imi|mi|me|m|il|i|l|o|le|la) (?=\S)")      # "să-MI 
 
 
 def _verbs():
-    """{another form: the form in a command}, like {"opresti": "opreste", "arreter": "arrete"}."""
+    """{another form: the form in a command}, like {"opresti": "opreste", "arreter": "arrete"}.
+    With "mais", because that sounds the same as "mets"."""
     forms = {form: words.split()[0] for words in """
-        opreste opresti opri opriti, porneste pornesti porni porniti, reporneste repornesti reporni, pune pui puneti,
-        da dai dati, mareste maresti mari, creste cresti, ridica ridici, scade scazi scadea, redu reduci,
-        micsoreaza micsorezi micsora, coboara cobori, deschide deschizi deschideti, inchide inchizi inchideti,
-        lanseaza lansezi lansa, seteaza setezi seta, programeaza programezi programa, taie tai, continua continui,
-        reia reiei relua, treci trece, schimba schimbi, sari sare, spune spui spuneti, zi zici zice, arata arati,
-        citeste citesti citi, listeaza listezi lista, anuleaza anulezi anula anulati, sterge stergi stergeti,
-        scoate scoti, renunta renunti, elimina elimini, activeaza activezi activa activati,
-        dezactiveaza dezactivezi dezactiva dezactivati, intra intri, iesi iasa, stinge stingi, fa faci face,
+        opreste opresti opresc opri opriti, porneste pornesti pornesc porni porniti,
+        reporneste repornesti repornesc reporni, pune pui pun puneti,
+        da dai dau dati, mareste maresti maresc mari, creste cresti cresc, ridica ridici ridic, scade scazi scad scadea,
+        redu reduci reduc, micsoreaza micsorezi micsorez micsora, coboara cobori cobor,
+        deschide deschizi deschid deschideti, inchide inchizi inchid inchideti,
+        lanseaza lansezi lansez lansa, seteaza setezi setez seta, programeaza programezi programez programa, taie tai,
+        continua continui,
+        reia reiei reiau relua, treci trec trece, schimba schimbi schimb, sari sar sare, spune spui spuneti, zi zici zice, arata arati,
+        citeste citesti citi, listeaza listezi lista, anuleaza anulezi anulez anula anulati, sterge stergi sterg stergeti,
+        scoate scoti, renunta renunti, elimina elimini, activeaza activezi activez activa activati,
+        dezactiveaza dezactivezi dezactivez dezactiva dezactivati, intra intri intru, iesi ies iasa, stinge stingi, fa faci face,
         intoarce intorci,
-        mets mettre mettez mettes met, remets remettre remettez remettes remet, ouvre ouvrir ouvrez ouvres,
+        mets mettre mettez mettes met mais mes, remets remettre remettez remettes remet, ouvre ouvrir ouvrez ouvres,
         dis dire dites dises, reprends reprendre reprenez reprennes, reviens revenir revenez reviennes,
         reduis reduire reduisez reduises, eteins eteindre eteignez eteignes, lis lire lisez lises,
         sors sortir sortez sortes, fais faire faites fasses, appuie appuyer appuyez appuies, tais taire taisez
