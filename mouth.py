@@ -14,6 +14,7 @@ import numpy as np
 
 from piper import PiperVoice
 
+import aloud
 import config
 import sounds
 from wakescore import has_wake_word
@@ -135,7 +136,7 @@ def _say(text, lang):
         return False
     sound = io.BytesIO()
     with _making_speech, wave.open(sound, "wb") as wav_file:
-        _voice_for(lang).synthesize_wav(text, wav_file)
+        _voice_for(lang).synthesize_wav(aloud.for_voice(text, lang), wav_file)
     sound.seek(0)
     with wave.open(sound, "rb") as w:
         rate = w.getframerate()
