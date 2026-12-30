@@ -122,7 +122,7 @@ class Switching(GamingTest):
         self.assertEqual(self.say("Gaming mode."), "Gaming mode is on.")
         self.check(on=True)
         self.assertEqual(self.ollama.loaded[SMALL],
-                         {"num_ctx": config.CONTEXT_SIZE, "num_gpu": 0, "num_thread": 4})
+                         {"num_ctx": config.CONTEXT_SIZE, "temperature": 0.3, "num_gpu": 0, "num_thread": 4})
         self.assertEqual(ears._model.kwargs["cpu_threads"], 4)
         self.assertEqual(self.opened, ["Discord"])
         self.assertEqual(self.keys, [])                 # volume None = not touched
@@ -163,7 +163,7 @@ class Switching(GamingTest):
         self.opened.clear()
         self.assertEqual(self.say("Stop gaming mode"), "Gaming mode is off.")
         self.check(on=False)
-        self.assertEqual(self.ollama.loaded[BIG], {"num_ctx": config.CONTEXT_SIZE})
+        self.assertEqual(self.ollama.loaded[BIG], {"num_ctx": config.CONTEXT_SIZE, "temperature": 0.3})
         self.assertEqual(self.opened, [])
         self.say("Gaming mode off")                      # twice is safe
         self.check(on=False)

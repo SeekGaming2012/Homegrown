@@ -407,6 +407,10 @@ def set_reminder(data=None):
 
 
 # ---- List and cancel timers and reminders ----
+MORE_THAN_ONE_ALARM = "There is more than one, so I didn't cancel anything."
+MORE_THAN_ONE_NOTE = "There is more than one, so I didn't delete anything"
+
+
 def _span(seconds):
     """How long, in words: "1 hour 5 minutes". Seconds are only named under 5 minutes."""
     seconds = max(1, round(seconds))
@@ -461,15 +465,22 @@ def list_alarms(data=None):
     return _time_left(found) if found else _no_alarms(data or {})
 
 
-def cancel_alarm(data=None):
-    """Cancel one, or all with data["all"]. If it isn't clear which one, cancel nothing."""
+def cancel_alarm(data=None, ask=None):
+    """Cancel one, or all with data["all"]. If it isn't clear which one, cancel nothing.
+    ask(text or minutes): should Nova ask first? Then nothing is cancelled yet, and you get the question."""
     data = data or {}
     with _alarms_lock:
         found = find_alarms(data)
         if not found:
             return _no_alarms(data)
         if len(found) > 1 and data.get("all") is not True:
-            return ["There is more than one, so I didn't cancel anything."] + _time_left(found)
+            return [MORE_THAN_ONE_ALARM] + _time_left(found)
+        if len(found) > 1 and ask and ask(""):
+            return f"Should I cancel all {len(found)}? Say yes or no."
+        a = found[0]
+        if len(found) == 1 and ask and ask(a["minutes"] if a["kind"] == "timer" else a["text"]):
+            return (f"Should I cancel the timer for {_span(a['minutes'] * 60)}? Say yes or no." if a["kind"] == "timer"
+                    else f"Should I cancel the reminder: {a['text']}? Say yes or no.")
         ids = {a["id"] for a in found}
         _save_list(ALARMS_FILE, [a for a in _load_list(ALARMS_FILE) if a.get("id") not in ids])
         _alarms[:] = [a for a in _alarms if a["id"] not in ids]
@@ -568,14 +579,17 @@ def read_notes():
     return f"You have {len(notes)} notes. {listed}."
 
 
-def delete_notes(query=None, said_all=True):
+def delete_notes(query=None, said_all=True, ask=None):
     """query: "all", "last", or words from the note to delete. If it isn't clear which one, delete nothing.
-    said_all: False if "all" is only what the model made of it, and you didn't say it."""
+    said_all: False if "all" is only what the model made of it, and you didn't say it.
+    ask(note): should Nova ask first? Then nothing is deleted yet, and you get the question."""
     notes = _load_notes()
     if not notes:
         return "You have no notes."
     q = str(query or "").strip(" .").lower() or "last"
     if q in ("all", "everything", "toate", "tout"):
+        if said_all and ask and ask(""):
+            return "Should I delete all your notes? Say yes or no."
         if said_all:
             os.replace(NOTES_FILE, "notes.old.json")     # kept, in case you were misunderstood
             return "All notes deleted."
@@ -587,9 +601,11 @@ def delete_notes(query=None, said_all=True):
         if not found:
             return f"I couldn't find a note about {query}."
         if len(set(found)) > 1:
-            return f"There is more than one, so I didn't delete anything: {', '.join(found)}."
+            return f"{MORE_THAN_ONE_NOTE}: {', '.join(found)}."
         gone = found[0]
         notes.remove(gone)
+    if ask and ask(gone):
+        return f"Should I delete the note: {gone}? Say yes or no."
     _save_list(NOTES_FILE, notes)
     return f"Deleted the note: {gone}."
 
@@ -733,19 +749,21 @@ for _name, _app_id in GAMES.items():
         NEEDS_CONFIRM.add(f"close_game_{_name}")
 
 
-def run(name, minutes=None, query=None, data=None):
-    """Run an action only if it's on the list."""
+def run(name, minutes=None, query=None, data=None, ask=None):
+    """Run an action only if it's on the list. ask: see cancel_alarm and delete_notes."""
     func = ACTIONS.get(name)
     if func is None:
         return None  # unknown action -> do nothing
-    if name in ("set_reminder", "list_alarms", "cancel_alarm"):
+    if name == "cancel_alarm":
+        return func(data, ask)
+    if name in ("set_reminder", "list_alarms"):
         return func(data)
     if name == "set_timer":
         return func(minutes)
     if name == "add_note":
         return func((data or {}).get("text") or query)
     if name == "delete_notes":
-        return func(query, (data or {}).get("all") is not False)
+        return func(query, (data or {}).get("all") is not False, ask)
     if name in ("play_song", "open_app", "play_youtube", "change_voice", "change_personality"):
         return func(query)
     return func()

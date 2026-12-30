@@ -94,30 +94,36 @@ def _done_sound():
 # the reply needs a yes word, and every other word must be a harmless one from OK_WORDS.
 # Anything else ("I'm not sure", "yes, but wait", a misheard word) leaves the game open.
 # Written without accents, because language.plain() removes them.
-YES_WORDS = set("yes yeah yep yup sure confirm close "
-                "da sigur sigura inchide confirm "
-                "oui ouais sur ferme".split())
+YES_WORDS = set("yes yeah yep yup sure confirm da sigur sigura oui ouais sur".split())
+CLOSE_WORDS = set("close inchide ferme".split())                    # also a yes, if Nova asked to close something
+DELETE_WORDS = set("delete sterge stergi supprime".split())         # not "cancel": that can also mean "no, stop"
 OK_WORDS = set("i m am it the game please do ok okay now go ahead just that and nova thank you thanks "
                "te rog jocul l il o acum sunt bine ca multumesc "
                "le la jeu s te plait vas y je suis bien merci".split())
 
 
-def is_yes(reply, game=""):
+def is_yes(reply, game="", verbs=CLOSE_WORDS):
     """True only for a clear yes, in English, Romanian or French."""
     said = set(language.plain(reply).split())
-    if "?" in reply or not said <= YES_WORDS | OK_WORDS | set(language.plain(game).split()):
+    yes = YES_WORDS | verbs
+    if "?" in reply or not said <= yes | OK_WORDS | set(language.plain(game).split()):
         return False
-    return bool(said & YES_WORDS) or {"do", "it"} <= said
+    return bool(said & yes) or {"do", "it"} <= said
 
 
 def confirm_pending(stream):
-    """Listen for yes/no after an "are you sure?" question (closing a game, or stopping a busy Qwen)."""
+    """Listen for yes/no after an "are you sure?" question (closing a game, stopping a busy Qwen, or deleting)."""
     action, brain.pending_action = brain.pending_action, None
     lang = ears.last_language          # of the command: a short "da" is easily heard as another language
     _listening_sound(80)
     reply = listen(stream, wait_for_speech=5, on_recorded=_thinking_sound).lower()
     print("You:", reply or "(nothing)")
-    if is_yes(reply, game=action.replace("close_game_", "").replace("_", " ")):
+    deleting = action in ("delete_notes", "cancel_alarm")
+    if deleting and is_yes(reply, verbs=DELETE_WORDS):
+        result = brain.confirmed(action, lang)
+    elif deleting:
+        result = "Okay, I won't delete anything."
+    elif is_yes(reply, game=action.replace("close_game_", "").replace("_", " ")):
         speak(brain.translate("Closing.", lang), lang)   # instant feedback - closing can take a few seconds
         result = brain.confirmed(action, lang)
     elif action in ("coding_mode_off", "gaming_mode_on"):

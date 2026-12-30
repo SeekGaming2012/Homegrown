@@ -127,6 +127,51 @@ def says_all_notes(text):
                           language.plain(text)))
 
 
+# Notes, timers and reminders are only deleted when you say so. The model sometimes picks a delete action for
+# "forget it" or "how do I delete a file". Not "deleted" or "sters": those tell what happened.
+_DELETE_VERB = (r"cancel|delete|remove|clear|stop|erase|drop|dismiss|anulea?z[ai]|anula|sterge|stergi|opreste|opresti|elimina"
+                r"|annuler?|annulez|supprimer?|supprimez|effacer?|effacez|enlever?|enlevez|retirer?|arreter?")
+_DELETE = re.compile(rf"\b({_DELETE_VERB}|get rid|turn off|take (it |that |this |them )?(off|out)|scoate( l| o| le)?"
+                     r"|(don t|no longer|not) (need|want|remind)|no need|forget( about)? (the|my|that|remind\w*)|renunta"
+                     r"|nu (imi |mi |ne )?mai (am nevoie|vreau|trebuie|aminti|aduce)\w*|uita de"
+                     r"|(plus|pas) besoin|ne me rappelle|laisse tomber (le|la|mon|ma)|oublie (le|la|mon|ma))\b")
+_DONT_DELETE = re.compile(rf"\b(don t|do not|dont|never|not|nu( mi| le| l| o| i| imi)?|ne( me| le| la| les)?|n)( \w+)?"
+                          rf" ({_DELETE_VERB})\b")
+_ABOUT_DELETING = re.compile(r"(how|should|why|did|does|when|what|who|cum|de ce|ai|ar trebui|comment|pourquoi|as tu"
+                             r"|dois je|est ce que je|qui|cine|cand|quand)\b")
+_SAVED_THING = re.compile(rf"\b(notes?|notita|notitele|notite|notitei|nota|notele|remind\w*|aminti\w*|amintesti|aminte"
+                          rf"|rappel\w*|{_KIND.replace('?P<kind>', '')})\b")
+
+
+def delete_wish(text):
+    """What you want with a note, timer or reminder: "yes" (delete it), "no" (don't), or "ask" if it isn't clear."""
+    said = language.plain(re.sub(r"^\W*(no|nu|non)\s*[,.!]", "", text.lower()))      # "No, delete the note"
+    if _DONT_DELETE.search(said):
+        return "no"
+    while _BEFORE.match(said):
+        said = said[_BEFORE.match(said).end():]
+    clear = _DELETE.search(said) and _SAVED_THING.search(said) and not _ABOUT_DELETING.match(said)
+    return "yes" if clear else "ask"
+
+
+_NOT_A_NAME = set("""please that this them last first from about with note list one only just want need could would
+                  anymore more longer done ready already okay thanks asta aceasta acea ultima ultimul prima despre din
+                  mele acum pentru multumesc deja gata cette derniere dernier premiere avec dans pour plait merci
+                  maintenant peux""".split())
+
+
+def names(text, thing):
+    """False if you named another note, timer or reminder than thing: the model may have taken the wrong one.
+    thing: the text of a note or reminder, or the minutes of a timer."""
+    said = language.plain(text)
+    if not isinstance(thing, str):
+        lengths = [_minutes(n, unit) for n, unit in re.findall(rf"\b({_NUMBER}) (?:de )?({_UNIT})\b", said)]
+        return not lengths or thing in lengths or abs(sum(lengths) - thing) < 0.01
+    rest = _SAVED_THING.sub(" ", _DELETE.sub(" ", said)).split()
+    rest = {w[:4] for w in rest if len(w) > 3 and w not in _NOT_A_NAME}       # [:4]: "laptele" is "lapte"
+    return not rest or bool(rest & {w[:4] for w in language.plain(thing).split()})
+
+
 def _minutes(number, unit):
     n = int(number) if number.isdigit() else _NUMBERS[number]
     return n / 60 if unit.startswith("sec") else n * 60 if unit[0] in "ho" else n
