@@ -173,7 +173,7 @@ class OnTheTaskbar(unittest.TestCase):
                 name = ctypes.create_unicode_buffer(32)
                 user32.GetClassNameW(window, name, 32)
                 if user32.IsWindowVisible(window) and taskbar_dot._process(window) == os.getpid():
-                    found[name.value] = window
+                    found.setdefault(name.value, window)      # from the top down
                 return True
 
             user32.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(visit), 0)
@@ -194,6 +194,16 @@ class OnTheTaskbar(unittest.TestCase):
         NOACTIVATE = 0x8000000
         styles = self.run_dot(lambda clicks, picture: ctypes.windll.user32.GetWindowLongW(clicks, -20))
         self.assertTrue(styles[0] & NOACTIVATE)
+
+    def test_goes_back_if_windows_moves_it(self):     # like when the monitor was off for a moment
+        NO_SIZE, NO_ORDER, NO_FOCUS = 1, 4, 16
+
+        def move(clicks, picture):
+            ctypes.windll.user32.SetWindowPos(picture, None, 100, 100, 0, 0, NO_SIZE | NO_ORDER | NO_FOCUS)
+            return taskbar_dot._rect(picture)
+
+        places = self.run_dot(move, lambda clicks, picture: taskbar_dot._rect(picture))
+        self.assertEqual(places, [(100, 100, 132, 132), (600, 560, 632, 592)])
 
 
 class Picture(unittest.TestCase):

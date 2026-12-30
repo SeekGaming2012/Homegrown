@@ -385,6 +385,7 @@ def _run():
                 clock = now - 0.01               # the islands left a bit before Nova saw it
                 if island is None:
                     at[mon] = complex(x, y), 0
+                    drawn.pop(mon, None)         # draw it again: Windows may have moved it (monitor off and on)
                 elif old is None or old[3] is None:
                     at[mon] = complex(*outside(mon, x, y, size)), 0
                 win.geometry(f"{size}x{size}+{x}+{y}")
