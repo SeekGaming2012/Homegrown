@@ -934,6 +934,14 @@ class AuditFixes(NovaTest):
         self.assertEqual(bool(name), speakers > 0, (mics, speakers, name))
         self.assertEqual(ctypes.sizeof(wake.ears._WAVEOUTCAPS), 84)      # what Windows expects
 
+    def test_restarting_the_sound(self):
+        steps = mock.Mock()                      # stop first: that closes the last sound while it still exists
+        with mock.patch.multiple(wake.sd, stop=steps.stop, _terminate=steps.terminate, _initialize=steps.initialize), \
+                mock.patch.object(wake.ears, "_known_devices", None):
+            wake.ears.restart_audio()
+            self.assertFalse(wake.ears.devices_changed())
+        self.assertEqual([call[0] for call in steps.mock_calls], ["stop", "terminate", "initialize"])
+
     def test_mic_problem_does_not_cut_off_a_reminder(self):
         import gaming
         restarted, speaking = threading.Event(), threading.Event()

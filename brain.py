@@ -206,7 +206,7 @@ def _handle(raw):
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
-        # Model didn't give JSON: just say what it wrote. Not if it's half of it, because it was cut off
+        # The model didn't give JSON: just say what it wrote. But never read broken JSON out
         data = {} if raw.lstrip().startswith("{") else {"reply": raw.strip()}
     if not isinstance(data, dict):
         data = {}  # valid JSON but not an object, like []: treat it as no answer
