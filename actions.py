@@ -13,6 +13,7 @@ import subprocess
 import threading
 import time
 import urllib.parse
+from ctypes import wintypes
 
 import emojis
 import language
@@ -81,7 +82,7 @@ def play_song(query=None):
 
 # ---- Any installed app (found automatically from the Start menu) ------------
 _installed_apps = {}      # lowercase name -> (real name, AppID)
-_SKIP_WORDS = ("uninstall", "readme", "release notes", "documentation", "help", "website",
+_SKIP_WORDS = ("uninstall", "dezinstal", "désinstall", "readme", "release notes", "documentation", "help", "website",
                "manual", "license", "changelog")
 
 
@@ -690,11 +691,44 @@ def _game_exe_names(folder):
     return _exe_cache[folder]
 
 
-def _running_exes():
-    """Names of all running programs (tasklist is fast and needs no admin rights)."""
+def _running_programs():
+    """(name, process number) of all running programs (tasklist is fast and needs no admin rights)."""
     out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, encoding="oem",
                          errors="replace", creationflags=0x08000000).stdout
-    return {line.split('","')[0].strip('"').lower() for line in out.splitlines() if line}
+    rows = [line.strip('"').split('","') for line in out.splitlines()]
+    return [(row[0].lower(), int(row[1])) for row in rows if len(row) > 1 and row[1].isdigit()]
+
+
+def _running_exes():
+    """Names of all running programs."""
+    return {name for name, _ in _running_programs()}
+
+
+def _program_path(process):
+    """The .exe file of a running program, or "" if Windows doesn't tell."""
+    kernel32, ONLY_ASK = ctypes.windll.kernel32, 0x1000
+    handle = kernel32.OpenProcess(ONLY_ASK, False, process)
+    if not handle:
+        return ""
+    path, size = ctypes.create_unicode_buffer(32768), wintypes.DWORD(32768)
+    found = kernel32.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size))
+    kernel32.CloseHandle(handle)
+    return path.value if found else ""
+
+
+def _of_the_game(programs, folder):
+    """Which of the running programs belong to the game in folder: {process number: name}.
+    Other programs can have the same file name. Some games come with their own python.exe, and Nova is one too!"""
+    def real(path):
+        return os.path.normcase(os.path.realpath(path))
+
+    names, inside, ours = _game_exe_names(folder), os.path.join(real(folder), ""), {}
+    for name, process in programs:
+        if name in names:
+            path = _program_path(process)
+            if not path or real(path).startswith(inside):      # no path: the name is all there is to go by
+                ours[process] = name
+    return ours
 
 
 _folder_cache = {}
@@ -702,35 +736,38 @@ _folder_cache = {}
 
 def running_game(game_ids=None):
     """Which game from GAMES is running right now (its name, like "fc_27"), or None."""
-    running = _running_exes()
+    running = _running_programs()
     for name, app_id in GAMES.items():
         if game_ids is not None and name not in game_ids:
             continue
         if not os.path.isdir(_folder_cache.get(app_id) or ""):     # not installed (yet), or moved
             _folder_cache[app_id] = _steam_game_folder(app_id)
         folder = _folder_cache[app_id]
-        if folder and os.path.isdir(folder) and _game_exe_names(folder) & running:
+        if folder and os.path.isdir(folder) and _of_the_game(running, folder):
             return name
     return None
 
 
 def _close_programs_in(folder):
     """Ask the game's programs to close; force them after 8 seconds. Returns what to say."""
-    running = _game_exe_names(folder) & _running_exes()
+    def still_open():
+        return _of_the_game(_running_programs(), folder)
+
+    running = still_open()
     if not running:
         return "That game isn't running."
     no_window = 0x08000000
-    for exe in running:                                   # polite close, like clicking X
-        subprocess.run(["taskkill", "/IM", exe], capture_output=True, creationflags=no_window)
+    for process in running:                               # polite close, like clicking X
+        subprocess.run(["taskkill", "/PID", str(process)], capture_output=True, creationflags=no_window)
     for _ in range(16):                                   # check every 0.5 s, up to 8 s
         time.sleep(0.5)
-        running &= _running_exes()
+        running = still_open()
         if not running:
             return "Game closed."
-    for exe in running:                                   # still open -> force it
-        subprocess.run(["taskkill", "/F", "/IM", exe], capture_output=True, creationflags=no_window)
+    for process in running:                               # still open -> force it
+        subprocess.run(["taskkill", "/F", "/PID", str(process)], capture_output=True, creationflags=no_window)
     time.sleep(1)
-    return "I couldn't close the game." if running & _running_exes() else "Game closed."
+    return "I couldn't close the game." if still_open() else "Game closed."
 
 
 def _make_game_closer(app_id):

@@ -229,7 +229,8 @@ class Running(CommandTest):
     def test_history_stays_short(self):
         for _ in range(brain.MAX_MESSAGES):
             self.say("Next")
-        self.assertLessEqual(len(brain.history), brain.MAX_MESSAGES + 1)
+            self.assertLessEqual(len(brain.history), brain.MAX_MESSAGES + brain.FORGET_AT_ONCE + 1)
+        self.assertGreater(len(brain.history), brain.MAX_MESSAGES)
 
     def test_log_shows_the_time(self):
         self.model = {"Tell me the date and open Steam": '{"action": "open_steam"}'}

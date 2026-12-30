@@ -5,7 +5,8 @@
 
 Needs the recordings from "python training/record.py train" (and also uses those of wake_tune.py). Everything runs on your PC (no graphics
 card needed). The first run downloads about 1.3 GB. The new model is saved as
-training/data/hey_nova_new.onnx, so nothing changes in Nova until you copy it to wakewords/.
+training/data/hey_nova_new.onnx, so nothing changes in Nova until you copy it to models/
+and set WAKE_WORD in config.py. (Not to wakewords/: that folder is on GitHub, and the model is made from your voice.)
 Compare it with the current one: python training/measure.py
 """
 import argparse

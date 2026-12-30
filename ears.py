@@ -28,13 +28,27 @@ _add_nvidia_dlls()
 import numpy as np  # noqa: E402
 import sounddevice as sd  # noqa: E402
 from faster_whisper import WhisperModel, download_model  # noqa: E402
+from faster_whisper.vad import collect_chunks, get_speech_timestamps  # noqa: E402
 
 import config  # noqa: E402
 import language  # noqa: E402
+import timing  # noqa: E402
 
 SAMPLE_RATE = 16000
 _model = None
 _on_gpu = False
+
+
+def _remember_last(encode):
+    """Whisper listens to everything twice: to find out the language, and to write down what you said.
+    By far the slowest part ("encode") is the same both times, so this keeps the last result."""
+    last = []
+
+    def encode_once(features):
+        if not last or not np.array_equal(last[0], features):
+            last[:] = features, encode(features)
+        return last[1]
+    return encode_once
 
 
 def _whisper(size, **options):
@@ -47,7 +61,9 @@ def _whisper(size, **options):
             size = folder
     except Exception:       # not downloaded yet, or size is a folder of your own
         pass
-    return WhisperModel(size, **options)
+    model = WhisperModel(size, **options)
+    model.encode = _remember_last(model.encode)
+    return model
 
 
 def _load(gpu):
@@ -115,14 +131,18 @@ def _is_echo(text, hints):
 
 def _transcribe(audio):
     global last_language
+    parts = get_speech_timestamps(audio)
+    if not parts:
+        return ""
+    audio = np.concatenate(collect_chunks(audio, parts)[0])     # skip silent parts
     chosen = language.setting()
     if chosen != "auto":
         lang = chosen
     else:
         # Let Whisper guess, but only choose between the languages Nova speaks
         # (otherwise Romanian often gets mistaken for Italian, Spanish, ...).
-        _, info = _model.transcribe(audio, language=None, vad_filter=True)
-        probs = dict(info.all_language_probs or [(info.language, info.language_probability)])
+        # Without the last bit (0.01 s), because transcribe() leaves that out too: see _remember_last()
+        probs = dict(_model.detect_language(features=_model.feature_extractor(audio)[..., :-1])[2])
         ours = {code: probs.get(code, 0.0) for code in language.LANGUAGES}
         best = max(ours, key=ours.get)
         # Whisper isn't sure (short sound, noise): stay in the language you used last
@@ -132,8 +152,7 @@ def _transcribe(audio):
     last_language = lang
     print(f"(language: {language.name(lang)})")
     hints = language.HINTS.get(lang)
-    segments, _ = _model.transcribe(audio, language=lang, initial_prompt=hints,
-                                    vad_filter=True)  # skip silent parts
+    segments, _ = _model.transcribe(audio, language=lang, initial_prompt=hints)
     text = " ".join(s.text for s in segments).strip()
     if _is_echo(text, hints):
         print(f"(Whisper repeated its hint words: {text!r} - ignored)")
@@ -357,6 +376,8 @@ def listen(stream=None, wait_for_speech=None, on_recorded=None):
     if not heard:
         return ""   # nobody talked - don't let Whisper invent something
 
+    timing.start(speech_ended)
+    timing.done("silence")
     started = time.time()
     try:
         text = _transcribe(audio)
@@ -367,6 +388,7 @@ def listen(stream=None, wait_for_speech=None, on_recorded=None):
         print("(GPU Whisper failed, switching to CPU)")
         _load(gpu=False)
         text = _transcribe(audio)
+    timing.done("Whisper")
     print(f"(understood in {time.time() - started:.1f}s)")
     if text.strip() and not _clean(text):
         print(f"(Whisper heard: {text.strip()!r} - ignored)")

@@ -103,6 +103,13 @@ def _show(window, pixels, width, x, y, monitor):
     user32.ReleaseDC(None, screen)
 
 
+def _keep_focus(window):
+    """A click on this window leaves the focus where it is. Or a game would lose it, and many games
+    then pause or minimise."""
+    EX_STYLE, NO_FOCUS = -20, 0x8000000
+    user32.SetWindowLongW(window, EX_STYLE, user32.GetWindowLongW(window, EX_STYLE) | NO_FOCUS)
+
+
 # ---------- Monitors and taskbars ----------
 class _MONITORINFO(ctypes.Structure):
     _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
@@ -162,7 +169,13 @@ def _fullscreen_on(mon):
         user32.GetClassNameW(hwnd, name, 32)
         if name.value == "SmoothShell" or not user32.GetWindowRect(hwnd, ctypes.byref(r)):
             return True                       # Smooth covers the monitor too, but you see through it
-        if (r.left, r.top, r.right, r.bottom) == mon:
+        EX_STYLE, LAYERED, CLICK_THROUGH, NO_FOCUS = -20, 0x80000, 0x20, 0x8000000
+        style = user32.GetWindowLongW(hwnd, EX_STYLE)
+        if style & LAYERED and style & (CLICK_THROUGH | NO_FOCUS):
+            return True                       # an overlay, like NVIDIA's: always there, and you see through it
+        BORDER = 100                          # some games have one, just outside the screen
+        outside = mon[0] - r.left, mon[1] - r.top, r.right - mon[2], r.bottom - mon[3]
+        if all(0 <= pixels < BORDER for pixels in outside):
             result["full"] = True
             return False
         on_mon = r.left >= mon[0] and r.right <= mon[2] and r.top >= mon[1] and r.bottom <= mon[3]
@@ -378,6 +391,7 @@ def _run():
                 clock = now - 0.01               # the islands left a bit before Nova saw it
                 if island is None:
                     at[mon] = complex(x, y), 0
+                    drawn.pop(mon, None)         # draw it again: Windows may have moved it (monitor off and on)
                 elif old is None or old[3] is None:
                     at[mon] = complex(*outside(mon, x, y, size)), 0
                 win.geometry(f"{size}x{size}+{x}+{y}")
@@ -387,7 +401,9 @@ def _run():
                     # But stay below Smooth: the shadow mustn't fall on the island next to it.
                     TOPMOST = wintypes.HWND(-1)          # a plain -1 has too few bits, Windows refuses it
                     below = TOPMOST if smooth is None else list(_windows("SmoothShell"))[-1]
-                    for hwnd in (picture, int(win.wm_frame(), 16)):
+                    clicks = int(win.wm_frame(), 16)
+                    _keep_focus(clicks)
+                    for hwnd in (picture, clicks):
                         user32.SetWindowPos(hwnd, below, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040)
                 except Exception:
                     pass

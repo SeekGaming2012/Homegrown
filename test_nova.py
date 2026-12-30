@@ -61,8 +61,10 @@ def _load_wake():
           _terminate=lambda: None, _initialize=lambda: None)
     _fake("openwakeword", utils=mock.Mock())
     _fake("openwakeword.model", Model=mock.Mock())
+    _fake("onnxruntime", disable_telemetry_events=mock.Mock())
     _fake("faster_whisper", WhisperModel=mock.MagicMock())
-    _fake("mouth", STOP=threading.Event(), speak=mock.Mock(), saying_wake_word=lambda: False)
+    _fake("faster_whisper.vad", get_speech_timestamps=mock.Mock(return_value=[]), collect_chunks=mock.Mock())
+    _fake("mouth", STOP=threading.Event(), speak=mock.Mock(), prepare=mock.Mock(), saying_wake_word=lambda: False)
     _fake("sounds", beep=mock.Mock())
     _fake("tray", set_state=mock.Mock(), start=mock.Mock(), refresh_menu=mock.Mock())
     _fake("hotkey", pressed=threading.Event(), start=mock.Mock())
@@ -174,7 +176,7 @@ class NovaTest(unittest.TestCase):
     def ollama(self, url, json=None, **kwargs):
         response = mock.MagicMock()
         response.__enter__.return_value = response
-        if url.endswith("/api/generate"):        # warm_up
+        if not json["stream"]:                   # warm_up
             response.json.return_value = {}
             return response
         question = json["messages"][-1]["content"].split("] ", 1)[1]
@@ -307,6 +309,29 @@ class Bug2OneErrorStopsNova(NovaTest):
     def test_tray_is_waiting_while_microphone_reconnects(self):
         self.nova_hears(PortAudioError("headset off"))
         self.assertEqual(self.states[-1], "waiting")
+
+    def test_a_click_without_a_microphone_does_nothing_later(self):
+        """F9 or a click on the dot while the headset is off: that can be hours before it's back."""
+        self.addCleanup(wake.hotkey.pressed.clear)
+        tries, listened = [], []
+
+        def microphone(**kwargs):
+            tries.append(1)
+            if len(tries) < 3:
+                wake.hotkey.pressed.set()
+                raise PortAudioError("headset off")
+            return FakeStream()
+
+        def predict(pcm):                             # nobody says "Hey Nova"
+            if len(tries) == 3 and listened.append(wake.hotkey.pressed.is_set()) is None and len(listened) > 2:
+                raise KeyboardInterrupt
+            return {"hey_nova": 0.0}
+
+        with mock.patch.object(wake.sd, "InputStream", microphone), \
+                mock.patch.object(wake.detector, "predict", predict), \
+                mock.patch.object(wake, "handle_command") as command:
+            self.nova_hears()
+        command.assert_not_called()
 
     def test_ctrl_c_during_a_command_still_quits(self):
         self.replies = [KeyboardInterrupt(), "What time is it?"]
@@ -542,11 +567,11 @@ class AuditFixes(NovaTest):
             for name in ("Phasmophobia.exe", "UnityCrashHandler64.exe"):
                 open(os.path.join(folder, name), "w").close()
             self.assertEqual(actions._game_exe_names(folder), {"phasmophobia.exe"})
-            with mock.patch.object(actions, "_running_exes", return_value={"unitycrashhandler64.exe"}):
+            with mock.patch.object(actions, "_running_programs", return_value=[("unitycrashhandler64.exe", 1)]):
                 self.assertEqual(actions._close_programs_in(folder), "That game isn't running.")
-            with mock.patch.object(actions, "_running_exes", return_value={"phasmophobia.exe"}):
+            with mock.patch.object(actions, "_running_programs", return_value=[("phasmophobia.exe", 1)]):
                 self.assertEqual(actions._close_programs_in(folder), "I couldn't close the game.")
-            with mock.patch.object(actions, "_running_exes", side_effect=[{"phasmophobia.exe"}, set()]):
+            with mock.patch.object(actions, "_running_programs", side_effect=[[("phasmophobia.exe", 1)], [], []]):
                 self.assertEqual(actions._close_programs_in(folder), "Game closed.")
 
     def test_screen_and_clipboard_problems_in_your_language(self):
@@ -585,7 +610,7 @@ class AuditFixes(NovaTest):
 
         with tempfile.TemporaryDirectory() as folder, \
                 mock.patch.dict(actions._folder_cache, clear=True), mock.patch.dict(actions._exe_cache, clear=True), \
-                mock.patch.object(actions, "_running_exes", return_value={"fc27.exe"}), \
+                mock.patch.object(actions, "_running_programs", return_value=[("fc27.exe", 1)]), \
                 mock.patch.object(actions, "_steam_game_folder", return_value=None) as find:
             self.assertIsNone(actions.running_game(["fc_27"]))      # not installed
             find.return_value = folder
@@ -917,7 +942,7 @@ class AuditFixes(NovaTest):
 
     def test_thinking_sound_holds_nothing_up(self):
         order, go, before = [], threading.Event(), set(threading.enumerate())
-        with mock.patch.object(wake.sounds, "beep", lambda *tones: (go.wait(5), order.append("beep"))):
+        with mock.patch.object(wake.sounds, "beep", lambda *tones, **options: (go.wait(5), order.append("beep"))):
             wake._thinking_sound()
             order.append("Whisper starts")
             go.set()

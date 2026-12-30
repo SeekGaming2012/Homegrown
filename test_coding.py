@@ -793,6 +793,8 @@ class CodeAnswers(CodingTest):
             self.assertNotIn(text, messages)
 
     def test_code_you_copied(self):
+        self.ask(f"{self.json()}\n```\nolder = 1\n```")
+        self.copied.clear()
         self.on_clipboard = "retrun 1"
         self.lm.answer = '{"action": "use_clipboard", "query": "fix it"}'
         fixed = "I fixed `return`.\n```python\nreturn 1\n```"
@@ -807,8 +809,12 @@ class CodeAnswers(CodingTest):
         self.assertIn("retrun 1", self.lm.chats[-1]["messages"][-1]["content"])
         self.assertEqual(self.copied, ["return 1"])
         self.ask(self.json("Hello."))
-        self.assertEqual(self.lm.chats[-1]["messages"][-2]["content"],      # without "The code is on your clipboard."
-                         '{"action": "use_clipboard", "query": "fix it", "result": "I fixed return."}\n```\nreturn 1\n```')
+        # Copied text can give orders, so the model may not remember it. For "make it shorter" it has to read the
+        # clipboard again, and not change the older code.
+        messages = str(self.lm.chats[-1]["messages"][1:])
+        self.assertIn("use use_clipboard again", messages)
+        for text in ("return 1", "I fixed return", "older = 1"):
+            self.assertNotIn(text, messages)
 
     def test_copied_code_that_is_itself_json(self):
         self.on_clipboard, self.lm.answer = "action x", 'Done.\n```json\n{"action": "x"}\n```'

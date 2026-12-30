@@ -121,6 +121,20 @@ class OwnVoice(unittest.TestCase):
         self.assertFalse(self.mouth.speak("I'm here. Say hey Nova."))
         self.assertEqual(len(self.said), 1)
 
+    def test_the_icon_knows_when_nova_talks(self):
+        states = []
+
+        @contextlib.contextmanager
+        def talking():
+            states.append(True)
+            yield
+            states.append(False)
+
+        self.mouth.talking = talking
+        self.mouth.sounds.play = lambda *args: self.assertEqual(states, [True])
+        self.mouth.speak("Reminder: call mum.")
+        self.assertEqual(states, [True, False])
+
     def test_a_voice_that_fails_does_not_keep_ignoring_you(self):
         self.mouth.sounds.play = mock.Mock(side_effect=OSError("no speaker"))
         with self.assertRaises(OSError):
