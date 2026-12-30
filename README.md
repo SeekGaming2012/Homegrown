@@ -65,6 +65,7 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `language.py` | Which languages Nova speaks, and the automatic language detection |
 | `emojis.py` | Takes emojis out of everything Nova says, shows or puts on the clipboard |
 | `phrases.py` | Nova's short confirmations written out in Romanian and French, so they are said instantly |
+| `aloud.py` | How the Romanian and French voices read numbers and times ("două minute", "neuf heures") |
 | `gamehelp.py` + `gamehelp/` | The game helper and one notes file per game |
 | `gaming.py` | Gaming mode, and which AI model every request uses |
 | `coding.py` | Coding mode: starts and stops the coding model in LM Studio |
@@ -297,7 +298,7 @@ For every answer there is a line in `homegrown.log`, from your last word to Nova
 
 ## Instant commands
 
-Clear, simple commands run without the AI model, so they are fast and also work when Ollama is off: pause, play, next, previous, volume, mute, the time, "open <app>", gaming mode, coding mode, setting a timer, and listing or cancelling timers and reminders. They work in English, Romanian and French.
+Clear, simple commands run without the AI model, so they are fast and also work when Ollama is off: pause, play, next, previous, volume, mute, the time, "open <app>", gaming mode, coding mode, setting a timer, and listing or cancelling timers and reminders. They work in English, Romanian and French, also as a question ("Poți să oprești muzica?", "Tu peux arrêter la musique ?").
 
 The whole sentence has to be the command (a "please" is fine). "Pause the music" is instant, but "pause the music in ten minutes" goes to the AI model. "Open <app>" is instant when you say the app's exact Start menu name, one of the short names in `actions.py`, or a game from `GAMES`.
 
@@ -364,7 +365,7 @@ Each language needs its own Piper voice in the `models` folder. `python check.py
 
 Without a voice for a language, Nova reads that language with the English voice, which sounds wrong.
 
-The wake word stays "Hey Nova" in every language. "Stop", "yes" and "no" also work as "gata", "da", "nu" (Romanian) and "arrête", "oui", "non" (French).
+The wake word stays "Hey Nova" in every language. "Stop", "yes" and "no" also work as "gata", "da", "nu" (Romanian) and "arrête", "oui", "non" (French), and in other natural ways, like "las-o baltă", "bineînțeles", "laisse tomber" and "bien sûr".
 
 To add another language: add it to `LANGUAGES` in `language.py`, download a Piper voice for it, and optionally add its confirmations to `phrases.py` (without them, the AI model translates them, which takes about a second longer).
 

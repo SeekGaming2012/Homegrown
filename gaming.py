@@ -165,12 +165,15 @@ def switch_off():
 _MODE = r"\b(gamm?ing mode|game mode|mod(ul)? (de )?(gaming|joc|jocuri)|mode (de )?(gaming|jeux?))\b"
 _OFF_WORDS = set("off stop disable deactivate end exit quit leave "
                  "opreste oprit opri dezactiveaza dezactivat inchide iesi "
-                 "arrete arreter desactive desactiver coupe quitte stoppe".split())
+                 "scoate renunta stinge "
+                 "arrete arreter desactive desactiver coupe quitte stoppe sors ferme eteins enleve fin".split())
 # What the small Whisper wrote for "gaming mode off" (seen in the log: "gaming mode open", "...up")
 _SOUNDS_LIKE_OFF = {"open", "up", "of"}
 _OTHER_WORDS = set("open up of i said on turn start enable activate switch to please the now for with and nova hey "
                    "porneste pornit activeaza activat pune intra in din pentru cu te rog acum si "
+                   "vreau treci deschide da drumul pe lanseaza "
                    "active activer lance mets passe demarre en le la du pour avec s il te plait "
+                   "allume ouvre toi je veux voudrais "
                    "maintenant et".split())
 
 
@@ -183,7 +186,7 @@ def command(text):
 
 def mode_command(text, mode, is_on, extra_words):
     """The same for any mode. mode: its names, as a pattern. extra_words: also fine in the sentence."""
-    plain = language.plain(text)
+    plain = language.command(text)
     rest, found = re.subn(mode, " ", plain)
     words = set(rest.split())
     if not found or not words <= _OFF_WORDS | _OTHER_WORDS | extra_words:

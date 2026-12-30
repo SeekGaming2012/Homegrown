@@ -2,6 +2,7 @@
 
 Test it on its own:  python ears.py
 """
+import contextlib
 import ctypes
 import glob
 import itertools
@@ -39,16 +40,22 @@ _model = None
 _on_gpu = False
 
 
-def _remember_last(encode):
+@contextlib.contextmanager
+def _encode_once(model):
     """Whisper listens to everything twice: to find out the language, and to write down what you said.
-    By far the slowest part ("encode") is the same both times, so this keeps the last result."""
-    last = []
+    By far the slowest part ("encode") is the same both times, so in this block the last result is kept."""
+    encode, last = model.encode, []
 
     def encode_once(features):
         if not last or not np.array_equal(last[0], features):
             last[:] = features, encode(features)
         return last[1]
-    return encode_once
+
+    model.encode = encode_once
+    try:
+        yield
+    finally:
+        del model.encode        # or the model points to itself, and stays on the graphics card after switch()
 
 
 def _whisper(size, **options):
@@ -61,9 +68,7 @@ def _whisper(size, **options):
             size = folder
     except Exception:       # not downloaded yet, or size is a folder of your own
         pass
-    model = WhisperModel(size, **options)
-    model.encode = _remember_last(model.encode)
-    return model
+    return WhisperModel(size, **options)
 
 
 def _load(gpu):
@@ -130,18 +135,22 @@ def _is_echo(text, hints):
 
 
 def _transcribe(audio):
-    global last_language
     parts = get_speech_timestamps(audio)
     if not parts:
         return ""
-    audio = np.concatenate(collect_chunks(audio, parts)[0])     # skip silent parts
+    with _encode_once(_model):
+        return _write_down(np.concatenate(collect_chunks(audio, parts)[0]))     # skip silent parts
+
+
+def _write_down(audio):
+    global last_language
     chosen = language.setting()
     if chosen != "auto":
         lang = chosen
     else:
         # Let Whisper guess, but only choose between the languages Nova speaks
         # (otherwise Romanian often gets mistaken for Italian, Spanish, ...).
-        # Without the last bit (0.01 s), because transcribe() leaves that out too: see _remember_last()
+        # Without the last bit (0.01 s), because transcribe() leaves that out too: see _encode_once()
         probs = dict(_model.detect_language(features=_model.feature_extractor(audio)[..., :-1])[2])
         ours = {code: probs.get(code, 0.0) for code in language.LANGUAGES}
         best = max(ours, key=ours.get)
@@ -293,7 +302,8 @@ _HALLUCINATIONS = {"thanks for watching", "thank you for watching", "thank you",
                    "you", "bye", "subtitles by the amara.org community",
                    # French and Romanian versions of the same thing
                    "merci d'avoir regardé cette vidéo", "merci d'avoir regardé", "merci",
-                   "sous-titrage st' 501", "sous-titres réalisés par la communauté d'amara.org",
+                   "sous-titrage st' 501", "sous-titrage société radio-canada",
+                   "sous-titres réalisés par la communauté d'amara.org",
                    "mulțumesc pentru vizionare", "vă mulțumesc pentru vizionare",
                    "abonează-te", "nu uitați să vă abonați"}
 
