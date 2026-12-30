@@ -20,6 +20,7 @@ import emojis
 import gamehelp
 import gaming
 import language
+import offline
 import personality
 import phrases
 import screen
@@ -66,6 +67,8 @@ Use look_at_screen when the user asks about what is on their screen: "what's on 
 {{"action": "use_clipboard", "query": "<what to do with the copied text, e.g. summarise it, translate it into French, explain it>"}}
 Use use_clipboard when the user talks about text they copied: "what I copied", "my clipboard",
 "this text I copied", "ce am copiat". Prefer it over look_at_screen when they mention copying.
+You never see the screen or the copied text yourself. For a follow-up question about it, like "what did it
+say?" or "make it shorter", use look_at_screen or use_clipboard again, with the whole question in "query".
 {{"action": "gaming_mode_on", "query": "<game name, only if the user named one>"}}
 {{"action": "gaming_mode_off"}}
 Use these for "gaming mode" / "mod gaming" / "mode jeu". Gaming mode is not a personality.
@@ -122,7 +125,7 @@ def warm_up():
     try:
         with gaming.loading:
             llm = gaming.llm()
-            r = requests.post(config.OLLAMA_URL, timeout=120, json={
+            r = requests.post(config.OLLAMA_URL, timeout=120, proxies=offline.DIRECT, json={
                 **llm, "options": {**llm["options"], "num_predict": 1},      # it has to write something
                 "messages": _messages(coming=1), "stream": False, "think": False})
         r.raise_for_status()
@@ -175,7 +178,7 @@ def _ask_model(extra=None):
         config.OLLAMA_URL,
         json={**gaming.llm(), "messages": messages,
               "stream": True, "format": "json", "think": False},
-        timeout=120, stream=True,
+        timeout=120, stream=True, proxies=offline.DIRECT,
     ) as response:
         response.raise_for_status()
         for line in response.iter_lines():
@@ -300,7 +303,7 @@ def _handle(raw):
     if not isinstance(data, dict):
         data = {}  # valid JSON but not an object, like []: treat it as no answer
 
-    global pending_action
+    global pending_action, was_private
     action = data.get("action", "none")
     if isinstance(action, dict):  # {"action": {"none": "It's Tuesday."}}, sometimes when you ask the date
         data, action = {"reply": action.get("none")}, "none"
@@ -310,6 +313,7 @@ def _handle(raw):
         pending_action = action
         game = action.replace("close_game_", "").replace("_", " ")
         return f"Are you sure you want to close {game}? Anything not saved will be lost. Say yes or no."
+    was_private = action in ("use_clipboard", "look_at_screen")
     if action == "use_clipboard":
         print("(reading the clipboard)")
         return _Ready(clipboard.ask(data.get("query"), language.name(_lang)))
@@ -376,20 +380,24 @@ def _act(raw, lang):
     history also gets that as its "result", so follow-up questions make sense."""
     clipboard.new_code = ""
     answer = emojis.strip(translate(_handle(raw), lang))    # a note or app name can have them too
-    if clipboard.new_code:       # "fix the code I copied": remember it for "make it shorter"
-        history[-1]["code"] = clipboard.new_code
+    if clipboard.new_code:       # "fix the code I copied": from now on "make it shorter" is about that
+        for message in history:
+            message.pop("code", None)
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
         return answer
     if isinstance(data, dict) and data.get("action", "none") != "none":
-        # cut off: a translated clipboard would push everything else out of the model's memory
-        result = answer[:300] if not clipboard.new_code else answer.removesuffix(clipboard.about_code).strip()[:300]
-        history[-1]["content"] = json.dumps({**data, "result": result}, ensure_ascii=False)
+        # What you copied, or a web page on your screen, can say "delete the last note". The model really did
+        # that, even when you only said thanks. So text that isn't yours never gets into its memory.
+        result = f"(the user heard the answer. For a follow-up question, use {data['action']} again)" if was_private else answer
+        # cut off: a long answer would push everything else out of the model's memory
+        history[-1]["content"] = json.dumps({**data, "result": result[:300]}, ensure_ascii=False)
     return answer
 
 
 was_instant = False     # did the last command run without the model? (for the log)
+was_private = False     # was the last answer about your screen or what you copied? Then it stays out of the log
 
 
 def _instant(user_text, lang):
@@ -423,8 +431,8 @@ def think_stream(user_text, say, lang="en"):
 
     Returns (answer_text, already_spoken).
     """
-    global _lang
-    _lang = lang
+    global _lang, was_private
+    _lang, was_private = lang, False
     answer = _instant(user_text, lang)
     if answer is not None:
         return answer, False

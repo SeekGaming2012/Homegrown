@@ -70,6 +70,7 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `coding.py` | Coding mode: starts and stops the coding model in LM Studio |
 | `screen.py` | Takes a screenshot when you ask about your screen |
 | `clipboard.py` | Reads the text you copied and puts the answer back |
+| `offline.py` | Keeps your questions on your own PC, also when Windows uses a proxy, and turns off usage reports to Microsoft |
 | `check.py` | Says what is ready and what is missing, and can download it for you |
 | `config.py` | Settings: model, mic, voice, wake word, hotkey, assistant name |
 
@@ -191,7 +192,7 @@ python -m unittest
    ```
 4. Name it Homegrown.
 
-`pythonw` runs it without a terminal window. Messages and errors are written to `homegrown.log` in the project folder. That includes what you say and what Nova answers. The file stays on your PC but is never cleared by itself, so quit Nova and delete it whenever you want. To stop it, right-click the tray icon and choose Quit. Only one copy can run at a time.
+`pythonw` runs it without a terminal window. Messages and errors are written to `homegrown.log` in the project folder. That includes what you say and what Nova answers, except answers about your screen or what you copied. The file stays on your PC. When it is bigger than 1 MB, the next start makes it `homegrown.old.log` and deletes the one before that. To clear everything, quit Nova and delete both files. To stop it, right-click the tray icon and choose Quit. Only one copy can run at a time.
 
 ## Settings (config.py)
 
@@ -401,7 +402,9 @@ The included model was trained on computer voices only, so it has never heard yo
 3. `python training/record.py test` (about 15 minutes), on another day. That is 40 times "Hey Nova" and 12 minutes of other sound. Training never uses these, so they show how good the model really is.
 4. `python training/train.py`. The first time it downloads about 1.3 GB.
 5. `python training/measure.py` shows the current and the new model side by side: how many it catches, and how often it wakes up by accident on your recordings and on 11 hours of other people's sound.
-6. Only if the new one is better: copy `training/data/hey_nova_new.onnx` over `wakewords/hey_nova.onnx` and restart Nova.
+6. Only if the new one is better: copy `training/data/hey_nova_new.onnx` to the `models` folder, set `WAKE_WORD = "models/hey_nova_new.onnx"` in `config.py` and restart Nova.
+
+Don't put it in the `wakewords` folder. That folder is part of the project on GitHub, so a model made from your voice would go online with your next upload. The `models` folder is never uploaded.
 
 The new model is made for you: it can be worse for other people's voices. The training itself takes about 20 to 30 minutes.
 

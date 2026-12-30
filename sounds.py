@@ -38,6 +38,9 @@ def play(audio, rate, stop_event=None, tail=TAIL_SILENCE, awake=False):
     Returns False if stop_event cut it off."""
     global _last_end
     with _lock:
+        kept_awake = _last_end > time.time()
+        if kept_awake and not sd.get_stream().active:       # not any more: they were disconnected
+            kept_awake, _last_end = False, 0.0
         lead = 0.0
         if time.time() - _last_end > ASLEEP_AFTER:
             lead = WAKE_UP_SILENCE
@@ -49,7 +52,7 @@ def play(audio, rate, stop_event=None, tail=TAIL_SILENCE, awake=False):
         seconds = len(audio) / rate
         if awake:
             audio = np.concatenate([audio, _almost_silence(rate, STAY_AWAKE)])
-        if _last_end > time.time():
+        if kept_awake:
             sd.get_stream().abort()     # that silence is still playing. Without this, play() waits for its last bit
         sd.play(audio, rate)
         if stop_event is not None:      # speech

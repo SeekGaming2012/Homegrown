@@ -99,6 +99,23 @@ class Sounds(Quietly):
         self.sounds.beep((880, 100), tail=0)
         self.assertEqual(self.played[-1], 0.9)                      # now they are asleep
 
+    def test_silence_that_plays_is_cut_off_first(self):
+        """Otherwise the sound library first waits for its last bit."""
+        self.sounds.beep((880, 100), awake=True)
+        self.stream.abort.assert_not_called()
+        self.stream.abort.side_effect = lambda: self.played.append("cut off")
+        self.sounds.beep((880, 100), tail=0)
+        self.assertEqual(self.played[1:], ["cut off", 0.1])
+        self.sounds.beep((880, 100), tail=0)
+        self.assertEqual(self.played[1:], ["cut off", 0.1, 0.1])    # this time there was nothing to cut off
+
+    def test_headphones_that_were_disconnected(self):
+        """The silence that kept them awake stopped, so the new ones have to wake up first."""
+        self.sounds.beep((880, 100), awake=True)
+        self.stream.active = False
+        self.sounds.beep((880, 100), tail=0)
+        self.assertEqual(self.played[-1], 0.9)
+
     def test_line_in_the_log(self):
         with mock.patch.object(timing, "time", self.sounds.time):
             timing.start(self.now - 0.8)
@@ -133,6 +150,19 @@ class Thinking(test_gaming.GamingTest):
         self.say("Hello")
         brain.history[-1]["code"] = "print()"
         self.test_reads_the_conversation_while_you_talk()
+
+    def test_starts_with_something_you_said(self):
+        brain.history += [{"role": role, "content": f"{role} {n}"} for n in range(16) for role in ("user", "assistant")]
+        brain.history.append({"role": "user", "content": "Hello"})
+        brain._trim_history()
+        self.assertEqual(brain.history[1]["role"], "user")
+        self.assertLessEqual(len(brain.history), brain.MAX_MESSAGES + 1)
+
+    def test_model_that_is_not_ready(self):
+        self.ollama.installed.clear()
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            brain.warm_up()
+        self.assertNotIn("model ready", log.getvalue())
 
     def test_forgetting_is_rare(self):
         again, before = 0, []
@@ -174,12 +204,63 @@ class CodingMode(test_coding.CodingTest):
         self.assertEqual(self.say("Hello"), coding.NOT_THERE)
 
 
-class Reminder(test_nova.NovaTest):
+class WholeCommand(test_nova.NovaTest):
+    def setUp(self):
+        super().setUp()
+        self.prepared = []
+        patch = mock.patch.object(wake.mouth, "prepare", self.prepared.append)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_everything_starts_while_you_talk(self):
+        ready, at_that_moment = threading.Event(), []
+
+        def listen(*args, **kwargs):
+            at_that_moment.append((ready.wait(5), wait_for(lambda: self.prepared == ["en"])))
+            ears.last_language = "ro"
+            return self.listen(*args, **kwargs)
+
+        with mock.patch.object(wake, "listen", listen), mock.patch.object(wake, "_warm_up", ready.set):
+            self.nova_hears("Next song")
+        self.assertEqual(at_that_moment, [(True, True)])
+        self.assertTrue(wait_for(lambda: self.prepared == ["en", "ro"]), self.prepared)
+
     def test_no_time_after_a_command_without_an_answer(self):
         timing.start(1.0)
         self.nova_hears("Stop")
         timing.answered()
         self.assertNotIn("(answered", self.log.getvalue())
+
+
+def wait_for(condition):
+    for _ in range(500):
+        if condition():
+            return True
+        threading.Event().wait(0.01)
+    return False
+
+
+class EveryStep(Quietly):
+    def test_line_from_your_last_word_to_the_first_one(self):
+        """The real listen() and the real mouth.py, one after the other."""
+        spec = importlib.util.spec_from_file_location("real_mouth", os.path.join(test_nova.HERE, "mouth.py"))
+        mouth = importlib.util.module_from_spec(spec)
+        with mock.patch.dict("sys.modules", piper=mock.Mock()):
+            spec.loader.exec_module(mouth)
+
+        def synthesize(text, wav):
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(16000)
+
+        mouth._voice_for = lambda lang: mock.Mock(synthesize_wav=synthesize)
+        mouth.sounds = mock.Mock(play=lambda audio, rate, stop: timing.answered())
+        with mock.patch.multiple(ears, _model=object(), speech_ended=time.time() - 0.8, _transcribe=lambda audio: "Hi",
+                                 _record_until_quiet=lambda *args: (np.zeros(10), True)):
+            ears.listen()
+        mouth.speak("Hello.")
+        self.assertRegex(self.log.getvalue(), r"\(answered 0\.8s after you stopped talking: silence 0\.8, "
+                                              r"Whisper 0\.0, thinking 0\.0, voice 0\.0, sound 0\.0\)")
 
 
 if __name__ == "__main__":
