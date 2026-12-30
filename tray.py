@@ -139,9 +139,13 @@ def _switch_mode(switch, stops_coding):
         with gaming.lock:
             lang = language.setting()
             lang = ears.last_language if lang == "auto" else lang
-            answer = switch(lang)
-            print(answer)
-            mouth.speak(answer, lang)
+            set_state("thinking")            # loading a model takes a while, and Nova can't listen meanwhile
+            try:
+                answer = switch(lang)
+                print(answer)
+                mouth.speak(answer, lang)
+            finally:
+                set_state("waiting")
 
     threading.Thread(target=work, daemon=True).start()
 

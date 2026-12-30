@@ -79,6 +79,18 @@ class Colour(TrayTest):
             self.assertEqual(self.colour(), "talking")
         self.assertEqual(self.colour(), "waiting")
 
+    def test_yellow_while_a_mode_switches(self):
+        self.start()
+        colours = []
+        switch = mock.Mock(side_effect=lambda lang: colours.append(self.colour()) or "Gaming mode is on.")
+        for error in None, RuntimeError("no model"):
+            self.mouth.speak.side_effect = error
+            with mock.patch("threading.excepthook"):
+                for t in new_threads(lambda: self.tray._switch_mode(switch, False)):
+                    t.join(5)
+            colours.append(self.colour())
+        self.assertEqual(colours, ["thinking", "waiting"] * 2)
+
     def test_not_blue_for_ever_if_the_voice_fails(self):
         self.start()
         with self.assertRaises(OSError), self.mouth.talking():
