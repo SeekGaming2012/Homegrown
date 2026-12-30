@@ -93,24 +93,43 @@ _pending_said = ""     # what you said, if that is needed again after the "yes"
 # How many recent messages Nova remembers (you + Nova together).
 # Older ones are forgotten, so answers don't get slower the longer Nova runs.
 MAX_MESSAGES = 20
+# Forget them this many at a time. Ollama only has to read what is new since the last question, but when
+# the oldest message is gone, it has to read the whole conversation again. This way that is rare.
+FORGET_AT_ONCE = 10
+
+
+def _oldest(coming=0):
+    """Where the part of the history that Nova still remembers starts, when `coming` more messages are added."""
+    count = len(history) + coming
+    if count <= MAX_MESSAGES + FORGET_AT_ONCE + 1:
+        return 1
+    start = count - MAX_MESSAGES
+    # never start the kept part with Nova's answer - start with something you said
+    while start < len(history) and history[start]["role"] != "user":
+        start += 1
+    return start
 
 
 def _trim_history():
     """Keep the instructions (first message) plus only the most recent messages."""
-    if len(history) > MAX_MESSAGES + 1:
-        del history[1:len(history) - MAX_MESSAGES]
-        # never start the kept part with Nova's answer - start with something you said
-        while len(history) > 1 and history[1]["role"] != "user":
-            del history[1]
+    del history[1:_oldest()]
+
+
+def _instructions():
+    return {"role": "system", "content": history[0]["content"] + _calendar()}
 
 
 def warm_up():
-    """Start loading the model while you're still talking."""
+    """While you're still talking, load the model and let it read the instructions and the conversation
+    so far. Ollama remembers that, so then it only has to read your question."""
     started = time.time()
     try:
         with gaming.loading:
-            r = requests.post(config.OLLAMA_URL.replace("/api/chat", "/api/generate"),
-                              json={**gaming.llm(), "think": False}, timeout=120)
+            llm = gaming.llm()
+            r = requests.post(config.OLLAMA_URL, timeout=120, json={
+                **llm, "options": {**llm["options"], "num_predict": 1},      # it has to write something
+                "messages": [_instructions()] + history[_oldest(coming=1):], "stream": False, "think": False})
+        r.raise_for_status()
         load = r.json().get("load_duration", 0) / 1e9
         print(f"(model ready after {time.time() - started:.1f}s"
               + (f", had to load it: {load:.1f}s)" if load > 0.5 else ")"))
@@ -132,7 +151,7 @@ def _ask_model(extra=None):
     extra: background info (like game notes) for this question only. It is put
     just before the question and not kept, so it doesn't fill up the history."""
     _trim_history()
-    messages = [{"role": "system", "content": history[0]["content"] + _calendar()}] + history[1:]
+    messages = [_instructions()] + history[1:]
     if extra:
         messages.insert(-1, {"role": "system", "content": extra})
     if gaming.coding:
@@ -153,6 +172,8 @@ def _ask_model(extra=None):
                 raise RuntimeError(chunk["error"])
             yield chunk.get("message", {}).get("content", "")
             if chunk.get("done"):
+                load, read, write = (chunk.get(part + "_duration", 0) / 1e9 for part in ("load", "prompt_eval", "eval"))
+                print(f"(model: {load:.1f}s loading, {read:.1f}s reading, {write:.1f}s writing)")
                 break
 
 
@@ -396,9 +417,13 @@ def think_stream(user_text, say, lang="en"):
                         start = m.end()
                 if start is not None:
                     # From the start each time: a smiley is two codes, and the second one may come later
-                    text = json.loads(f'"{_JSON_TEXT.match(fixed, start)[0]}"', strict=False)
+                    found = _JSON_TEXT.match(fixed, start)
+                    text = json.loads(f'"{found[0]}"', strict=False)
                     while m := _SENTENCE_END.search(text, said):     # say every finished sentence right away
                         part, said = text[said:m.end()], m.end()
+                        say_part(part)
+                    if fixed[found.end():found.end() + 1] == '"':    # and the last one, before the model is done
+                        part, said = text[said:], len(text)
                         say_part(part)
     except coding.Problem as e:                  # the coding model isn't there (any more)
         history.pop()
