@@ -157,11 +157,11 @@ def _ask_model(extra=None):
 
 
 # A path like C:\new, .\test.py or tests\test_nova.py, with one backslash and not two. \n is only part of it before a
-# small letter: after a real new line there is usually a capital or a number.
+# small letter: after a real new line there is usually a capital or a number. "bare" is a path that starts with a name.
 _PATH = re.compile(r'''
-    (?:(?:(?<!\w)|(?<=\\[nrt]))[A-Za-z]:                                          # C:
+    (?:(?:(?<!\w)|(?<=\\[nrt]))(?:[A-Z]:|[a-z]:(?=\\(?!n)))                       # C: ("if x:\n" is code)
       |(?<![^\s"'`(])(?:\.\.?|~|%\w+%|\$[A-Za-z]\w*(?::\w+)?)                     # . .. ~ %TEMP% $env:TEMP
-      |(?<!\w)\w[\w.-]*(?=\\(?!n)))                                               # tests
+      |(?P<bare>(?<![\w\\])\w(?:[\w.-]*\w)?(?=\\(?!n))))                          # tests
     (?:\\(?!n(?![a-z_]|\Z)|r\\n|u(?:[0-9a-fA-F]{4}|[0-9a-fA-F]{0,3}\Z))           # not a new line, or \u0103
        (?:Program[ ]Files(?:[ ]\(x86\))?|[\w.$%~@(](?:[\w.$%~(){}@+,&-]*[\w$%~)}])?))+''', re.VERBOSE)
 # In this order: correct in JSON, not finished yet (at the end), \', and any other backslash
@@ -170,8 +170,16 @@ _BACKSLASH = re.compile(r'''\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}|(?:u[0-9a-fA-F]{0,3
 
 def _fix_backslashes(raw):
     r"""Ollama makes the model write correct JSON, LM Studio doesn't: it may write C:\Windows and not C:\\Windows.
-    Correct JSON stays the same, except \n and \t that look like a part of a path."""
-    raw = _PATH.sub(lambda m: m[0].replace("\\", r"\\"), raw)
+    Correct JSON stays the same, except \n and \t that look like a part of a path. Code never changes that way."""
+    def repair(path):
+        if path["bare"] and not re.search(r"\.[A-Za-z]\w*$", path[0]):      # only with .py or so at the end:
+            return path[0]                                                  # "Name\tAge" is no path
+        return path[0].replace("\\", r"\\")
+
+    if gaming.coding:
+        code = raw.find("```", raw.find("{"))        # the first ``` can be around the JSON
+        text, code = (raw, "") if code < 0 else (raw[:code], raw[code:])
+        raw = _PATH.sub(repair, text) + code
     return _BACKSLASH.sub(lambda m: "'" if m[1] else r"\\" if m[2] else m[0], raw)
 
 

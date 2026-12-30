@@ -497,6 +497,15 @@ class Questions(CodingTest):
                         self.assertEqual(" ".join(answer.split()), wanted)
                         self.assertEqual(json.loads(brain.history[-1]["content"])["action"], "none")
 
+    def test_correct_json_stays_the_same(self):
+        for text in ("def f():\n\treturn 1", "if x:\nreturn", "Name\tAge.", "One\ttwo\nthree", "Use C:\\new\nThen stop.",
+                     "Like this:\n```\npath = 'C:\\temp'\nx\ty.py\nC:\nnew\n```", "1\t2.5", "It works.\nthen stop."):
+            for raw in (dumps({"action": "none", "reply": text}), "```json\n" + dumps({"reply": text}) + "\n```"):
+                with self.subTest(raw=raw):
+                    self.assertEqual(brain._fix_backslashes(raw), raw)
+        gaming.coding = False              # Ollama always writes correct JSON
+        self.assertEqual(brain._fix_backslashes(r"C:\new"), r"C:\new")
+
     def test_action_with_a_line_break(self):
         self.lm.answer = '{"action": "add_note", "text": "milk\nC:\\data"}'
         with mock.patch.object(actions, "add_note", return_value="Done.") as add, \
