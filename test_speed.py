@@ -129,6 +129,11 @@ class Thinking(test_gaming.GamingTest):
             self.assertEqual(early["options"], {**question["options"], "num_predict": 1})
             self.assertEqual((early["model"], early["think"]), (question["model"], question["think"]))
 
+    def test_code_from_coding_mode_is_left_out_both_times(self):
+        self.say("Hello")
+        brain.history[-1]["code"] = "print()"
+        self.test_reads_the_conversation_while_you_talk()
+
     def test_forgetting_is_rare(self):
         again, before = 0, []
         for _ in range(40):

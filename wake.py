@@ -227,7 +227,8 @@ def _think_and_talk(heard):
     def say(sentence):
         if mouth.STOP.is_set():      # you interrupted - stop reading the answer
             raise _Interrupted
-        sentences.put(sentence)
+        if sentence:                 # "" only asks if you interrupted, while there is nothing to say
+            sentences.put(sentence)
 
     t = threading.Thread(target=speaker, daemon=True)
     t.start()
@@ -401,6 +402,8 @@ else:
     ears.load_best()
 
 # Write every microphone Windows reports into the log (helps when choosing INPUT_DEVICE)
+with gaming.lock:             # not while Nova says a missed reminder
+    ears.restart_audio()      # loading took a while: maybe a headset was connected since then
 print("Microphones found:")
 _seen = set()
 for _d in sd.query_devices():

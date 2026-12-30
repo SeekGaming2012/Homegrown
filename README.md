@@ -24,7 +24,7 @@ https://github.com/user-attachments/assets/3ce1812d-eb7a-459b-854a-74f783d613d4
 | "Close FC 27" | Asks "are you sure?" first. Say yes and it closes the game (unsaved progress is lost) |
 | "What time is it?" | Tells the time |
 | Any question, "tell me a story", "explain..." | Answers with the local AI model and starts talking after the first sentence |
-| "Hey Nova" (or F9) while it is talking, then "stop" | Interrupts it |
+| "Hey Nova" (or F9) while it is talking or thinking, then "stop" | Interrupts it |
 | "Change your voice" / "Use Amy's voice" / "Which voices do you have?" | Switches between the voices you downloaded |
 | "Pirate mode" / "Commentator mode" / "Butler mode" / "Back to normal" | Changes how Nova talks |
 | "Gaming mode" / "Gaming mode for Phasmophobia" / "Gaming mode off" | Keeps the graphics card free for your game (see "Gaming mode") |
@@ -33,6 +33,7 @@ https://github.com/user-attachments/assets/3ce1812d-eb7a-459b-854a-74f783d613d4
 | "Note that I need to buy milk" / "Read my notes" / "Delete the note about milk" | Keeps notes for you, saved on your PC |
 | "In Phasmophobia, which ghost has orbs, spirit box and D.O.T.S.?" | Answers game questions from your own notes files (see "Game helper") |
 | "What's on my screen?" / "What does this error say?" | Takes one screenshot and answers about it |
+| "Write a Python function that..." (in coding mode) | Says what the code does and puts the code on your clipboard |
 | "Summarise what I copied" / "Translate what I copied into French" | Works with the text you copied (Ctrl+C) and puts the answer back on your clipboard |
 
 It can only run the actions listed in `actions.py`. The AI never runs its own commands on your PC.
@@ -69,6 +70,7 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `coding.py` | Coding mode: starts and stops the coding model in LM Studio |
 | `screen.py` | Takes a screenshot when you ask about your screen |
 | `clipboard.py` | Reads the text you copied and puts the answer back |
+| `check.py` | Says what is ready and what is missing, and can download it for you |
 | `config.py` | Settings: model, mic, voice, wake word, hotkey, assistant name |
 
 ## Sounds
@@ -101,7 +103,7 @@ Windows only shows tray icons on the main monitor, so Nova draws the same dot on
 ## Requirements
 
 - Windows 10 or 11
-- Python 3.14 (tested). Do not use a brand-new Python version, the AI libraries often need months to support it
+- Python 3.14, 64-bit (tested). Not 3.15: some of the AI libraries can't be installed on it yet (December 2026)
 - [Ollama](https://ollama.com) with a model of about 12B parameters, for example `gemma4:12b`. Bigger models are too slow to talk to
 - A microphone. A USB or wired mic works much better than a Bluetooth headset (see Troubleshooting)
 - An NVIDIA graphics card. **12 GB of VRAM is recommended** (for example RTX 3060 12 GB, RTX 4070 or RTX 5070)
@@ -130,20 +132,32 @@ Nova asks Ollama for a context of 8192. Ollama's own default can be much bigger 
 
 ## Setup
 
-1. Install Ollama and download a model:
+1. Install [Ollama](https://ollama.com/download). Then open PowerShell and download the AI model (about 8 GB):
    ```
    ollama pull gemma4:12b
    ```
-2. Install Python from python.org. Tick "Add python.exe to PATH" in the installer.
-3. Download this repo and open a terminal in its folder. Install the libraries:
+2. Install Python 3.14. On [python.org/downloads/windows](https://www.python.org/downloads/windows/), look for the newest version that starts with 3.14 and choose "Windows installer (64-bit)". The big download button at the top of that site gives a newer Python, which doesn't work yet. In the installer, tick "Add python.exe to PATH".
+3. Download this repo: the green Code button, then Download ZIP. Extract it to a folder where it can stay.
+4. Open the folder with `wake.py` in it, right-click an empty spot and choose "Open in Terminal" (Windows 10: hold Shift, right-click and choose "Open PowerShell window here"). Type:
    ```
-   pip install -r requirements.txt
+   python check.py
    ```
-4. Download a Piper voice from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/lessac/medium). You need both `en_US-lessac-medium.onnx` and `en_US-lessac-medium.onnx.json`. Put them in a folder called `models` inside the project folder.
-5. Open `config.py` and set `MODEL_NAME` to the name that `ollama list` shows.
-6. Optional: more voices and languages (see "Voices and personalities" and "Languages" below).
+   It says what is ready and what is missing, and asks if it may download or install it: the Python libraries (about 190 MB), the wake word files, Whisper (about 1.6 GB) and a voice (about 63 MB). Type `y` for yes. Nothing is installed or changed without a yes.
+5. When it says that everything is here, start Nova (see "Running it").
+6. Optional: more voices and languages (see "Voices and personalities" and "Languages"), gaming mode and coding mode. `check.py` shows what those need too.
 
-The models are not included in this repo because they are several gigabytes. The Whisper and wake word models download automatically the first time you run it, so the first start takes a few minutes longer (Whisper `large-v3-turbo` is about 1.6 GB).
+The models are not included in this repo because they are several gigabytes. After the setup, Nova works without internet, except for song searches.
+
+You can run `python check.py` again whenever something stops working. It can also test your microphone and speaker.
+
+**Another AI model?** Set `MODEL_NAME` in `config.py` to a name that `ollama list` shows.
+
+**Without the check.** These two commands do the same by hand. Whisper and the wake word files are downloaded the first time Nova starts.
+
+```
+python -m pip install -r requirements.txt
+python -m piper_tts.download_voices --data-dir models en_US-lessac-medium
+```
 
 ## Running it
 
@@ -153,7 +167,7 @@ python wake.py
 
 Wait until it says it is waiting, then say "Hey Nova" or press F9.
 
-To test the parts one by one:
+To test the parts one by one, quit Nova first (otherwise your timers and reminders go off twice):
 
 ```
 python brain.py    # type to the AI, no voice
@@ -171,7 +185,7 @@ python -m unittest
 
 1. Press Windows key + R, type `shell:startup` and press Enter.
 2. Right-click in the folder, choose New, then Shortcut.
-3. As the location, use `pythonw.exe` followed by the path to `wake.py`, both in quotes, for example:
+3. As the location, use `pythonw.exe` followed by the path to `wake.py`, both in quotes. When everything is ready, `python check.py` shows this line for your PC, to copy. It looks like this:
    ```
    "C:\Users\YOU\AppData\Local\Programs\Python\Python314\pythonw.exe" "C:\path\to\Homegrown\wake.py"
    ```
@@ -225,12 +239,18 @@ The number is the game's Steam App ID. You can find it in the game's Steam store
 
 **Voices** (how Nova sounds). Every Piper voice in the `models` folder shows up automatically. Each voice needs two files: the `.onnx` and the `.onnx.json`. Some good ones from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices/tree/main/en) (about 63 MB each):
 
-| Voice | Sounds like | Files |
+| Voice | Sounds like | Name |
 |---|---|---|
-| Lessac | American woman (default) | `en_US/lessac/medium/` |
-| Amy | American woman | `en_US/amy/medium/` |
-| Ryan | American man | `en_US/ryan/medium/` |
-| Alan | British man | `en_GB/alan/medium/` |
+| Lessac | American woman (default) | `en_US-lessac-medium` |
+| Amy | American woman | `en_US-amy-medium` |
+| Ryan | American man | `en_US-ryan-medium` |
+| Alan | British man | `en_GB-alan-medium` |
+
+To download one, open a terminal in Nova's folder and use its name:
+
+```
+python -m piper_tts.download_voices --data-dir models en_US-ryan-medium
+```
 
 Switch by saying "change your voice" or "use Ryan's voice", or in the tray icon under Voice. Your choice is remembered in `voice.txt`.
 
@@ -292,11 +312,13 @@ Say "gaming mode" and Nova moves to the processor, so the graphics card is free 
 
 It also works in Romanian ("modul gaming", "oprește modul gaming") and French ("mode jeu", "arrête le mode jeu"), and in the tray menu, where a tick shows that it is on. After a restart it is always off.
 
-Download the small model first:
+Download the small model first (5 to 8 GB):
 
 ```
 ollama pull gemma4:e2b
 ```
+
+The small Whisper (about 0.5 GB) is downloaded the first time you turn on gaming mode or coding mode. To have it before that, for example if you'll be without internet, run `python check.py`.
 
 To use another one, change `GAMING_MODEL` in `config.py`. If it can't see images, questions about your screen don't work in gaming mode.
 
@@ -310,13 +332,15 @@ Say "coding mode on" and Nova gets the PC ready for coding with a big local mode
 
 While it is on, the coding model (Qwen) also answers what you say after "Hey Nova", so you can ask it anything, set reminders or say "explain this code I copied". Nova's own AI model stays unloaded. Qwen answers without thinking first, to keep it quick, and may be slower while it is also working for your editor. While the model is still loading, only instant commands work, including timers.
 
+**Code by voice.** Ask for code, like "write a Python function that finds duplicate files". Nova says in a sentence or two what it does and puts the code itself on your clipboard, so you can paste it with Ctrl+V. This replaces what you had copied (Windows key + V shows older copies, if you turned that on). Then you can say "make it shorter" or "add comments". It also works with code you copied: "fix the bug in the code I copied". That can be about four times as long as in normal mode. Nova never runs code and never changes your files. Long code can take a minute or more: say "Hey Nova" to stop it, and your clipboard stays as it was.
+
 Questions go to LM Studio's server on your own PC (`127.0.0.1`), never to the internet. If you turned on API tokens in LM Studio's server settings, Nova can't ask it anything. "What's on my screen?" only works if the coding model can see images.
 
 Say "coding mode off" to unload the model, stop the server and close LM Studio, even if you opened LM Studio yourself. Your other programs stay open. Nova's own model loads again the next time you use it. If the model is still working on an answer, Nova first asks "Qwen is still working. Are you sure?" and only goes on after a clear yes. Turning on gaming mode also turns coding mode off, with the same question.
 
 It also works in Romanian ("modul coding", "oprește modul coding") and French ("mode code", "arrête le mode code"), and in the tray menu. If the model is still loaded in LM Studio when Nova starts, coding mode is on again right away, so Nova's own model doesn't compete for the graphics card. That also happens if you loaded that model yourself. Otherwise it is off after a restart.
 
-You need LM Studio with its `lms` command line tool, and the model from `CODING_MODEL`. If that model is already loaded, Nova uses it as it is, with the context it was loaded with. Other models in LM Studio are unloaded.
+To set it up, install LM Studio and open it once: that also installs its `lms` command line tool. Press Ctrl+2 in LM Studio, search for `qwen/qwen3.6-35b-a3b` (the model from `CODING_MODEL`) and download it (about 22 GB). `python check.py` shows if both are there. If that model is already loaded, Nova uses it as it is, with the context it was loaded with. Other models in LM Studio are unloaded.
 
 The default settings are for a 12 GB graphics card and 32 GB of memory. On our test PC (RTX 5070) they use 11.4 of 12.2 GB on the graphics card, Windows included, and 12 GB of normal memory. Lower `CODING_GPU` if your other programs need the graphics card. To see an estimate for other numbers without loading the model:
 
@@ -330,12 +354,12 @@ If a step fails, Nova says what went wrong, unloads what it had loaded and works
 
 Nova speaks **English, Romanian and French**. By default it hears which language you speak and answers in it, with a voice for that language. You can also lock it to one language in the tray icon under Language, which helps if it keeps guessing wrong on short commands.
 
-Each language needs its own Piper voice in the `models` folder (both the `.onnx` and `.onnx.json` file) from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices/tree/main):
+Each language needs its own Piper voice in the `models` folder. `python check.py` offers to download these two, or do it yourself in a terminal in Nova's folder:
 
-| Language | Voice | Files |
+| Language | Voice | Download it |
 |---|---|---|
-| Romanian | Mihai (man) | `ro/ro_RO/mihai/medium/` |
-| French | Siwis (woman) | `fr/fr_FR/siwis/medium/` |
+| Romanian | Mihai (man) | `python -m piper_tts.download_voices --data-dir models ro_RO-mihai-medium` |
+| French | Siwis (woman) | `python -m piper_tts.download_voices --data-dir models fr_FR-siwis-medium` |
 
 Without a voice for a language, Nova reads that language with the English voice, which sounds wrong.
 
@@ -372,7 +396,7 @@ If the file is missing or can't be loaded, Homegrown falls back to "Hey Jarvis" 
 
 The included model was trained on computer voices only, so it has never heard you. The `training` folder trains a new one on your own voice plus 900 computer voices. Everything runs on your PC, without Colab, and your recordings never leave it.
 
-1. Quit Nova (right-click the tray icon, Quit) and install two extra libraries: `pip install torch onnx`
+1. Quit Nova (right-click the tray icon, Quit) and install two extra libraries: `python -m pip install torch onnx`
 2. `python training/record.py train` (about 20 minutes). You say "Hey Nova" 80 times: normally, from far away, quietly, quickly and lazily. Then you talk about other things for 8 minutes, and let a game or music play for 5.
 3. `python training/record.py test` (about 15 minutes), on another day. That is 40 times "Hey Nova" and 12 minutes of other sound. Training never uses these, so they show how good the model really is.
 4. `python training/train.py`. The first time it downloads about 1.3 GB.
@@ -394,6 +418,11 @@ The more you record, the better the suggestion: new recordings are added to the 
 
 ## Troubleshooting
 
+First run `python check.py` in Nova's folder. It finds most problems with the setup and says what to do.
+
+- **`python` isn't recognised, or opens the Microsoft Store.** Python isn't installed, or "Add python.exe to PATH" wasn't ticked. Run the Python installer again, choose Modify and tick "Add Python to environment variables", then open a new terminal.
+- **Installing the libraries gives a page of errors.** Type `python --version`. If that isn't 3.14, install Python 3.14 (see "Setup") and use `py -V:3.14` instead of `python` in every command.
+- **"DLL load failed" when Nova starts.** Usually a part of Windows is missing. Install the [Visual C++ Redistributable](https://aka.ms/vc14/vc_redist.x64.exe) from Microsoft and restart the PC.
 - **It hears nothing at all.** If the log says `loudest 0.000`, the mic is muted (for example the mute button on top of a HyperX), or another app has taken it over. In the mic's Windows sound properties, under Advanced, turn off "Allow applications to take exclusive control".
 - **It does not react to the wake word.** Press F9 instead. Check `homegrown.log`. It shows which mic it is listening on and lists all mics it found. If it says "almost: Hey Nova score", it heard you but not clearly enough: speak a bit louder and closer to the mic, or see "Tuning the wake word".
 - **It wakes up by accident.** Look for "woke up" in `homegrown.log`. It shows which phrase it thought it heard, the score and the time. See "Tuning the wake word".
@@ -403,7 +432,7 @@ The more you record, the better the suggestion: new recordings are added to the 
 - **Answers get slower over time.** They shouldn't: Nova only remembers the last 20 messages.
 - **The first answer is slow.** The model has to load into your graphics card first. Nova starts loading it at the beep, while you talk. After that it stays loaded for 2 minutes. In gaming mode, or while a game from `GAMES` is running, it only loads when a sentence needs it, so the first question takes a bit longer then. Instant commands never wait for it.
 - **The tray menu opens behind the hidden icons window.** Drag Nova's icon out of the ^ area onto the taskbar, or turn on Python under Taskbar settings, Other system tray icons.
-- **Whisper runs on the CPU.** The log says which one it uses. To use an NVIDIA graphics card, install the extra NVIDIA files: `pip install nvidia-cublas-cu12 nvidia-cudnn-cu12`. Without them it still works, just slower.
+- **Whisper runs on the CPU.** The log says which one it uses. To use an NVIDIA graphics card, install the extra NVIDIA files (about 1.3 GB, `python check.py` offers it too): `python -m pip install nvidia-cublas-cu12 nvidia-cudnn-cu12`. Without them it still works, just slower.
 
 ## Known limits
 
@@ -415,7 +444,7 @@ The more you record, the better the suggestion: new recordings are added to the 
 - It can open apps, but not click or type inside them. It can read your screen, but not control it.
 - Romanian and French work, but not as well as English. The Romanian voice sounds a bit robotic, and a 12B model makes small grammar mistakes in Romanian. Very short commands can be detected as the wrong language.
 - The first question after Nova has been idle for 2 minutes is slow (10 to 20 seconds), because the AI model has to load into the graphics card again. Loading starts when you say "Hey Nova", and the model also reads its instructions then, while you are still talking. It unloads so your games get the VRAM back. Instant commands are not affected.
-- Song searches use the internet: the song name goes to YouTube or Spotify. The first start also downloads the Whisper and wake word models. Your voice, questions, notes, screenshots and clipboard stay on your PC.
+- Song searches use the internet: the song name goes to YouTube or Spotify. The setup, or else the first start, also downloads the Whisper and wake word models. Your voice, questions, notes, screenshots and clipboard stay on your PC.
 
 ## License
 
