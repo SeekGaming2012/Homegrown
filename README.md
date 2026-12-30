@@ -177,7 +177,7 @@ python -m unittest
    ```
 4. Name it Homegrown.
 
-`pythonw` runs it without a terminal window. Messages and errors are written to `homegrown.log` in the project folder. That includes what you say and what Nova answers, except answers about your screen or what you copied. The file stays on your PC but is never cleared by itself, so quit Nova and delete it whenever you want. To stop it, right-click the tray icon and choose Quit. Only one copy can run at a time.
+`pythonw` runs it without a terminal window. Messages and errors are written to `homegrown.log` in the project folder. That includes what you say and what Nova answers, except answers about your screen or what you copied. The file stays on your PC. When it is bigger than 1 MB, the next start makes it `homegrown.old.log` and deletes the one before that. To clear everything, quit Nova and delete both files. To stop it, right-click the tray icon and choose Quit. Only one copy can run at a time.
 
 ## Settings (config.py)
 

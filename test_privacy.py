@@ -92,6 +92,24 @@ class Log(NovaTest):
         self.assertNotIn("swordfish", self.log.getvalue())
         self.assertIn("Hi there.", self.log.getvalue())
 
+    def test_the_log_is_not_kept_forever(self):
+        def start(text):
+            with wake._open_log() as log:
+                log.write(text)
+
+        def read(name):
+            with open(name, encoding="utf-8") as f:
+                return f.read()
+
+        start("first")
+        start(", second")
+        self.assertEqual(read("homegrown.log"), "first, second")        # small: just goes on
+        with mock.patch.object(wake, "MAX_LOG", 5):
+            start("third time")
+            self.assertEqual((read("homegrown.old.log"), read("homegrown.log")), ("first, second", "third time"))
+            start("fourth")
+        self.assertEqual((read("homegrown.old.log"), read("homegrown.log")), ("third time", "fourth"))
+
 
 if __name__ == "__main__":
     unittest.main()

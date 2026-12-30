@@ -12,9 +12,22 @@ import traceback
 # Always work from this project's folder (needed when started from the Startup folder)
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 
+MAX_LOG = 1_000_000      # bytes, about 10,000 lines
+
+
+def _open_log(name="homegrown.log", old="homegrown.old.log"):
+    """What you say is in the log, so don't keep it forever: a full one becomes the old one, and that one goes."""
+    try:
+        if os.path.getsize(name) > MAX_LOG:
+            os.replace(name, old)
+    except OSError:          # there is no log yet, or another copy of Nova has it open
+        pass
+    return open(name, "a", buffering=1, encoding="utf-8")
+
+
 # With pythonw there is no terminal, so write messages and errors to a log file instead
 if sys.stdout is None or sys.stderr is None:
-    sys.stdout = sys.stderr = open("homegrown.log", "a", buffering=1, encoding="utf-8")
+    sys.stdout = sys.stderr = _open_log()
 
 # Only allow ONE copy of Jarvis to run (double-clicking the shortcut twice used to start two)
 import ctypes
