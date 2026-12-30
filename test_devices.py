@@ -110,21 +110,21 @@ class Whisper(DeviceTest):
     def whisper(self, size, device, **options):
         self.loaded.append(device)
 
-        def encode(features):
+        def encode(model, features):
             if device == "cuda" and self.gpu_problem:
                 raise self.gpu_problem
 
-        def detect_language(features):
-            encode(features)
+        def detect_language(model, features):
+            model.encode(features)
             return (*self.probabilities[0], self.probabilities)
 
-        def transcribe(audio, language, **options):
-            encode(audio)
+        def transcribe(model, audio, language, **options):
+            model.encode(audio)
             self.languages.append(language)
             return iter([types.SimpleNamespace(text=self.text)]), None
 
-        return types.SimpleNamespace(transcribe=transcribe, encode=encode, detect_language=detect_language,
-                                     feature_extractor=lambda audio: np.zeros((80, 101)))
+        return type("Model", (), dict(transcribe=transcribe, encode=encode, detect_language=detect_language,
+                                      feature_extractor=lambda model, audio: np.zeros((80, 101))))()
 
     def test_graphics_card_or_processor(self):
         for setting, problem, used in (("auto", None, "cuda"), ("cpu", None, "cpu"),
