@@ -211,7 +211,8 @@ class CloseOnRealWindows(unittest.TestCase):
         ping = os.path.join(os.environ["SystemRoot"], "System32", "ping.exe")
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as game, \
                 tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as other, \
-                mock.patch("subprocess.run", REAL_RUN), mock.patch("ctypes.windll", REAL_WINDLL):
+                mock.patch("subprocess.run", REAL_RUN), mock.patch("subprocess.Popen", REAL_POPEN), \
+                mock.patch("ctypes.windll", REAL_WINDLL):
             running = []
             for folder in (game, other):
                 program = shutil.copy(ping, os.path.join(folder, "NovaTestGame.exe"))
