@@ -10,6 +10,7 @@ import re
 import site
 import sys
 import time
+from ctypes import wintypes
 
 
 def _add_nvidia_dlls():
@@ -140,26 +141,44 @@ def _transcribe(audio):
     return text
 
 
-def _count_devices():
-    """How many microphones and speakers Windows has right now. This is quick and disturbs nothing."""
-    return ctypes.windll.winmm.waveInGetNumDevs(), ctypes.windll.winmm.waveOutGetNumDevs()
+class _WAVEOUTCAPS(ctypes.Structure):
+    _fields_ = [("maker", wintypes.WORD), ("product", wintypes.WORD), ("version", wintypes.UINT),
+                ("name", wintypes.WCHAR * 32), ("formats", wintypes.DWORD), ("channels", wintypes.WORD),
+                ("reserved", wintypes.WORD), ("support", wintypes.DWORD)]
 
 
-_counted = _count_devices()     # when the list of devices was made
+def _default_speaker():
+    """The name of the speaker that is chosen in Windows, or "" if there is none."""
+    winmm = ctypes.windll.winmm
+    ANY_SPEAKER, WHICH_IS_IT = ctypes.c_void_p(0xFFFFFFFF), 0x2015     # the sound library asks it like this too
+    number, flags, speaker = wintypes.DWORD(0xFFFFFFFF), wintypes.DWORD(), _WAVEOUTCAPS()
+    winmm.waveOutMessage(ANY_SPEAKER, WHICH_IS_IT, ctypes.byref(number), ctypes.byref(flags))
+    if number.value != 0xFFFFFFFF:
+        winmm.waveOutGetDevCapsW(ctypes.c_void_p(number.value), ctypes.byref(speaker), ctypes.sizeof(speaker))
+    return speaker.name
+
+
+def _look_at_devices():
+    """How many microphones and speakers Windows has right now, and which speaker is chosen.
+    This is quick and disturbs nothing."""
+    return ctypes.windll.winmm.waveInGetNumDevs(), ctypes.windll.winmm.waveOutGetNumDevs(), _default_speaker()
+
+
+_known_devices = _look_at_devices()     # when the sound library made its list
 
 
 def devices_changed():
-    """Was something plugged in or out? The sound library only looks when it starts, so until it is
-    restarted it doesn't know about a new device, and keeps talking to the old speaker."""
-    return _count_devices() != _counted
+    """Was something plugged in or out, or another speaker chosen? The sound library only looks when it
+    starts, so until it is restarted it doesn't know a new device, and keeps talking to the old speaker."""
+    return _look_at_devices() != _known_devices
 
 
 def restart_audio():
     """Let the sound library look for devices again. This cuts off everything that is playing."""
-    global _counted
+    global _known_devices
     sd.stop()                   # first, or it would close the last sound again later, when that is gone
     sd._terminate()
-    _counted = _count_devices()
+    _known_devices = _look_at_devices()
     sd._initialize()
 
 

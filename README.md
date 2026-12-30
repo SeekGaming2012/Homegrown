@@ -51,6 +51,7 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `training/` | Trains and measures a "Hey Nova" model on your own voice |
 | `ears.py` | Records your mic until you stop talking and turns speech into text |
 | `brain.py` | Sends the text to the local model, which answers or picks an action |
+| `interruptible.py` | Lets you interrupt the model while it is still thinking |
 | `commands.py` | Recognises simple commands, so they run instantly without the AI model |
 | `actions.py` | The list of things it is allowed to do on your PC, including your games |
 | `mouth.py` | Turns the answer into speech and plays it |

@@ -226,7 +226,9 @@ def _think_and_talk(heard):
     t.start()
     try:
         return brain.think_stream(heard, say, ears.last_language)
-    except brain.Interrupted:        # it did nothing, and it's no longer in the history
+    except brain.Interrupted:        # it did nothing, so the model must not see your question later
+        if brain.history[-1]["role"] == "user":
+            brain.history.pop()
         return "(interrupted)", True
     except _Interrupted:             # answered, as far as the model knows: don't let it start again
         brain.history.append({"role": "assistant", "content": '{"action": "none", "reply": "(interrupted)"}'})
@@ -333,7 +335,7 @@ def run_forever():
                 hits, i, best, best_phrase = 0, 0, 0.0, ""
                 while device is not None or i < int(5 / 0.08):   # fallback mic: re-check every 5 s
                     if i % int(5 / 0.08) == 0 and ears.devices_changed():
-                        print("(a microphone or speaker was connected or disconnected)")
+                        print("(a microphone or speaker was connected or disconnected, or another speaker was chosen)")
                         last_device = None               # maybe your real mic is back
                         break
                     i += 1
