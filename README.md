@@ -260,7 +260,7 @@ Switch by saying "change your voice" or "use Ryan's voice", or in the tray icon 
 
 ## Notes, screen and clipboard
 
-**Notes.** "Note that...", "read my notes", "delete the last note", "delete the note about milk", "delete all my notes". If several notes match, Nova lists them and deletes nothing. They are saved in `notes.json` on your PC (never uploaded to GitHub) and survive a restart. After "delete all my notes", the old ones are still in `notes.old.json`, in case Nova misunderstood you.
+**Notes.** "Note that...", "read my notes", "delete the last note", "delete the note about milk", "delete all my notes". If several notes match, Nova lists them and deletes nothing. If it isn't clear that you want to delete something ("forget it"), or Nova finds another note than you named, it asks "should I delete it?" first and only does it after a yes. They are saved in `notes.json` on your PC (never uploaded to GitHub) and survive a restart. After "delete all my notes", the old ones are still in `notes.old.json`, in case Nova misunderstood you.
 
 **Screen.** "What's on my screen?", "what does this error say?", "translate this page". Nova takes one screenshot, only when you ask, and sends it to your local model. It is not saved. This needs a model that can see images: run `ollama show <your model>` and look for `vision` under Capabilities (`gemma4:12b` has it). Small text is sometimes misread, and games in exclusive fullscreen can give a black screenshot (borderless windowed works).
 
@@ -306,7 +306,7 @@ The log shows how long each command took, counted from when you stopped talking:
 
 "Pause" and "play" press the same media key, just like "mute" and "unmute". So "pause" when nothing is playing can start the music.
 
-If several timers or reminders match, Nova lists them and cancels nothing. "Cancel all timers" doesn't ask "are you sure?" and leaves your reminders alone.
+If several timers or reminders match, Nova lists them and cancels nothing. If it isn't clear that you want to cancel one, it asks first, like with notes. "Cancel all timers" doesn't ask "are you sure?" and leaves your reminders alone.
 
 ## Gaming mode
 
