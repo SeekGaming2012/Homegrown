@@ -1,11 +1,13 @@
 """Tests for how fast Nova answers. Run:  python -m unittest -v test_speed"""
 import contextlib
+import gc
 import importlib.util
 import io
 import os
 import threading
 import time
 import unittest
+import weakref
 from unittest import mock
 
 import numpy as np
@@ -31,18 +33,51 @@ class Quietly(unittest.TestCase):
 
 
 class Whisper(Quietly):
+    class Model:
+        """Like the real one: transcribe() and detect_language() use encode()."""
+
+        def __init__(self, *args, **options):
+            self.encoded = 0
+
+        def feature_extractor(self, audio):
+            return np.append(audio, 0)[None]
+
+        def encode(self, features):
+            self.encoded += 1
+            return features.sum()
+
+        def detect_language(self, features):
+            self.encode(features)
+            return "ro", 0.9, [("ro", 0.9)]
+
+        def transcribe(self, audio, language, **options):
+            return [mock.Mock(text=f"{language} {self.encode(audio[None]):.0f}", avg_logprob=-0.2)], None
+
+    def hear(self, *sounds):
+        with mock.patch.multiple(ears, last_language="en", get_speech_timestamps=lambda audio: ["all of it"],
+                                 collect_chunks=lambda audio, parts: ([audio], None)), \
+                mock.patch.object(ears.language, "setting", return_value="auto"):
+            return [ears._transcribe(np.full(10, sound)) for sound in sounds]
+
     def test_slowest_part_only_once(self):
         """The language and the text come from the same sound."""
-        encode = mock.Mock(side_effect=lambda features: ("encoded", features.sum()))
-        model = mock.Mock(encode=encode)
-        with mock.patch.object(ears, "WhisperModel", return_value=model):
-            self.assertIs(ears._whisper("small"), model)
-        sound = np.ones((80, 3000))
-        first = model.encode(sound)
-        self.assertIs(model.encode(sound.copy()), first)
-        self.assertEqual(encode.call_count, 1)
-        self.assertNotEqual(model.encode(sound * 2), first)
-        self.assertEqual(encode.call_count, 2)
+        with mock.patch.object(ears, "_model", self.Model()):
+            self.assertEqual(self.hear(1, 2, 2), ["ro 10", "ro 20", "ro 20"])
+            self.assertEqual(ears._model.encoded, 3)            # without it: 6
+
+    def test_old_model_makes_room_right_away(self):
+        """Gaming mode and coding mode need its place on the graphics card."""
+        with mock.patch.object(ears, "WhisperModel", self.Model), \
+                mock.patch.multiple(ears, _model=None, _on_gpu=False, _gaming=False):
+            gc.disable()                # Python would find it some time later
+            self.addCleanup(gc.enable)
+            ears._load(gpu=True)
+            for gaming_mode in (True, False, True):
+                self.hear(1)
+                old = weakref.ref(ears._model)
+                with mock.patch.object(ears, "load_best", lambda: ears._load(gpu=True)):
+                    ears.switch(gaming_mode)
+                self.assertIsNone(old())
 
     def test_language_from_the_same_sound(self):
         model, sound = mock.Mock(), np.ones(16000, dtype=np.float32)
