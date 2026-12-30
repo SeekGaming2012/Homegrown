@@ -24,6 +24,7 @@ import config
 import emojis
 import gaming
 import interruptible
+import offline
 
 OPEN_TIMEOUT = 90              # seconds
 LOAD_TIMEOUT = 600             # seconds. Loading 22 GB from a slow disk takes minutes
@@ -227,7 +228,7 @@ def _post(messages, stream, timeout):
             "reasoning_effort": "none"}        # answer right away, without thinking first
     for _ in range(3):
         try:
-            r = requests.post(_url(), json=body, timeout=timeout, stream=stream)
+            r = requests.post(_url(), json=body, timeout=timeout, stream=stream, proxies=offline.DIRECT)
         except (requests.ConnectionError, RuntimeError, ValueError) as e:     # ValueError: lms didn't write JSON
             if interruptible.hung_up():
                 raise
@@ -401,7 +402,7 @@ def _unload_ollama():
     ours = {m if ":" in m else m + ":latest" for m in (config.MODEL_NAME, config.GAMING_MODEL)}
 
     def loaded():
-        r = requests.get(url, timeout=10)
+        r = requests.get(url, timeout=10, proxies=offline.DIRECT)
         r.raise_for_status()
         return ours & {m["name"] for m in r.json().get("models", [])}
 

@@ -61,6 +61,7 @@ def _load_wake():
           _terminate=lambda: None, _initialize=lambda: None)
     _fake("openwakeword", utils=mock.Mock())
     _fake("openwakeword.model", Model=mock.Mock())
+    _fake("onnxruntime", disable_telemetry_events=mock.Mock())
     _fake("faster_whisper", WhisperModel=mock.MagicMock())
     _fake("mouth", STOP=threading.Event(), speak=mock.Mock(), saying_wake_word=lambda: False)
     _fake("sounds", beep=mock.Mock())
@@ -565,11 +566,11 @@ class AuditFixes(NovaTest):
             for name in ("Phasmophobia.exe", "UnityCrashHandler64.exe"):
                 open(os.path.join(folder, name), "w").close()
             self.assertEqual(actions._game_exe_names(folder), {"phasmophobia.exe"})
-            with mock.patch.object(actions, "_running_exes", return_value={"unitycrashhandler64.exe"}):
+            with mock.patch.object(actions, "_running_programs", return_value=[("unitycrashhandler64.exe", 1)]):
                 self.assertEqual(actions._close_programs_in(folder), "That game isn't running.")
-            with mock.patch.object(actions, "_running_exes", return_value={"phasmophobia.exe"}):
+            with mock.patch.object(actions, "_running_programs", return_value=[("phasmophobia.exe", 1)]):
                 self.assertEqual(actions._close_programs_in(folder), "I couldn't close the game.")
-            with mock.patch.object(actions, "_running_exes", side_effect=[{"phasmophobia.exe"}, set()]):
+            with mock.patch.object(actions, "_running_programs", side_effect=[[("phasmophobia.exe", 1)], [], []]):
                 self.assertEqual(actions._close_programs_in(folder), "Game closed.")
 
     def test_screen_and_clipboard_problems_in_your_language(self):
@@ -608,7 +609,7 @@ class AuditFixes(NovaTest):
 
         with tempfile.TemporaryDirectory() as folder, \
                 mock.patch.dict(actions._folder_cache, clear=True), mock.patch.dict(actions._exe_cache, clear=True), \
-                mock.patch.object(actions, "_running_exes", return_value={"fc27.exe"}), \
+                mock.patch.object(actions, "_running_programs", return_value=[("fc27.exe", 1)]), \
                 mock.patch.object(actions, "_steam_game_folder", return_value=None) as find:
             self.assertIsNone(actions.running_game(["fc_27"]))      # not installed
             find.return_value = folder

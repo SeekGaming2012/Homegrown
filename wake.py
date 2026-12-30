@@ -12,9 +12,22 @@ import traceback
 # Always work from this project's folder (needed when started from the Startup folder)
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 
+MAX_LOG = 1_000_000      # bytes, about 10,000 lines
+
+
+def _open_log(name="homegrown.log", old="homegrown.old.log"):
+    """What you say is in the log, so don't keep it forever: a full one becomes the old one, and that one goes."""
+    try:
+        if os.path.getsize(name) > MAX_LOG:
+            os.replace(name, old)
+    except OSError:          # there is no log yet, or another copy of Nova has it open
+        pass
+    return open(name, "a", buffering=1, encoding="utf-8")
+
+
 # With pythonw there is no terminal, so write messages and errors to a log file instead
 if sys.stdout is None or sys.stderr is None:
-    sys.stdout = sys.stderr = open("homegrown.log", "a", buffering=1, encoding="utf-8")
+    sys.stdout = sys.stderr = _open_log()
 
 # Only allow ONE copy of Jarvis to run (double-clicking the shortcut twice used to start two)
 import ctypes
@@ -25,6 +38,7 @@ if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
     print("Jarvis is already running - not starting a second copy.")
     sys.exit(0)
 
+import offline      # before openwakeword, which loads ONNX Runtime
 import openwakeword
 import sounddevice as sd
 from openwakeword.model import Model
@@ -44,6 +58,7 @@ import mouth
 from mouth import speak
 from wakescore import FRAME, Scorer
 
+offline.no_reports()
 THRESHOLD = getattr(config, "WAKE_THRESHOLD", 0.3)
 HITS_NEEDED = 1       # how many 80 ms chunks in a row must sound like the wake word
 
@@ -276,7 +291,8 @@ def handle_command(stream):
             asked = time.time()
             answer, already_spoken = _think_and_talk(heard)
             print(f"(model answered after {time.time() - asked:.1f}s)")
-            print(f"{config.ASSISTANT_NAME}:", answer)
+            print(f"{config.ASSISTANT_NAME}:", f"(about your screen or what you copied: {len(answer)} characters, "
+                  "not written down)" if brain.was_private else answer)
             if not already_spoken:               # actions: say the result now
                 print(f"(end of speech to action: {time.time() - ears.speech_ended:.1f}s, "
                       f"{'instant' if brain.was_instant else 'model'})")

@@ -146,8 +146,10 @@ def check_sound_devices(config):
         say(MISSING, "A real microphone. Windows only sees: " + ", ".join(names))
     else:
         say(READY, "Microphone: " + ", ".join(mics))
-        if wanted and wanted != "auto" and not any(wanted.lower() in name.lower() for name in names):
-            say(NOTE, f'None of them is called "{wanted}" (INPUT_DEVICE in config.py), so Nova picks one itself.')
+        # In every sound system, like ears.py: the default one cuts names off after 31 letters
+        everywhere = [d["name"].lower() for d in devices if d["max_input_channels"] > 0]
+        if wanted and wanted.lower() != "auto" and not any(wanted.lower() in name for name in everywhere):
+            say(NOTE, f'No microphone is called "{wanted}" (INPUT_DEVICE in config.py), so Nova picks one itself.')
     speakers = any(d["hostapi"] == api and d["max_output_channels"] > 0 for d in devices)
     if speakers:
         say(READY, "Speaker or headphones: " + sd.query_devices(kind="output")["name"])
