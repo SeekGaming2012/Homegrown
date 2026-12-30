@@ -173,7 +173,9 @@ def _fullscreen_on(mon):
         style = user32.GetWindowLongW(hwnd, EX_STYLE)
         if style & LAYERED and style & (CLICK_THROUGH | NO_FOCUS):
             return True                       # an overlay, like NVIDIA's: always there, and you see through it
-        if (r.left, r.top, r.right, r.bottom) == mon:
+        BORDER = 100                          # some games have one, just outside the screen
+        outside = mon[0] - r.left, mon[1] - r.top, r.right - mon[2], r.bottom - mon[3]
+        if all(0 <= pixels < BORDER for pixels in outside):
             result["full"] = True
             return False
         on_mon = r.left >= mon[0] and r.right <= mon[2] and r.top >= mon[1] and r.bottom <= mon[3]

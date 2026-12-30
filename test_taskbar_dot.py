@@ -176,8 +176,16 @@ class Fullscreen(unittest.TestCase):
     def test_a_game(self):
         self.assertTrue(self.full(*self.SCREEN))
 
+    def test_a_game_with_a_border_outside_the_screen(self):
+        self.assertTrue(self.full(19992, -31, 21928, 1088))
+        self.assertTrue(self.full(20000, 0, 21920, 1081))
+
     def test_a_normal_window(self):
         self.assertFalse(self.full(20000, 0, 21920, 1032))
+        self.assertFalse(self.full(19992, -8, 21928, 1040))      # maximised: a bit bigger than its place
+
+    def test_a_window_over_all_monitors(self):        # like the desktop itself
+        self.assertFalse(self.full(18080, 0, 21920, 1080))
 
     def test_an_overlay_you_see_through(self):        # NVIDIA's is always there
         LAYERED, CLICK_THROUGH = 0x80000, 0x20
