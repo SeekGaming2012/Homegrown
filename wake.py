@@ -25,7 +25,6 @@ if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
     print("Jarvis is already running - not starting a second copy.")
     sys.exit(0)
 
-import numpy as np
 import openwakeword
 import sounddevice as sd
 from openwakeword.model import Model
@@ -43,9 +42,9 @@ import language
 from ears import _input_device, listen
 import mouth
 from mouth import speak
+from wakescore import FRAME, Scorer
 
-FRAME = 1280          # 80 ms of audio at 16 kHz - what openWakeWord expects
-THRESHOLD = 0.3       # raise it (max 1.0) if it wakes up by accident, lower it if it misses you
+THRESHOLD = getattr(config, "WAKE_THRESHOLD", 0.3)
 HITS_NEEDED = 1       # how many 80 ms chunks in a row must sound like the wake word
 
 openwakeword.utils.download_models()  # only downloads the first time
@@ -131,15 +130,13 @@ def confirm_pending(stream):
     speak(result, lang)
 
 
-def _score(audio, level):
-    """How much this sounds like the wake word (0 to 1). level: how loud it was before this.
-    Quiet mics are boosted first. Returns the score, the new level and the boost."""
-    audio = np.squeeze(audio)
-    # Aim for loud speech around half of full volume
-    level = max(level * 0.995, float(np.abs(audio).max()))
-    gain = min(8.0, max(1.0, 0.5 / level)) if level > 0.003 else 1.0   # only boost, never turn down
-    pcm = (np.clip(audio * gain, -1, 1) * 32767).astype(np.int16)
-    return max(detector.predict(pcm).values()), level, gain
+def _hear(scorer, audio):
+    """The phrase and score of this bit of audio. Nova's own "Hey Nova" from the speakers doesn't count."""
+    phrase, score = scorer.score(audio)
+    if score > THRESHOLD and mouth.saying_wake_word():
+        print(f"(ignored {phrase}, score {score:.2f}: Nova said it itself)")
+        score = 0.0
+    return phrase, score
 
 
 class _InterruptWatcher:
@@ -155,7 +152,7 @@ class _InterruptWatcher:
 
     def _watch(self):
         detector.reset()
-        level, best = 0.0, 0.0
+        scorer, best = Scorer(detector), 0.0
         print("(listening for the wake word while talking)")
         while self.running:
             try:
@@ -163,15 +160,17 @@ class _InterruptWatcher:
             except Exception as e:
                 print(f"(interrupt watcher stopped: {e})")
                 return
-            score, level, _ = _score(audio, level)
+            phrase, score = _hear(scorer, audio)
             if hotkey.pressed.is_set():          # the hotkey also interrupts
                 hotkey.pressed.clear()
-                score = 1.0
+                print("(interrupted by the hotkey)")
+                mouth.STOP.set()
+                return
             if score > best + 0.05:
                 best = score
-                print(f"(while talking: wake word score {score:.2f}, mic level {level:.2f})")
+                print(f"(while talking: {phrase} score {score:.2f}, mic level {scorer.level:.2f})")
             if score > THRESHOLD:
-                print("(interrupted)")
+                print(f"(interrupted by {phrase}, score {score:.2f}, at {time.strftime('%H:%M:%S')})")
                 mouth.STOP.set()
                 return
 
@@ -325,20 +324,25 @@ def run_forever():
             with sd.InputStream(samplerate=16000, channels=1, dtype="float32",
                                 blocksize=FRAME, device=device) as stream:
                 detector.reset()
-                hits, i, best, level = 0, 0, 0.0, 0.0
+                scorer = Scorer(detector)
+                hits, i, best, best_phrase = 0, 0, 0.0, ""
                 while device is not None or i < int(5 / 0.08):   # fallback mic: re-check every 5 s
                     i += 1
                     audio, _ = stream.read(FRAME)
-                    score, level, gain = _score(audio, level)
-                    if score > 0.2:
-                        best = max(best, score)
-                    if hotkey.pressed.is_set():          # hotkey = same as saying the wake word
+                    phrase, score = _hear(scorer, audio)
+                    if score > max(best, 0.2):
+                        best, best_phrase = score, phrase
+                    by_hotkey = hotkey.pressed.is_set()
+                    if by_hotkey:                        # hotkey = same as saying the wake word
                         hotkey.pressed.clear()
                         print("(hotkey pressed)")
-                        score, hits = 1.0, HITS_NEEDED - 1
-                    if score > THRESHOLD:
+                        hits = HITS_NEEDED - 1
+                    if by_hotkey or score > THRESHOLD:
                         hits += 1
                         if hits >= HITS_NEEDED:
+                            if not by_hotkey:
+                                print(f"(woke up: {phrase} score {score:.2f}, needs {THRESHOLD}, mic level "
+                                      f"{scorer.level:.2f}, boost x{scorer.gain:.1f}, at {time.strftime('%H:%M:%S')})")
                             try:
                                 with gaming.lock:      # the tray can't switch modes halfway
                                     handle_command(stream)
@@ -351,8 +355,8 @@ def run_forever():
                             stream.read(stream.read_available or 1)  # drop audio from while it talked
                     else:
                         if best and score < 0.05:   # a near miss just ended - log its best score
-                            print(f"(almost: best wake word score {best:.2f}, needs {THRESHOLD}, "
-                                  f"mic level {level:.2f}, boost x{gain:.1f})")
+                            print(f"(almost: {best_phrase} score {best:.2f}, needs {THRESHOLD}, mic level "
+                                  f"{scorer.level:.2f}, boost x{scorer.gain:.1f}, at {time.strftime('%H:%M:%S')})")
                             best = 0.0
                         hits = 0
         except sd.PortAudioError as e:   # e.g. headset switched off, or no mic at all
