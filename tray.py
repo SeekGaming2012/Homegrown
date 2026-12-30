@@ -9,6 +9,7 @@ Right-click it to open the log or quit.
 
 If pystray or Pillow aren't installed, everything still works, just without the icon.
 """
+import atexit
 import os
 import threading
 
@@ -168,8 +169,16 @@ def refresh_menu():
             pass  # never let the icon break the assistant
 
 
+def _remove_icon():
+    """Otherwise Windows keeps showing it after Nova has stopped, until your mouse passes over it."""
+    try:
+        _icon.visible = False
+    except Exception:
+        pass
+
+
 def _quit(icon, item):
-    icon.stop()
+    _remove_icon()
     os._exit(0)   # stops the whole assistant right away
 
 
@@ -246,6 +255,7 @@ def start():
         ),
     )
     threading.Thread(target=_icon.run, daemon=True).start()
+    atexit.register(_remove_icon)           # Ctrl+C, or an error that stops Nova
     threading.Thread(target=_keep_menu_on_top, daemon=True).start()
     try:
         import taskbar_dot                  # the dot on other monitors' taskbars, or next to Smooth
