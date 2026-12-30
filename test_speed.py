@@ -47,8 +47,8 @@ class Whisper(Quietly):
     def test_language_from_the_same_sound(self):
         model, sound = mock.Mock(), np.ones(16000, dtype=np.float32)
         model.feature_extractor.return_value = np.arange(20).reshape(2, 10)
-        model.detect_language.return_value = ("it", 0.6, [("it", 0.6), ("ro", 0.35), ("en", 0.05)])
-        model.transcribe.return_value = [mock.Mock(text=" Bună.")], None
+        model.detect_language.return_value = ("ro", 0.55, [("ro", 0.55), ("it", 0.4), ("en", 0.05)])
+        model.transcribe.return_value = [mock.Mock(text=" Bună.", avg_logprob=-0.2)], None
         with mock.patch.multiple(ears, _model=model, last_language="en", get_speech_timestamps=lambda audio: ["part"],
                                  collect_chunks=lambda audio, parts: ([audio[:8000]], None)), \
                 mock.patch.object(ears.language, "setting", return_value="auto"):

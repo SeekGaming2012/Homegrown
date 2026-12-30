@@ -217,6 +217,48 @@ class DuringTheBeep(HearingTest):
         self.assertEqual([len(audio) for audio in seen], [15 * 1280])
 
 
+class ChoosingTheLanguage(unittest.TestCase):
+    def understand(self, probs, written, last="en"):
+        """probs: what Whisper thinks of the sound. written: {language: (text, how well it fits)}."""
+        def transcribe(audio, language, **options):
+            self.tried.append(language)
+            text, fit = written[language]
+            return iter([mock.Mock(text=" " + text, avg_logprob=fit)] if text else []), None
+        self.tried = []
+        model = mock.Mock(transcribe=transcribe)
+        model.feature_extractor.return_value = np.zeros((2, 10))
+        model.detect_language.return_value = ("en", 0.5, list(probs.items()))
+        with mock.patch.multiple(ears, _model=model, last_language=last, get_speech_timestamps=lambda audio: ["part"],
+                                 collect_chunks=lambda audio, parts: ([audio], None)), \
+                mock.patch.object(ears.language, "setting", return_value="auto"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            return ears._transcribe(np.zeros(16000, dtype=np.float32)), ears.last_language
+
+    def test_sure(self):
+        self.assertEqual(self.understand({"ro": 0.6, "it": 0.3}, {"ro": ("Mai tare.", -0.5)}), ("Mai tare.", "ro"))
+        self.assertEqual(self.tried, ["ro"])
+
+    def test_not_sure(self):
+        written = {"en": ("The skin is Spotify", -0.79), "ro": ("Deschide Spotify.", -0.41),
+                   "fr": ("Lesquina Spotify.", -0.83)}
+        self.assertEqual(self.understand({"es": 0.19, "en": 0.15, "ro": 0.14}, written), ("Deschide Spotify.", "ro"))
+
+    def test_a_tie_stays_in_your_language(self):
+        written = {"en": ("Da.", -0.5), "ro": ("Da.", -0.55), "fr": ("Da.", -0.56)}
+        for last in ("en", "ro", "fr"):
+            self.assertEqual(self.understand({"ru": 0.9}, written, last)[1], last)
+
+    def test_invented_commands(self):
+        for text, fit, command in (("Coding mode on.", -0.97, ""), ("Coding mode on.", -0.3, "Coding mode on."),
+                                   ("Open WhatsApp.", -0.8, "Open WhatsApp."), ("Cough. Cough.", -1.02, ""),
+                                   ("Turn it up. Open Spotify. Open Spotify.", -0.7, "")):
+            self.assertEqual(self.understand({"en": 0.9}, {"en": (text, fit)}), (command, "en"))
+
+    def test_only_noise(self):
+        nothing = {"en": ("", 0), "ro": ("", 0), "fr": ("", 0)}
+        self.assertEqual(self.understand({"cy": 0.4}, nothing, "ro"), ("", "ro"))
+
+
 class WithoutTheWakeWord(unittest.TestCase):
     def test_wake_word_goes(self):
         for said, command in {"Hey Nova, open Steam.": "open Steam.", "Hei, Nova. Cât e ceasul?": "Cât e ceasul?",

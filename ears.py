@@ -129,34 +129,67 @@ def _is_echo(text, hints):
     return len(said.split()) >= 7 and said in hint
 
 
+NOTHING = -9.0
+DOUBT = -1.0            # text that fits the sound worse than this is invented
+DOUBT_HINTS = -0.6      # stricter for a command from the hint words: a cough was once "Coding mode on."
+SURE = 0.5              # below this, Whisper is only guessing which language you speak
+SAME_LANGUAGE = 0.1     # head start for the language you used last, when Nova has to compare them
+
+
+def _is_hint(text, hints):
+    """Is this exactly one of the example commands in the hints, or a few of them?"""
+    said, commands = ({language.plain(command) for command in re.split(r"[.?!]", t)} for t in (text, hints or ""))
+    return said <= commands | {""}
+
+
+def _write_down(audio, lang):
+    """What was said, if it was in this language, and how well that fits the sound (0 = perfect, -1 = badly)."""
+    hints = language.HINTS.get(lang)
+    # With sounds it can't make out, Whisper can go on inventing words for many seconds, so there is a limit
+    # on how often it tries again and how much it writes (you say about 4 of these word pieces per second).
+    segments, _ = _model.transcribe(audio, language=lang, initial_prompt=hints, temperature=[0.0, 0.2, 0.4],
+                                    max_new_tokens=20 + 10 * len(audio) // SAMPLE_RATE)
+    segments = list(segments)
+    text = " ".join(s.text for s in segments).strip()
+    fit = float(np.mean([s.avg_logprob for s in segments])) if text else NOTHING
+    if _is_echo(text, hints) or fit < DOUBT_HINTS and _is_hint(text, hints):
+        print(f"(Whisper repeated its hint words: {text!r}, fits {fit:.2f} - ignored)")
+        return "", NOTHING
+    if text and fit < DOUBT:
+        print(f"(Whisper only guessed: {text!r}, fits {fit:.2f} - ignored)")
+        return "", NOTHING
+    return text, fit
+
+
 def _transcribe(audio):
     global last_language
     parts = get_speech_timestamps(audio)
     if not parts:
         return ""
     audio = np.concatenate(collect_chunks(audio, parts)[0])     # skip silent parts
-    chosen = language.setting()
-    if chosen != "auto":
-        lang = chosen
+    lang = language.setting()
+    if lang != "auto":
+        last_language = lang
+        return _write_down(audio, lang)[0]
+    # Let Whisper guess, but only choose between the languages Nova speaks
+    # (otherwise Romanian often gets mistaken for Italian, Spanish, ...).
+    # Without the last bit (0.01 s), because transcribe() leaves that out too: see _remember_last()
+    probs = dict(_model.detect_language(features=_model.feature_extractor(audio)[..., :-1])[2])
+    ours = {code: probs.get(code, 0.0) for code in language.LANGUAGES}
+    lang = max(ours, key=ours.get)
+    found = ", ".join(f"{c} {p:.2f}" for c, p in ours.items())
+    if ours[lang] >= SURE:
+        text = _write_down(audio, lang)[0]
     else:
-        # Let Whisper guess, but only choose between the languages Nova speaks
-        # (otherwise Romanian often gets mistaken for Italian, Spanish, ...).
-        # Without the last bit (0.01 s), because transcribe() leaves that out too: see _remember_last()
-        probs = dict(_model.detect_language(features=_model.feature_extractor(audio)[..., :-1])[2])
-        ours = {code: probs.get(code, 0.0) for code in language.LANGUAGES}
-        best = max(ours, key=ours.get)
-        # Whisper isn't sure (short sound, noise): stay in the language you used last
-        lang = best if ours[best] >= 0.3 else last_language
-        print("(language: " + ", ".join(f"{c} {p:.2f}" for c, p in ours.items())
-              + f" -> {lang})")
+        # A short command like "mai tare" says little about the language. Write it down in each one, and take
+        # the one that fits the sound best. The slowest part of Whisper's work is not done again for this.
+        tried = {code: _write_down(audio, code) for code in ours}
+        fits = {code: fit + (SAME_LANGUAGE if code == last_language else 0) for code, (_, fit) in tried.items()}
+        lang = max(fits, key=fits.get) if any(text for text, _ in tried.values()) else last_language
+        text = tried[lang][0]
+        found += "; how well it fits: " + ", ".join(f"{c} {fit:.2f}" for c, (_, fit) in tried.items())
     last_language = lang
-    print(f"(language: {language.name(lang)})")
-    hints = language.HINTS.get(lang)
-    segments, _ = _model.transcribe(audio, language=lang, initial_prompt=hints)
-    text = " ".join(s.text for s in segments).strip()
-    if _is_echo(text, hints):
-        print(f"(Whisper repeated its hint words: {text!r} - ignored)")
-        return ""
+    print(f"(language: {found} -> {language.name(lang)})")
     return text
 
 

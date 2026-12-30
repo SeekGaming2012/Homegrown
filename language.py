@@ -11,16 +11,18 @@ import config
 LANGUAGES = {"en": "English", "ro": "Romanian", "fr": "French"}   # what Nova supports
 CHOICE_FILE = "language.txt"
 
-# Whisper gets these to spell names right ("FC 27" instead of "AC27"), and each language (with ă, î, ș, ț, é...)
-HINTS = {"en": f"{getattr(config, 'WAKE_PHRASE', 'Hey Jarvis')}, open Claude, Spotify, Steam, Discord, "
-               "Obsidian, Chrome, FC 27, Phasmophobia, gaming mode off, stop gaming mode, "
-               "coding mode on, coding mode off",
-         "ro": "Salut, Nova. Deschide Spotify. Spune-mi o glumă. Pune o melodie pe YouTube. "
-               "Setează un cronometru de cinci minute. Cât e ceasul? Mulțumesc! Oprește modul gaming. "
-               "Pornește modul coding.",
-         "fr": "Salut, Nova. Ouvre Spotify. Raconte-moi une blague. Mets une chanson sur YouTube. "
-               "Règle un minuteur de cinq minutes. Quelle heure est-il ? Merci ! Arrête le mode jeu. "
-               "Active le mode code."}
+# Whisper gets these to spell names right ("FC 27" instead of "AC27"), and each language (with ă, î, ș, ț, é...).
+# They look like real commands, because it then expects one. No "thank you": it repeats that when it hears noise.
+_WAKE = getattr(config, "WAKE_PHRASE", "Hey Jarvis")
+HINTS = {"en": f"{_WAKE}. Open Spotify. Open Claude. Launch FC 27. Close Phasmophobia. What time is it? "
+               "Set a timer for five minutes. Turn it up. Gaming mode off. Coding mode on. "
+               "Discord, Steam, Obsidian, Chrome, YouTube, LM Studio.",
+         "ro": f"{_WAKE}. Deschide Spotify. Deschide Claude. Pornește FC 27. Închide Phasmophobia. Cât e ceasul? "
+               "Setează un cronometru de cinci minute. Mai tare. Pune o melodie pe YouTube. Oprește modul gaming. "
+               "Pornește modul coding. Discord, Steam, Obsidian, Chrome, LM Studio.",
+         "fr": f"{_WAKE}. Ouvre Spotify. Ouvre Claude. Lance FC 27. Ferme Phasmophobia. Quelle heure est-il ? "
+               "Mets un minuteur de cinq minutes. Plus fort. Mets une chanson sur YouTube. Arrête le mode jeu. "
+               "Active le mode code. Discord, Steam, Obsidian, Chrome, LM Studio."}
 
 
 def plain(text):
