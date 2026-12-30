@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 import numpy as np
+import scipy.signal  # noqa: F401  (loaded before a test replaces sys.modules for a moment)
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "training"))
 import audio  # noqa: E402
