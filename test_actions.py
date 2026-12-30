@@ -351,6 +351,23 @@ class Alarms(ActionTest):
         self.restart()
         self.assertEqual(self.after(1), [])                  # you heard it already
 
+    def test_another_program_has_the_file_open_for_a_moment(self):
+        """Like a virus scanner. Or a reminder you heard stays in the file, and rings again after a restart."""
+        self.remind("take the pills", 20)
+        replace, busy = os.replace, [PermissionError("in use")] * 3
+
+        def try_to_replace(*names):
+            if busy:
+                raise busy.pop()
+            replace(*names)
+
+        with mock.patch.object(os, "replace", try_to_replace):
+            self.assertEqual(self.after(20.1), ["beep", "Reminder: take the pills"])
+        self.assertEqual(self.saved(), [])
+        with mock.patch.object(os, "replace", side_effect=PermissionError("no access")), \
+                self.assertRaises(PermissionError):         # not for a moment, but for good
+            actions.add_note("buy milk")
+
     def test_a_timer_that_could_not_beep_rings_later(self):
         """For example because the headphones just disconnected."""
         actions.run("set_timer", minutes=10)

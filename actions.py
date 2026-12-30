@@ -253,7 +253,14 @@ def _save_list(path, data):
         json.dump(data, f, ensure_ascii=False, indent=1)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(path + ".tmp", path)
+    for wait in (0.1, 0.3, 0.6, None):       # a virus scanner or a backup can have the old file open for a moment
+        try:
+            os.replace(path + ".tmp", path)
+            return
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
 
 
 # ---- Saved alarms: timers and reminders survive a restart ----
