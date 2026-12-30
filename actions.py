@@ -109,14 +109,20 @@ def _load_installed_apps():
 _APP_NICKNAMES = {"vs code": "visual studio code", "vscode": "visual studio code",
                   "code": "visual studio code", "explorer": "file explorer",
                   "files": "file explorer", "word": "word", "settings": "settings",
-                  "cloud": "claude", "clod": "claude"}   # Whisper often hears "Claude" as "Cloud"
+                  "cloud": "claude", "clod": "claude",   # Whisper often hears "Claude" as "Cloud"
+                  "setari": "settings", "setarile": "settings", "parametres": "settings", "reglages": "settings",
+                  "fisiere": "file explorer", "fisierele": "file explorer", "fichiers": "file explorer",
+                  "explorateur": "file explorer", "explorateur de fichiers": "file explorer",
+                  "calculatrice": "calculator"}
 
 
 def _find_app(wanted, guess=True):
     """Match what you said to an installed app name, even if it isn't exact.
     guess: also a name that only looks like it, for when Whisper misheard you."""
     w = wanted.lower().strip().removesuffix(" app")
-    w = _APP_NICKNAMES.get(w, w)
+    if w in _installed_apps:                   # in a Romanian Windows, "setări" is the real name
+        return _installed_apps[w]
+    w = _APP_NICKNAMES.get(language.plain(w), w)
     if w in _installed_apps:
         return _installed_apps[w]
     starts = [k for k in _installed_apps if k.startswith(w)]
@@ -373,7 +379,7 @@ def set_reminder(data=None):
     With "at" there is also a "date" ("2027-01-15") if you said a day."""
     import brain
     data = data or {}
-    text = str(data.get("text") or "").strip() or "you asked me to remind you"
+    text = str(data.get("text") or "").strip() or brain.translate("you asked me to remind you", brain._lang)
     now = datetime.datetime.now()
     due = when = None
     if data.get("at"):
@@ -423,6 +429,22 @@ def _kind(data):
     return kind if kind in ("timer", "reminder") else None
 
 
+# "The" and "my" can be missing in the reminder: "le rappel pour la pilule" is about "prendre une pilule"
+_ARTICLES = {"the", "a", "an", "my", "le", "la", "les", "l", "un", "une", "mon", "ma", "mes", "o", "meu", "mea", "mele"}
+
+
+def _same_word(one, other):
+    """Romanian says "the" at the end of a word: "pastile" and "pastilele" are the same, like "doctor" and "doctorul"."""
+    short, long = sorted((one, other), key=len)
+    return short == long or len(short) >= 4 and long[len(short):] in {"a", "l", "ul", "le"} and long.startswith(short)
+
+
+def _is_about(alarm, words):
+    """Are all these words in the reminder?"""
+    text = language.plain(alarm.get("text", "")).split()
+    return all(any(_same_word(word, w) for w in text) for word in words)
+
+
 def find_alarms(data):
     """The timers and reminders that are meant, first one to go off first. data may have
     "kind" ("timer"/"reminder"), "minutes" (a timer's length) and "text" (words from a reminder)."""
@@ -437,7 +459,9 @@ def find_alarms(data):
         found = [a for a in found if abs(a.get("minutes", -1) - minutes) < 0.01]
     if data.get("text"):
         words = set(language.plain(str(data["text"])).split())
-        found = [a for a in found if words and words <= set(language.plain(a.get("text", "")).split())]
+        exactly = [a for a in found if words and words <= set(language.plain(a.get("text", "")).split())]
+        words -= _ARTICLES
+        found = exactly or [a for a in found if words and _is_about(a, words)]
     return found
 
 
@@ -575,15 +599,18 @@ def delete_notes(query=None, said_all=True):
     if not notes:
         return "You have no notes."
     q = str(query or "").strip(" .").lower() or "last"
-    if q in ("all", "everything", "toate", "tout"):
+    said = language.plain(q)
+    if re.fullmatch(r"(all|everything|toate|tot|tout|toutes|tous)( (my |the |mes |les )?(notes|notitele|notele)( mele)?)?", said):
         if said_all:
             os.replace(NOTES_FILE, "notes.old.json")     # kept, in case you were misunderstood
             return "All notes deleted."
         q = ""                                       # fits every note, so only a single one gets deleted
-    if q in ("last", "ultima", "ultimul", "dernière", "dernier"):
+    if re.fullmatch(r"(the )?last( one| note)?|ultima( notita| nota)?|ultimul|(la )?derniere( note)?|(le )?dernier", said):
         gone = notes.pop()
     else:
-        found = [n for n in notes if n.lower() == q] or [n for n in notes if q in n.lower()]
+        found = ([n for n in notes if n.lower() == q] or [n for n in notes if q in n.lower()]
+                 # Whisper doesn't always write the accents. Whole words, because "fata" and "față" look the same then
+                 or [n for n in notes if said and f" {said} " in f" {language.plain(n)} "])
         if not found:
             return f"I couldn't find a note about {query}."
         if len(set(found)) > 1:
