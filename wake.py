@@ -233,8 +233,7 @@ def _think_and_talk(heard):
             if first:
                 print(f"(first sentence ready after {time.time() - started:.1f}s)")
                 first = False
-            tray.set_state("talking")
-            speak(sentence, ears.last_language)
+            speak(sentence, ears.last_language)      # blue only for this: the model may still be thinking
 
     class _Interrupted(Exception):
         pass
@@ -402,6 +401,7 @@ def run_forever():
             tray.set_state("waiting")
             last_device = None
             time.sleep(2)
+            hotkey.pressed.clear()       # or Nova starts listening by itself when the microphone is back
 
 
 # Load Whisper now (graphics card if it works, otherwise CPU),
