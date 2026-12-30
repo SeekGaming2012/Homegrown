@@ -11,6 +11,7 @@ import requests
 
 import actions
 import config
+import emojis
 import language
 
 on = False
@@ -46,9 +47,10 @@ def _ollama(path, timeout=120, **body):
 
 
 def ask(prompt, timeout=120, **extra):
-    """One question that isn't part of the conversation. Returns the whole answer."""
-    return _ollama("/api/chat", timeout, **llm(), stream=False, think=False,
-                   messages=[{"role": "user", "content": prompt, **extra}])["message"]["content"].strip()
+    """One question that isn't part of the conversation. Returns the whole answer, without emojis."""
+    answer = _ollama("/api/chat", timeout, **llm(), stream=False, think=False,
+                     messages=[{"role": "user", "content": prompt, **extra}])["message"]["content"]
+    return emojis.strip(answer).strip()
 
 
 def can_see():

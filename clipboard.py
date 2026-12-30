@@ -83,7 +83,7 @@ def ask(task, language_name="English"):
               + ("(The text was too long and has been cut off here.)\n" if cut else "")
               + f"Task: {task}\n"
               f"Answer in {language_name}, unless the task asks for another language. "
-              "It is read out loud: no markdown, no bullet points, no code blocks. "
+              "It is read out loud: no markdown, no bullet points, no code blocks, no emojis. "
               "Keep it short (at most 5 sentences) unless the task is a translation; "
               "then give the full translation and nothing else.")
     try:

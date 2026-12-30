@@ -57,6 +57,7 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `hotkey.py` | The F9 key that works like the wake word |
 | `personality.py` | The personalities (how Nova talks). Add your own here |
 | `language.py` | Which languages Nova speaks, and the automatic language detection |
+| `emojis.py` | Takes emojis out of everything Nova says, shows or puts on the clipboard |
 | `phrases.py` | Nova's short confirmations written out in Romanian and French, so they are said instantly |
 | `gamehelp.py` + `gamehelp/` | The game helper and one notes file per game |
 | `gaming.py` | Gaming mode, and which AI model every request uses |
