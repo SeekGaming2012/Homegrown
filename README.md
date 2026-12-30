@@ -79,7 +79,7 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 
 | Sound | Meaning |
 |---|---|
-| High beep | It heard "Hey Nova". Say your command |
+| High beep | It heard "Hey Nova". Say your command. You don't have to wait for the beep: "Hey Nova, open Spotify" in one breath works too |
 | Low "bloop" | It got your command and is thinking |
 | Short beep after the answer | You can say another command without "Hey Nova". Off by default, turn it on with `FOLLOW_UP_SECONDS` in `config.py` |
 | Falling tone | Done. Back to waiting for "Hey Nova" |
@@ -287,10 +287,10 @@ To add a game, make a new `.md` file in `gamehelp` with a `names:` line and your
 For every answer there is a line in `homegrown.log`, from your last word to Nova's first one:
 
 ```
-(answered 1.9s after you stopped talking: silence 0.8, Whisper 0.1, thinking 0.7, voice 0.2, sound 0.1)
+(answered 1.8s after you stopped talking: silence 0.7, Whisper 0.1, thinking 0.7, voice 0.2, sound 0.1)
 ```
 
-- **silence**: Nova waits this long to know that you're done (`SILENCE_TO_STOP` in `ears.py`).
+- **silence**: Nova waits this long to know that you're done (`SILENCE_TO_STOP` in `ears.py`). If you go on talking while Whisper is still busy, up to 1 second later, Nova takes it as one command.
 - **Whisper**: turning your speech into text.
 - **thinking**: the AI model until its first whole sentence, or doing the action. The line `(model: ...)` shows how much of that was loading, reading and writing.
 - **voice**: Piper makes the first sentence.
@@ -302,7 +302,7 @@ Clear, simple commands run without the AI model, so they are fast and also work 
 
 The whole sentence has to be the command (a "please" is fine). "Pause the music" is instant, but "pause the music in ten minutes" goes to the AI model. "Open <app>" is instant when you say the app's exact Start menu name, one of the short names in `actions.py`, or a game from `GAMES`.
 
-The log shows how long each command took, counted from when you stopped talking: `(end of speech to action: 1.2s, instant)`. That includes the 0.8 seconds of silence Nova waits for to know that you're done. See also "How fast is Nova?".
+The log shows how long each command took, counted from when you stopped talking: `(end of speech to action: 1.2s, instant)`. That includes the 0.7 seconds of silence Nova waits for to know that you're done. See also "How fast is Nova?".
 
 "Pause" and "play" press the same media key, just like "mute" and "unmute". So "pause" when nothing is playing can start the music.
 
@@ -432,6 +432,8 @@ First run `python check.py` in Nova's folder. It finds most problems with the se
 - **It wakes up by accident.** Look for "woke up" in `homegrown.log`. It shows which phrase it thought it heard, the score and the time. See "Tuning the wake word".
 - **The sound in a Bluetooth headset cuts out or sounds like a phone call.** That is how Bluetooth works: when the mic is in use, the headset switches to call mode. Use a separate USB or wired mic and it stays in normal mode.
 - **It misunderstands words.** Bluetooth mics are the most common cause. A wired mic helps a lot. For Romanian and French, use `WHISPER_SIZE = "large-v3-turbo"`.
+- **It says "Sorry, I didn't catch that" although you said something.** Look in `homegrown.log`. `speech heard: False` means the microphone gave nothing that sounds like a voice. `Whisper only guessed` and `Whisper repeated its hint words` mean that Whisper made something up, and Nova ignored it to be safe. If that happens with clear commands, lower `DOUBT` and `DOUBT_HINTS` in `ears.py`.
+- **It stops listening while you think.** Raise `SILENCE_TO_STOP` in `ears.py`, for example to `1.2`. Every answer then comes half a second later.
 - **You don't hear the first beep on Bluetooth headphones.** Headphones go to sleep when nothing plays. Homegrown plays a moment of inaudible sound first to wake them up. If you still miss it, raise `WAKE_UP_SILENCE` in `sounds.py`.
 - **Answers get slower over time.** They shouldn't: Nova only remembers the last 20 messages.
 - **The first answer is slow.** The model has to load into your graphics card first. Nova starts loading it at the beep, while you talk. After that it stays loaded for 2 minutes. In gaming mode, or while a game from `GAMES` is running, it only loads when a sentence needs it, so the first question takes a bit longer then. Instant commands never wait for it.

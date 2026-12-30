@@ -1009,7 +1009,7 @@ class QwenIsWorking(CodingTest):
     def hear(self, *replies):
         self.replies = list(replies)
         with gaming.lock:
-            wake.handle_command(None)
+            wake.handle_command(test_nova.FakeStream())
         self.assertEqual(self.replies, [])
 
     def test_yes(self):

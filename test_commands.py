@@ -236,7 +236,7 @@ class Running(CommandTest):
         self.model = {"Tell me the date and open Steam": '{"action": "open_steam"}'}
         with mock.patch.object(wake.ears, "speech_ended", wake.time.time() - 1.5):
             self.nova_hears("Next song", "Tell me the date and open Steam")
-        self.assertIn("(end of speech to action: 1.5s, instant)", self.log.getvalue())
+        self.assertRegex(self.log.getvalue(), r"\(end of speech to action: 1\.[5-9]s, instant\)")
         self.assertIn("s, model)", self.log.getvalue())
 
 

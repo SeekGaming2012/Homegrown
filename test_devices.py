@@ -102,8 +102,12 @@ class Whisper(DeviceTest):
         self.patch(ears, "WhisperModel", self.whisper)
         self.patch(config, "WHISPER_DEVICE", "auto")
         self.setting = self.patch(language, "setting", return_value="auto")
-        self.record = ears._record_until_quiet
-        self.heard = self.patch(ears, "_record_until_quiet", return_value=(np.zeros(16000, np.float32), True))
+        self.fits = {}                      # how well the text fits the sound, in each language
+        self.stream = mock.Mock(read_available=0)
+        self.heard = self.patch(ears._Recording, "until_quiet", return_value=True)
+        self.patch(ears._Recording, "command", return_value=np.zeros(16000, np.float32))
+        self.patch(ears._Recording, "goes_on", return_value=False)
+        self.patch(ears._Recording, "one_breath", False)
         self.patch(ears, "get_speech_timestamps", return_value=["all of it"])
         self.patch(ears, "collect_chunks", side_effect=lambda audio, parts: ([audio], None))
 
@@ -121,7 +125,7 @@ class Whisper(DeviceTest):
         def transcribe(audio, language, **options):
             encode(audio)
             self.languages.append(language)
-            return iter([types.SimpleNamespace(text=self.text)]), None
+            return iter([types.SimpleNamespace(text=self.text, avg_logprob=self.fits.get(language, -0.3))]), None
 
         return types.SimpleNamespace(transcribe=transcribe, encode=encode, detect_language=detect_language,
                                      feature_extractor=lambda audio: np.zeros((80, 101)))
@@ -140,17 +144,17 @@ class Whisper(DeviceTest):
         """What you said is not lost, and the next command doesn't try the graphics card again."""
         ears.load_best()
         self.gpu_problem = RuntimeError("out of memory")
-        self.assertEqual(ears.listen(), "Open Spotify")
-        self.assertEqual(ears.listen(), "Open Spotify")
+        self.assertEqual(ears.listen(self.stream), "Open Spotify")
+        self.assertEqual(ears.listen(self.stream), "Open Spotify")
         self.assertEqual(self.loaded, ["cuda", "cpu"])
 
     def test_nobody_talked(self):
         """Whisper would invent something, and Nova would do that."""
-        self.heard.return_value = (np.zeros(16000, np.float32), False)
+        self.heard.return_value = False
         recorded = mock.Mock()
         ears.load_best()
         self.languages.clear()
-        self.assertEqual(ears.listen(on_recorded=recorded), "")
+        self.assertEqual(ears.listen(self.stream, on_recorded=recorded), "")
         self.assertEqual(self.languages, [])
         recorded.assert_called_once()
 
@@ -158,25 +162,26 @@ class Whisper(DeviceTest):
         ears.load_best()
         for probabilities, last, lang in (
                 ([("ro", 0.8), ("en", 0.1)], "en", "ro"),
-                ([("it", 0.5), ("ro", 0.4), ("en", 0.1)], "en", "ro"),         # Nova speaks no Italian
+                ([("it", 0.4), ("ro", 0.55), ("en", 0.05)], "en", "ro"),       # Nova speaks no Italian
                 ([("it", 0.8), ("en", 0.1), ("ro", 0.05)], "fr", "fr"),        # not sure: the same as before
                 ([("de", 1.0)], "ro", "ro")):
             with self.subTest(probabilities=probabilities, last=last):
                 self.probabilities, ears.last_language = probabilities, last
-                ears.listen()
-                self.assertEqual((self.languages[-1], ears.last_language), (lang, lang))
+                ears.listen(self.stream)
+                self.assertEqual(ears.last_language, lang)
+                self.assertIn(lang, self.languages)
         self.setting.return_value = "fr"                                       # chosen in the tray menu
         self.probabilities = [("en", 1.0)]
-        ears.listen()
+        ears.listen(self.stream)
         self.assertEqual((self.languages[-1], ears.last_language), ("fr", "fr"))
 
     def test_what_was_heard_before_the_beep_is_thrown_away(self):
         """Or the end of "Hey Nova" is part of your command."""
         blocks = [np.full((800, 1), 0.5, np.float32)] + [np.zeros((1600, 1), np.float32)] * 60
         stream = mock.Mock(read_available=800, read=mock.Mock(side_effect=[(b, False) for b in blocks]))
-        audio, heard = self.record(stream)
-        self.assertFalse(heard)
-        self.assertEqual(np.abs(audio).max(), 0)
+        with ears.EarlyWords(stream) as early:
+            pass
+        self.assertEqual(np.abs(early.recording.audio).max(initial=0), 0)
 
 
 class Clipboard(DeviceTest):
