@@ -14,8 +14,7 @@ import config
 import emojis
 import gaming
 
-new_code = ""           # the code that was put on the clipboard last. brain.py keeps it in the history
-about_code = ""         # what was said about that. Not for the history: the model would start saying it too
+new_code = ""           # the code that was put on the clipboard last
 MAX_CHARS = 8000        # longer text is cut so it (and a translation of it) fits in the model's memory (~3 pages)
 CF_UNICODETEXT = 13
 GMEM_MOVEABLE = 0x0002
@@ -153,9 +152,7 @@ def _ask_coding_model(task, language_name):
     answer, code, complete = coding.code_blocks(answer)
     answer = emojis.strip(answer).strip()
     if code:
-        global about_code
-        about_code = say(copy_code(code, complete and not cut))
-        return f"{answer.replace('`', '')} {about_code}".strip()
+        return f"{answer.replace('`', '')} {say(copy_code(code, complete and not cut))}".strip()
     if not answer:
         return say("I couldn't make sense of what you copied.")
     if not set_text(answer):    # so you can paste the summary or translation
