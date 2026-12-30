@@ -375,6 +375,7 @@ def run_forever():
             tray.set_state("waiting")
             last_device = None
             time.sleep(2)
+            hotkey.pressed.clear()       # or Nova starts listening by itself when the microphone is back
 
 
 # Load Whisper now (graphics card if it works, otherwise CPU),

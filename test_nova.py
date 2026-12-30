@@ -308,6 +308,29 @@ class Bug2OneErrorStopsNova(NovaTest):
         self.nova_hears(PortAudioError("headset off"))
         self.assertEqual(self.states[-1], "waiting")
 
+    def test_a_click_without_a_microphone_does_nothing_later(self):
+        """F9 or a click on the dot while the headset is off: that can be hours before it's back."""
+        self.addCleanup(wake.hotkey.pressed.clear)
+        tries, listened = [], []
+
+        def microphone(**kwargs):
+            tries.append(1)
+            if len(tries) < 3:
+                wake.hotkey.pressed.set()
+                raise PortAudioError("headset off")
+            return FakeStream()
+
+        def predict(pcm):                             # nobody says "Hey Nova"
+            if len(tries) == 3 and listened.append(wake.hotkey.pressed.is_set()) is None and len(listened) > 2:
+                raise KeyboardInterrupt
+            return {"hey_nova": 0.0}
+
+        with mock.patch.object(wake.sd, "InputStream", microphone), \
+                mock.patch.object(wake.detector, "predict", predict), \
+                mock.patch.object(wake, "handle_command") as command:
+            self.nova_hears()
+        command.assert_not_called()
+
     def test_ctrl_c_during_a_command_still_quits(self):
         self.replies = [KeyboardInterrupt(), "What time is it?"]
         with self.assertRaises(KeyboardInterrupt):
