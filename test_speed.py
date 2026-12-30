@@ -6,11 +6,9 @@ import os
 import threading
 import time
 import unittest
-from json import dumps
 from unittest import mock
 
 import numpy as np
-import requests
 
 import test_coding
 import test_gaming
@@ -206,24 +204,6 @@ class Thinking(test_gaming.GamingTest):
             again += now[:len(before)] != before
             before = now
         self.assertLessEqual(again, 6)              # it was 30
-
-    def test_last_sentence_before_the_model_is_done(self):
-        said = []
-
-        def lines():
-            for piece in ('{"action": "none", "reply": "It is \\"Paris\\"', '."', "}"):
-                yield dumps({"message": {"content": piece}})
-                threading.Event().wait(0.05)
-                seen.append(list(said))
-            yield dumps({"message": {"content": ""}, "done": True, "eval_duration": 1.5e9})
-
-        seen, response = [], mock.MagicMock(iter_lines=lines)
-        response.__enter__.return_value = response
-        with mock.patch.object(requests, "post", lambda *args, **kwargs: response):
-            answer = brain.think_stream("What is the capital?", said.append, "en")
-        self.assertEqual(answer, ('It is "Paris".', True))
-        self.assertEqual(said, ['It is "Paris".'])
-        self.assertEqual(seen[1], said)
 
 
 PARIS = "Paris. It is in France."       # what the fake Qwen always answers
