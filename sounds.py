@@ -16,6 +16,7 @@ WAKE_UP_SILENCE = 0.8   # seconds of near-silence before a sound if the headphon
 TAIL_SILENCE = 0.5      # seconds of silence after a sound, so the next one doesn't cut it off
 ASLEEP_AFTER = 2.0      # headphones may be asleep after this many seconds of quiet
 VOLUME = 0.35
+STUCK_AFTER = 10        # a speaker that needs this many seconds more than the sound is long, has stopped working
 
 _lock = threading.Lock()
 _last_end = 0.0
@@ -35,13 +36,18 @@ def play(audio, rate, stop_event=None, tail=TAIL_SILENCE):
         # A short quiet tail: Windows still has the last bit of sound in its buffers when
         # playback "ends", and the next sound would cut it off. Now it only cuts the tail.
         silence = np.zeros(int(rate * tail), dtype=np.float32)
-        sd.play(np.concatenate([audio.astype(np.float32), silence]), rate)
+        audio = np.concatenate([audio.astype(np.float32), silence])
+        sd.play(audio, rate)
+        give_up = time.monotonic() + len(audio) / rate + STUCK_AFTER
         finished = True
         while sd.get_stream().active:
             if stop_event is not None and stop_event.is_set():
                 sd.stop()
                 finished = False
                 break
+            if time.monotonic() > give_up:      # unplugged halfway: Windows may never say that it's done
+                sd.stop()
+                raise sd.PortAudioError("the speaker stopped working")
             time.sleep(0.03)
         _last_end = time.time()
         return finished

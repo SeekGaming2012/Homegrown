@@ -32,6 +32,7 @@ from openwakeword.model import Model
 
 import actions
 import brain
+import coding
 import hotkey
 import sounds
 import tray
@@ -95,11 +96,11 @@ def _done_sound():
 # Anything else ("I'm not sure", "yes, but wait", a misheard word) leaves the game open.
 # Written without accents, because language.plain() removes them.
 YES_WORDS = set("yes yeah yep yup sure confirm close "
-                "da sigur inchide confirm "
-                "oui ouais ferme".split())
-OK_WORDS = set("i m am it the game please do ok okay now go ahead just that and nova "
-               "te rog jocul l il o acum sunt bine "
-               "le la jeu s te plait vas y je suis bien".split())
+                "da sigur sigura inchide confirm "
+                "oui ouais sur ferme".split())
+OK_WORDS = set("i m am it the game please do ok okay now go ahead just that and nova thank you thanks "
+               "te rog jocul l il o acum sunt bine ca multumesc "
+               "le la jeu s te plait vas y je suis bien merci".split())
 
 
 def is_yes(reply, game=""):
@@ -187,9 +188,13 @@ class _InterruptWatcher:
         detector.reset()
 
 
+brain.interrupted = mouth.STOP.is_set
+
+
 STOP_WORDS = {"stop", "be quiet", "quiet", "shut up", "never mind", "nevermind", "cancel",
               "that's enough", "enough",
-              "taci", "gata", "ajunge", "las-o baltă", "lasă", "tais-toi", "arrête", "ça suffit"}
+              "taci", "gata", "ajunge", "las-o baltă", "lasă", "oprește-te", "tais-toi", "arrête", "arrête-toi", "ça suffit"}
+STOP_WORDS = {language.plain(words) for words in STOP_WORDS}      # Whisper doesn't always write the accents
 
 
 def _think_and_talk(heard):
@@ -222,6 +227,10 @@ def _think_and_talk(heard):
     t.start()
     try:
         return brain.think_stream(heard, say, ears.last_language)
+    except brain.Interrupted:        # it did nothing, so the model must not see your question later
+        if brain.history[-1]["role"] == "user":
+            brain.history.pop()
+        return "(interrupted)", True
     except _Interrupted:             # answered, as far as the model knows: don't let it start again
         brain.history.append({"role": "assistant", "content": '{"action": "none", "reply": "(interrupted)"}'})
         return "(interrupted)", True
@@ -261,7 +270,7 @@ def handle_command(stream):
             _done_sound()
             return
         print("You:", heard)
-        if heard.lower().strip(" .!?,") in STOP_WORDS:    # "stop" = just go quiet
+        if language.plain(heard) in STOP_WORDS:    # "stop" = just go quiet
             _done_sound()
             return
         with _InterruptWatcher(stream):
@@ -312,11 +321,10 @@ def run_forever():
     last_device = "unset"
     while True:
         try:
-            if last_device is None:
-                # Windows only reports newly connected mics after a refresh
-                sd._terminate()
-                sd._initialize()
-            device = _input_device(refresh=(last_device is None))
+            with gaming.lock:            # not while Nova says a reminder: this would cut it off
+                if last_device is None:
+                    ears.restart_audio()
+                device = _input_device(refresh=(last_device is None))
             if device != last_device:
                 name = sd.query_devices(device, "input")["name"]
                 print(f"Listening for the wake word on: {name}")
@@ -326,6 +334,10 @@ def run_forever():
                 detector.reset()
                 hits, i, best, level = 0, 0, 0.0, 0.0
                 while device is not None or i < int(5 / 0.08):   # fallback mic: re-check every 5 s
+                    if i % int(5 / 0.08) == 0 and ears.devices_changed():
+                        print("(a microphone or speaker was connected or disconnected, or another speaker was chosen)")
+                        last_device = None               # maybe your real mic is back
+                        break
                     i += 1
                     audio, _ = stream.read(FRAME)
                     score, level, gain = _score(audio, level)
@@ -363,10 +375,20 @@ def run_forever():
 
 # Load Whisper now (graphics card if it works, otherwise CPU),
 # so there's no loading delay after the beep.
+# If the coding model is still loaded from before, it keeps the graphics card.
 import ears  # noqa: E402
-ears.load_best()
+if coding.resume():
+    try:
+        ears.switch(True)
+    except Exception as e:
+        print(f"(could not load the small Whisper: {e})")
+        ears.load_best()
+else:
+    ears.load_best()
 
 # Write every microphone Windows reports into the log (helps when choosing INPUT_DEVICE)
+with gaming.lock:             # not while Nova says a missed reminder
+    ears.restart_audio()      # loading took a while: maybe a headset was connected since then
 print("Microphones found:")
 _seen = set()
 for _d in sd.query_devices():

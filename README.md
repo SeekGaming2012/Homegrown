@@ -24,7 +24,7 @@ https://github.com/user-attachments/assets/3ce1812d-eb7a-459b-854a-74f783d613d4
 | "Close FC 27" | Asks "are you sure?" first. Say yes and it closes the game (unsaved progress is lost) |
 | "What time is it?" | Tells the time |
 | Any question, "tell me a story", "explain..." | Answers with the local AI model and starts talking after the first sentence |
-| "Hey Nova" (or F9) while it is talking, then "stop" | Interrupts it |
+| "Hey Nova" (or F9) while it is talking or thinking, then "stop" | Interrupts it |
 | "Change your voice" / "Use Amy's voice" / "Which voices do you have?" | Switches between the voices you downloaded |
 | "Pirate mode" / "Commentator mode" / "Butler mode" / "Back to normal" | Changes how Nova talks |
 | "Gaming mode" / "Gaming mode for Phasmophobia" / "Gaming mode off" | Keeps the graphics card free for your game (see "Gaming mode") |
@@ -48,6 +48,7 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `wake.py` | The main program. Waits for "Hey Nova", then handles your command |
 | `ears.py` | Records your mic until you stop talking and turns speech into text |
 | `brain.py` | Sends the text to the local model, which answers or picks an action |
+| `interruptible.py` | Lets you interrupt the model while it is still thinking |
 | `commands.py` | Recognises simple commands, so they run instantly without the AI model |
 | `actions.py` | The list of things it is allowed to do on your PC, including your games |
 | `mouth.py` | Turns the answer into speech and plays it |
@@ -57,6 +58,7 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `hotkey.py` | The F9 key that works like the wake word |
 | `personality.py` | The personalities (how Nova talks). Add your own here |
 | `language.py` | Which languages Nova speaks, and the automatic language detection |
+| `emojis.py` | Takes emojis out of everything Nova says, shows or puts on the clipboard |
 | `phrases.py` | Nova's short confirmations written out in Romanian and French, so they are said instantly |
 | `gamehelp.py` + `gamehelp/` | The game helper and one notes file per game |
 | `gaming.py` | Gaming mode, and which AI model every request uses |
@@ -255,7 +257,7 @@ To add a game, make a new `.md` file in `gamehelp` with a `names:` line and your
 
 ## Instant commands
 
-Clear, simple commands run without the AI model, so they are fast and also work when Ollama is off: pause, play, next, previous, volume, mute, the time, "open <app>", gaming mode, coding mode, and listing or cancelling timers and reminders. They work in English, Romanian and French.
+Clear, simple commands run without the AI model, so they are fast and also work when Ollama is off: pause, play, next, previous, volume, mute, the time, "open <app>", gaming mode, coding mode, setting a timer, and listing or cancelling timers and reminders. They work in English, Romanian and French.
 
 The whole sentence has to be the command (a "please" is fine). "Pause the music" is instant, but "pause the music in ten minutes" goes to the AI model. "Open <app>" is instant when you say the app's exact Start menu name, one of the short names in `actions.py`, or a game from `GAMES`.
 
@@ -287,11 +289,13 @@ The small model makes more mistakes than the big one, especially with game quest
 
 Say "coding mode on" and Nova gets the PC ready for coding with a big local model in [LM Studio](https://lmstudio.ai). It turns gaming mode off, unloads its own AI models, moves Whisper to the processor, opens LM Studio with its server on, and loads the model. Nova says "Starting coding mode" right away and "Coding mode is on" when the model has really loaded, which can take a few minutes.
 
-While it is on, only instant commands work. For anything else Nova says "I can't answer questions in coding mode", because its own AI model would take the graphics card back. Setting a new timer or reminder also needs the AI model, so do that before you start. Listing and cancelling them works.
+While it is on, the coding model (Qwen) also answers what you say after "Hey Nova", so you can ask it anything, set reminders or say "explain this code I copied". Nova's own AI model stays unloaded. Qwen answers without thinking first, to keep it quick, and may be slower while it is also working for your editor. While the model is still loading, only instant commands work, including timers.
+
+Questions go to LM Studio's server on your own PC (`127.0.0.1`), never to the internet. If you turned on API tokens in LM Studio's server settings, Nova can't ask it anything. "What's on my screen?" only works if the coding model can see images.
 
 Say "coding mode off" to unload the model, stop the server and close LM Studio, even if you opened LM Studio yourself. Your other programs stay open. Nova's own model loads again the next time you use it. If the model is still working on an answer, Nova first asks "Qwen is still working. Are you sure?" and only goes on after a clear yes. Turning on gaming mode also turns coding mode off, with the same question.
 
-It also works in Romanian ("modul coding", "oprește modul coding") and French ("mode code", "arrête le mode code"), and in the tray menu. After a restart of Nova it is always off, but LM Studio keeps running: say "coding mode off" to close it.
+It also works in Romanian ("modul coding", "oprește modul coding") and French ("mode code", "arrête le mode code"), and in the tray menu. If the model is still loaded in LM Studio when Nova starts, coding mode is on again right away, so Nova's own model doesn't compete for the graphics card. That also happens if you loaded that model yourself. Otherwise it is off after a restart.
 
 You need LM Studio with its `lms` command line tool, and the model from `CODING_MODEL`. If that model is already loaded, Nova uses it as it is, with the context it was loaded with. Other models in LM Studio are unloaded.
 

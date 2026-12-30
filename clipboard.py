@@ -71,11 +71,17 @@ def set_text(text):
         _user32.CloseClipboard()
 
 
+def _say(text):
+    """One of Nova's own sentences, in the language you speak."""
+    import brain            # imported here because brain.py imports this file
+    return brain.translate(text, brain._lang)
+
+
 def ask(task, language_name="English"):
     """Do the task (summarise, translate, explain...) with the copied text."""
     text = get_text().strip()
     if not text:
-        return "Your clipboard is empty, or it has a picture instead of text. Copy some text first."
+        return _say("Your clipboard is empty, or it has a picture instead of text. Copy some text first.")
     cut = len(text) > MAX_CHARS
     text = text[:MAX_CHARS]
     task = task or "Summarise this."
@@ -83,19 +89,18 @@ def ask(task, language_name="English"):
               + ("(The text was too long and has been cut off here.)\n" if cut else "")
               + f"Task: {task}\n"
               f"Answer in {language_name}, unless the task asks for another language. "
-              "It is read out loud: no markdown, no bullet points, no code blocks. "
+              "It is read out loud: no markdown, no bullet points, no code blocks, no emojis. "
               "Keep it short (at most 5 sentences) unless the task is a translation; "
               "then give the full translation and nothing else.")
     try:
         answer = gaming.ask(prompt, timeout=180)
     except Exception as e:
         print("(clipboard question failed:", e, ")")
-        return "I couldn't work on what you copied right now."
+        return _say("I couldn't work on what you copied right now.")
     if not answer:
-        return "I couldn't make sense of what you copied."
+        return _say("I couldn't make sense of what you copied.")
     copied = set_text(answer)   # so you can paste the summary or translation
     print(f"(clipboard: {len(text)} characters{' (cut)' if cut else ''}, answer {'' if copied else 'NOT '}copied back)")
     if not copied:
-        import brain            # imported here because brain.py imports this file
-        answer += " " + brain.translate("I couldn't put this answer on your clipboard.", brain._lang)
+        answer += " " + _say("I couldn't put this answer on your clipboard.")
     return answer
