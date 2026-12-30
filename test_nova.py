@@ -276,7 +276,7 @@ class Bug2OneErrorStopsNova(NovaTest):
         self.assertEqual(self.said[0], "Sorry, something went wrong.")
 
     def test_never_silent_after_an_odd_answer(self):
-        for raw in ("[]", "5", "null", '"hi"', "",
+        for raw in ("[]", "5", "null", '"hi"', "", '{"action": "set_reminder", "minutes": 20, "te',
                     '{"action": "none", "reply": ""}', '{"action": "none", "reply": null}'):
             for lang, said in (("en", "Hmm, I'm not sure."), ("ro", "Hmm, nu știu sigur.")):
                 with self.subTest(raw=raw, lang=lang):
