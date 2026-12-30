@@ -5,7 +5,9 @@ Test it on its own:  python mouth.py
 import glob
 import io
 import os
+import re
 import threading
+import time
 import wave
 
 import numpy as np
@@ -14,6 +16,7 @@ from piper import PiperVoice
 
 import config
 import sounds
+from wakescore import has_wake_word
 
 _voice = None
 _voice_path = None
@@ -90,8 +93,44 @@ STOP = threading.Event()
 _making_speech = threading.Lock()     # Piper makes one sentence at a time (a reminder can come during an answer)
 
 
+ECHO_SECONDS = 1.0      # how long after a sentence the microphone can still hear it (Bluetooth speakers are late)
+_echo_lock = threading.Lock()
+_saying = 0             # sentences with the wake word that are being said right now
+_echo_until = 0.0
+
+
+def saying_wake_word():
+    """Is Nova itself saying "Hey Nova" (or did it a moment ago)? Then the microphone hears Nova, not you."""
+    return _saying > 0 or time.monotonic() < _echo_until
+
+
 def speak(text, lang="en"):
     """Say text out loud. Returns False if it was interrupted."""
+    global _saying, _echo_until
+    if not has_wake_word(text):
+        return _say(text, lang)
+    # Sentence by sentence, so you can still interrupt all the other sentences by voice
+    sentences = re.split(r"(?<=[.!?])\s+", text.strip())
+    if not any(map(has_wake_word, sentences)):      # "Hey! Nova"
+        sentences = [text]
+    for sentence in sentences:
+        if not has_wake_word(sentence):
+            finished = _say(sentence, lang)
+        else:
+            with _echo_lock:
+                _saying += 1
+            try:
+                finished = _say(sentence, lang)
+            finally:
+                with _echo_lock:
+                    _saying -= 1
+                    _echo_until = time.monotonic() + ECHO_SECONDS
+        if not finished:
+            return False
+    return True
+
+
+def _say(text, lang):
     if STOP.is_set():
         return False
     sound = io.BytesIO()

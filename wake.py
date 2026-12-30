@@ -129,6 +129,15 @@ def confirm_pending(stream):
     speak(result, lang)
 
 
+def _hear(scorer, audio):
+    """The phrase and score of this bit of audio. Nova's own "Hey Nova" from the speakers doesn't count."""
+    phrase, score = scorer.score(audio)
+    if score > THRESHOLD and mouth.saying_wake_word():
+        print(f"(ignored {phrase}, score {score:.2f}: Nova said it itself)")
+        score = 0.0
+    return phrase, score
+
+
 class _InterruptWatcher:
     """While Nova talks, keep listening for the wake word. Hearing it stops Nova.
 
@@ -150,7 +159,7 @@ class _InterruptWatcher:
             except Exception as e:
                 print(f"(interrupt watcher stopped: {e})")
                 return
-            phrase, score = scorer.score(audio)
+            phrase, score = _hear(scorer, audio)
             if hotkey.pressed.is_set():          # the hotkey also interrupts
                 hotkey.pressed.clear()
                 print("(interrupted by the hotkey)")
@@ -319,7 +328,7 @@ def run_forever():
                 while device is not None or i < int(5 / 0.08):   # fallback mic: re-check every 5 s
                     i += 1
                     audio, _ = stream.read(FRAME)
-                    phrase, score = scorer.score(audio)
+                    phrase, score = _hear(scorer, audio)
                     if score > max(best, 0.2):
                         best, best_phrase = score, phrase
                     by_hotkey = hotkey.pressed.is_set()

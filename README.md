@@ -376,7 +376,7 @@ The more you record, the better the suggestion: new recordings are added to the 
 - Without Spotify Premium it cannot start a specific song by itself. It opens the search results and you click play.
 - Reminders can be set up to a year ahead, timers up to 10 hours.
 - Timers and reminders are saved in `alarms.json` and survive a restart. If one went off while Nova was closed (less than 12 hours ago), it is said right after starting. If one goes off while the PC sleeps, it is said when the PC wakes up. If one goes off while you're talking to Nova, it comes right after the answer.
-- Interrupting while it talks works best with headphones. With speakers, the mic can hear Nova's own voice, and an answer that contains "Hey Nova" can interrupt itself.
+- Interrupting while it talks works best with headphones. With speakers, the mic can hear Nova's own voice, so Nova ignores the wake word while it says a sentence with "Hey Nova" in it, and for a second after that. F9 still interrupts then.
 - It can open apps, but not click or type inside them. It can read your screen, but not control it.
 - Romanian and French work, but not as well as English. The Romanian voice sounds a bit robotic, and a 12B model makes small grammar mistakes in Romanian. Very short commands can be detected as the wrong language.
 - The first question after Nova has been idle for 2 minutes is slow (10 to 20 seconds), because the AI model has to load into the graphics card again. It unloads so your games get the VRAM back. Instant commands are not affected.
