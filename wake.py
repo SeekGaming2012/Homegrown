@@ -5,6 +5,7 @@ Test it:          python wake.py
 Run it hidden:    pythonw wake.py   (no terminal window)
 """
 import os
+import re
 import sys
 import time
 import traceback
@@ -95,17 +96,30 @@ def _done_sound():
 # Anything else ("I'm not sure", "yes, but wait", a misheard word) leaves the game open.
 # Written without accents, because language.plain() removes them.
 YES_WORDS = set("yes yeah yep yup sure confirm close "
-                "da sigur sigura inchide confirm "
-                "oui ouais sur ferme".split())
+                "da sigur sigura siguranta inchide confirm confirma desigur bineinteles exact evident absolut categoric "
+                "oui ouais sur ferme certain certaine confirme absolument exactement evidemment affirmatif carrement".split())
 OK_WORDS = set("i m am it the game please do ok okay now go ahead just that and nova thank you thanks "
-               "te rog jocul l il o acum sunt bine ca multumesc "
-               "le la jeu s te plait vas y je suis bien merci".split())
+               "te rog jocul l il o acum sunt bine ca multumesc cu chiar hai poti sa inchizi va "
+               "le la jeu s te plait vas y je suis bien merci vous tu peux fermer".split())
+# These mean yes too, but one of their words could also be in a no, like "vreau să mai joc" and "oui, mais attends"
+YES_PHRASES = {"da vreau", "da vreau sa l inchizi",
+               "oui je veux", "mais oui", "mais bien sur", "bien sur que oui", "tout a fait", "oui tout a fait"}
+# These can be next to a yes. "Stop it" alone is no yes, because it can also mean: don't do it
+_WITH_YES = re.compile(r"\b(e in regula|j en|c est)\b|\b(stop|opreste|arrete) (it|l|le|jocul|the game|le jeu|qwen|coding mode|modul coding|le mode code)$")
+# These only look like a yes. "Sûr" (sure) without its accent is "sur" (on): "je suis sur le jeu".
+# "Ferme-la" and "închide-te" are for Nova, not for the game
+_NO_YES = re.compile(r"\bsur (le|la|les|l|un|une|ce|cet|cette|mon|ma|mes)\b|\bferme la$|\binchide te\b(?! rog)")
 
 
 def is_yes(reply, game=""):
     """True only for a clear yes, in English, Romanian or French."""
-    said = set(language.plain(reply).split())
-    if "?" in reply or not said <= YES_WORDS | OK_WORDS | set(language.plain(game).split()):
+    plain = language.plain(reply)
+    if "?" in reply or _NO_YES.search(plain):
+        return False
+    if plain in YES_PHRASES:
+        return True
+    said = set(_WITH_YES.sub("", plain).split())
+    if not said <= YES_WORDS | OK_WORDS | set(language.plain(game).split()):
         return False
     return bool(said & YES_WORDS) or {"do", "it"} <= said
 
@@ -192,8 +206,18 @@ brain.interrupted = mouth.STOP.is_set
 
 STOP_WORDS = {"stop", "be quiet", "quiet", "shut up", "never mind", "nevermind", "cancel",
               "that's enough", "enough",
-              "taci", "gata", "ajunge", "las-o baltă", "lasă", "oprește-te", "tais-toi", "arrête", "arrête-toi", "ça suffit"}
+              "taci", "taci din gură", "gata", "ajunge", "destul", "e destul", "liniște", "oprește", "oprește-te",
+              "încetează", "termină", "stai", "las-o baltă", "las-o", "lasă", "lasă asta", "renunță", "anulează",
+              "nu contează", "nu mai contează", "nimic",
+              "tais-toi", "ferme-la", "silence", "chut", "arrête", "arrête-toi", "arrête de parler", "stoppe", "ça suffit", "assez",
+              "c'est bon", "laisse", "laisse tomber", "oublie", "oublie ça", "annule", "peu importe", "rien", "non rien"}
 STOP_WORDS = {language.plain(words) for words in STOP_WORDS}      # Whisper doesn't always write the accents
+
+
+def is_stop(heard):
+    """Did you only say "stop", also like "Gata, ajunge" or "Arrête, s'il te plaît"?"""
+    parts = {language.command(part) for part in re.split(r"[,.!]+", heard)} - {""}
+    return language.command(heard) in STOP_WORDS or bool(parts) and parts <= STOP_WORDS
 
 
 def _think_and_talk(heard):
@@ -269,7 +293,7 @@ def handle_command(stream):
             _done_sound()
             return
         print("You:", heard)
-        if language.plain(heard) in STOP_WORDS:    # "stop" = just go quiet
+        if is_stop(heard):                         # "stop" = just go quiet
             _done_sound()
             return
         with _InterruptWatcher(stream):

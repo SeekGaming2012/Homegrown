@@ -410,7 +410,7 @@ def switch_off(whisper=True):
 # With what Whisper may write instead of "coding". Without accents, because language.plain() removes them.
 _CODING = r"(coding|codding|coating|coting|codin|koding|colding|quoting|cody|codeine|code|codes)"
 _MODE = (rf"\b({_CODING} (mode|mod|mood)|mod(ul)? (de )?({_CODING}|codare|codat|cod|programare)"
-         rf"|mode (de )?({_CODING}|codage|coder|programmation))\b")
+         rf"|mode (de )?({_CODING}|codage|coder|programmation|developpement))\b")
 
 
 def command(text):
