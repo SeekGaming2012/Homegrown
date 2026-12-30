@@ -371,7 +371,7 @@ def run_forever():
     opens or closes the mic, so the mic is only reopened if something breaks
     (or every 5 s while the headset isn't connected yet).
     """
-    last_device = "unset"
+    last_device, last_problem = "unset", ""
     while True:
         try:
             with gaming.lock:            # not while Nova says a reminder: this would cut it off
@@ -394,6 +394,8 @@ def run_forever():
                         break
                     i += 1
                     audio, _ = stream.read(FRAME)
+                    if i == int(5 / 0.08):
+                        last_problem = ""            # it really works again: the next problem is a new one
                     phrase, score = _hear(scorer, audio)
                     if score > max(best, 0.2):
                         best, best_phrase = score, phrase
@@ -425,7 +427,9 @@ def run_forever():
                             best = 0.0
                         hits = 0
         except sd.PortAudioError as e:   # e.g. headset switched off, or no mic at all
-            print(f"(mic problem: {e} - retrying)")
+            if str(e) != last_problem:   # only once, or a night without a microphone fills the log
+                print(f"(mic problem: {e} - retrying)")
+                last_problem = str(e)
             tray.set_state("waiting")
             last_device = None
             time.sleep(2)
