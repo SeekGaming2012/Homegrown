@@ -5,6 +5,7 @@ Nothing appears on the screen, and it doesn't matter whether Smooth is running.
 """
 import ctypes
 import math
+import os
 import time
 import tkinter
 import unittest
@@ -155,6 +156,44 @@ class Flight(unittest.TestCase):
         self.assertEqual(len(shift), left + 1 - came)             # straight on
         self.assertEqual(shift, sorted(shift, reverse=True))      # and never back
         self.assertGreater(len(set(shift)), 5)                    # and not in one jump
+
+
+class OnTheTaskbar(unittest.TestCase):
+    """The real dot and its real windows, on a made-up monitor with a taskbar of 48 pixels."""
+    SCREEN = (0, 0, 800, 600)
+
+    def run_dot(self, *steps):
+        """Do each step a moment after the one before, with the dot's (window for clicks, picture)."""
+        user32, steps, results = ctypes.windll.user32, list(steps), []
+
+        def windows():
+            found = {}
+
+            def visit(window, _):
+                name = ctypes.create_unicode_buffer(32)
+                user32.GetClassNameW(window, name, 32)
+                if user32.IsWindowVisible(window) and taskbar_dot._process(window) == os.getpid():
+                    found[name.value] = window
+                return True
+
+            user32.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(visit), 0)
+            return found["TkTopLevel"], found["Static"]
+
+        def spots():                                  # the dot asks this once a second
+            root = tkinter._default_root
+            root.after(500, lambda: results.append(steps.pop(0)(*windows())) if steps else root.quit())
+            return {self.SCREEN: (600, 560, 32, None, None)}
+
+        with mock.patch.multiple(taskbar_dot, _smooth_spots=lambda: None, _spots=spots,
+                                 _windows=lambda *_: []):
+            taskbar_dot._run()
+        tkinter._default_root.destroy()
+        return results
+
+    def test_a_click_does_not_take_the_focus_from_a_game(self):
+        NOACTIVATE = 0x8000000
+        styles = self.run_dot(lambda clicks, picture: ctypes.windll.user32.GetWindowLongW(clicks, -20))
+        self.assertTrue(styles[0] & NOACTIVATE)
 
 
 class Picture(unittest.TestCase):

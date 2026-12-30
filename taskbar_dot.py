@@ -103,6 +103,13 @@ def _show(window, pixels, width, x, y, monitor):
     user32.ReleaseDC(None, screen)
 
 
+def _keep_focus(window):
+    """A click on this window leaves the focus where it is. Or a game would lose it, and many games
+    then pause or minimise."""
+    EX_STYLE, NO_FOCUS = -20, 0x8000000
+    user32.SetWindowLongW(window, EX_STYLE, user32.GetWindowLongW(window, EX_STYLE) | NO_FOCUS)
+
+
 # ---------- Monitors and taskbars ----------
 class _MONITORINFO(ctypes.Structure):
     _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
@@ -387,7 +394,9 @@ def _run():
                     # But stay below Smooth: the shadow mustn't fall on the island next to it.
                     TOPMOST = wintypes.HWND(-1)          # a plain -1 has too few bits, Windows refuses it
                     below = TOPMOST if smooth is None else list(_windows("SmoothShell"))[-1]
-                    for hwnd in (picture, int(win.wm_frame(), 16)):
+                    clicks = int(win.wm_frame(), 16)
+                    _keep_focus(clicks)
+                    for hwnd in (picture, clicks):
                         user32.SetWindowPos(hwnd, below, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040)
                 except Exception:
                     pass
