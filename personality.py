@@ -18,11 +18,11 @@ STYLES = {
 def current():
     """The name of the chosen personality (Normal if none was chosen yet)."""
     try:
-        with open(CHOICE_FILE, encoding="utf-8") as f:
+        with open(CHOICE_FILE, encoding="utf-8-sig") as f:
             name = f.read().strip()
         if name in STYLES:
             return name
-    except OSError:
+    except (OSError, ValueError):     # ValueError: the file is damaged
         pass
     return "Normal"
 

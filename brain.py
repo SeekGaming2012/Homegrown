@@ -2,18 +2,21 @@
 
 Test it on its own:  python brain.py
 """
+import contextlib
 import datetime
+import functools
 import json
 import re
 import time
 
-import requests
+import interruptible as requests     # so you can also interrupt the model while it is thinking
 
 import actions
 import clipboard
 import coding
 import commands
 import config
+import emojis
 import gamehelp
 import gaming
 import language
@@ -25,6 +28,7 @@ SYSTEM_PROMPT = f"""You are {config.ASSISTANT_NAME}, a friendly voice assistant 
 Besides doing actions, you can chat, answer questions, explain things and tell stories or jokes.
 Keep normal answers short (1-3 sentences) because they are read out loud.
 If the user asks for a story, an explanation or a list, you may talk longer (up to about 8 sentences).
+Never use emojis or smileys, whatever the language or personality, even if the user asks for them.
 You can do these actions: {", ".join(list(actions.ACTIONS) + ["look_at_screen", "use_clipboard",
                                                                 "gaming_mode_on", "gaming_mode_off",
                                                                 "coding_mode_on", "coding_mode_off"])}.
@@ -124,18 +128,52 @@ def _calendar():
 
 
 def _ask_model(extra=None):
-    """extra: background info (like game notes) for this question only. It is put
+    """The model's answer, piece by piece while it is being written. In coding mode that is the coding model.
+    extra: background info (like game notes) for this question only. It is put
     just before the question and not kept, so it doesn't fill up the history."""
     _trim_history()
     messages = [{"role": "system", "content": history[0]["content"] + _calendar()}] + history[1:]
     if extra:
         messages.insert(-1, {"role": "system", "content": extra})
-    return requests.post(
+    if gaming.coding:
+        yield from coding.stream(messages)
+        return
+    with requests.post(
         config.OLLAMA_URL,
         json={**gaming.llm(), "messages": messages,
               "stream": True, "format": "json", "think": False},
         timeout=120, stream=True,
-    )
+    ) as response:
+        response.raise_for_status()
+        for line in response.iter_lines():
+            if not line:
+                continue
+            chunk = json.loads(line)
+            if "error" in chunk:                 # Ollama stopped halfway
+                raise RuntimeError(chunk["error"])
+            yield chunk.get("message", {}).get("content", "")
+            if chunk.get("done"):
+                break
+
+
+# In this order: correct in JSON, not finished yet (at the end), \', and any other backslash
+_BACKSLASH = re.compile(r'''\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}|(?:u[0-9a-fA-F]{0,3})?\Z)|(\\')|(\\)''')
+
+
+def _fix_backslashes(raw):
+    r"""Ollama makes the model write correct JSON, LM Studio doesn't: it may write C:\Windows and not C:\\Windows.
+    Correct JSON stays the same. (C:\new can't be fixed: \n is a correct code for a new line.)"""
+    return _BACKSLASH.sub(lambda m: "'" if m[1] else r"\\" if m[2] else m[0], raw)
+
+
+def _only_json(raw):
+    """The JSON in the answer, written correctly. The coding model may write something around it, like ```json."""
+    part = raw[raw.find("{"):raw.rfind("}") + 1]
+    try:
+        data = json.loads(_fix_backslashes(part), strict=False)      # not strict: real line breaks are fine
+    except json.JSONDecodeError:
+        return raw
+    return json.dumps(data, ensure_ascii=False) if "action" in data or "reply" in data else raw
 
 
 class _Ready(str):
@@ -193,12 +231,20 @@ def confirmed(action, lang):
     return actions.run(action)
 
 
+class Interrupted(Exception):
+    """You interrupted Nova before it did anything."""
+
+
+interrupted = lambda: False     # noqa: E731 - wake.py replaces it: did you interrupt this command?
+
+
 def _handle(raw):
     """Turn the model's JSON answer into what to say (running an action if needed)."""
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
-        data = {"reply": raw.strip()}  # model didn't give JSON, just say what it wrote
+        # The model didn't give JSON: just say what it wrote. But never read broken JSON out
+        data = {} if raw.lstrip().startswith("{") else {"reply": raw.strip()}
     if not isinstance(data, dict):
         data = {}  # valid JSON but not an object, like []: treat it as no answer
 
@@ -206,6 +252,8 @@ def _handle(raw):
     action = data.get("action", "none")
     if isinstance(action, dict):  # {"action": {"none": "It's Tuesday."}}, sometimes when you ask the date
         data, action = {"reply": action.get("none")}, "none"
+    if action != "none" and interrupted():       # you may have said "Hey Nova, stop" while the model was thinking
+        raise Interrupted
     if action in actions.NEEDS_CONFIRM:
         pending_action = action
         game = action.replace("close_game_", "").replace("_", " ")
@@ -221,7 +269,7 @@ def _handle(raw):
         return coding_mode(action == "coding_mode_on", _lang)
     if action == "look_at_screen":
         if not gaming.can_see():
-            return "Looking at the screen isn't available in gaming mode."
+            return f"Looking at the screen isn't available in {'coding' if gaming.coding else 'gaming'} mode."
         print("(looking at the screen)")
         return _Ready(screen.look(data.get("query"), language.name(_lang)))
     if action == "cancel_alarm" and not commands.says_all(history[-2]["content"]):
@@ -236,7 +284,8 @@ def _handle(raw):
         if isinstance(result, list):         # several sentences: each has its own ready translation
             return _Ready(" ".join(translate(s, _lang) for s in result))
         return result or "Sorry, I can't do that one."
-    return _Ready(data["reply"]) if data.get("reply") else "Hmm, I'm not sure."
+    reply = emojis.strip(str(data.get("reply") or ""))
+    return _Ready(reply) if reply else "Hmm, I'm not sure."
 
 
 def _tagged(user_text, lang):
@@ -257,10 +306,23 @@ def translate(text, lang):
         return text
 
 
+def _forget_if_it_fails(act):
+    """If an action crashes, it didn't happen: take it and your question out of the history."""
+    @functools.wraps(act)
+    def wrapper(raw, lang):
+        try:
+            return act(raw, lang)
+        except Exception:
+            del history[-2:]
+            raise
+    return wrapper
+
+
+@_forget_if_it_fails
 def _act(raw, lang):
     """Do what raw (the JSON answer) says, and return what to say. For an action, the last message in the
     history also gets that as its "result", so follow-up questions make sense."""
-    answer = translate(_handle(raw), lang)
+    answer = emojis.strip(translate(_handle(raw), lang))    # a note or app name can have them too
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
@@ -276,28 +338,24 @@ was_instant = False     # did the last command run without the model? (for the l
 
 def _instant(user_text, lang):
     """Run a clear, simple command without the model (see commands.py). None = ask the model.
-    In coding mode there is no model to ask, so anything else is refused here.
+    While coding mode is starting there is no model to ask, so anything else is refused here.
     The model sees it in the history as its own action, so "and what did I ask?" still works."""
     global was_instant
     data = commands.match(user_text)
-    was_instant = data is not None or gaming.coding
+    was_instant = data is not None or coding.is_starting()
     if data is None:
-        return translate("I can't answer questions in coding mode.", lang) if gaming.coding else None
+        return translate(coding.STARTING, lang) if was_instant else None
     raw = json.dumps(data, ensure_ascii=False)
     history.append({"role": "user", "content": _tagged(user_text, lang)})
     history.append({"role": "assistant", "content": raw})
-    try:
-        answer = _act(raw, lang)
-    except Exception:
-        del history[-2:]                     # it didn't happen
-        raise
+    answer = _act(raw, lang)
     _trim_history()
     return answer
 
 
 # JSON text up to its closing quote. Half a code, like "\u01" from "\u0103" (ă), is left for later.
 _JSON_TEXT = re.compile(r'(?:[^"\\]|\\u[0-9a-fA-F]{4}|\\[^u])*')
-_SENTENCE_END = re.compile(r"[.!?]\s")
+_SENTENCE_END = re.compile(rf"[.!?](?:{emojis.EMOJIS})?\s")
 
 
 def think_stream(user_text, say, lang="en"):
@@ -316,40 +374,45 @@ def think_stream(user_text, say, lang="en"):
         return answer, False
     history.append({"role": "user", "content": _tagged(user_text, lang)})
     raw, spoken = "", []
-    start = None                 # where the text of the "reply" starts in raw
+
+    def say_part(part):
+        sentence = " ".join(emojis.strip(part).split())
+        if sentence:                             # not if it was only an emoji
+            spoken.append(sentence)
+            say(sentence)
+
+    start = None                 # where the text of the "reply" starts in the answer
     text, said = "", 0           # that text so far, and how much of it was said
 
-    with _ask_model(extra=gamehelp.notes_for(user_text)) as response:
-        response.raise_for_status()
-        for line in response.iter_lines():
-            if not line:
-                continue
-            chunk = json.loads(line)
-            if "error" in chunk:                 # Ollama stopped halfway
-                raise RuntimeError(chunk["error"])
-            raw += chunk.get("message", {}).get("content", "")
+    try:
+        # closing: if you interrupt the answer, the model stops writing it
+        with contextlib.closing(_ask_model(extra=gamehelp.notes_for(user_text))) as pieces:
+            for piece in pieces:
+                raw += piece
+                fixed = _fix_backslashes(raw)
+                if start is None:
+                    m = re.search(r'"reply"\s*:\s*"', fixed)
+                    if m and '"none"' in fixed[:m.start()]:   # it's a normal answer, not an action
+                        start = m.end()
+                if start is not None:
+                    # From the start each time: a smiley is two codes, and the second one may come later
+                    text = json.loads(f'"{_JSON_TEXT.match(fixed, start)[0]}"', strict=False)
+                    while m := _SENTENCE_END.search(text, said):     # say every finished sentence right away
+                        part, said = text[said:m.end()], m.end()
+                        say_part(part)
+    except coding.Problem as e:                  # the coding model isn't there (any more)
+        history.pop()
+        return translate(str(e), lang), False
 
-            if start is None:
-                m = re.search(r'"reply"\s*:\s*"', raw)
-                if m and '"none"' in raw[:m.start()]:   # it's a normal answer, not an action
-                    start = m.end()
-            if start is not None:
-                # From the start each time: a smiley is two codes, and the second one may come later
-                text = json.loads(f'"{_JSON_TEXT.match(raw, start)[0]}"', strict=False)
-                while m := _SENTENCE_END.search(text, said):     # say every finished sentence right away
-                    spoken.append(" ".join(text[said:m.end()].split()))
-                    said = m.end()
-                    say(spoken[-1])
-
-            if chunk.get("done"):
-                break
-
-    history.append({"role": "assistant", "content": raw})
+    raw = _only_json(raw)
     if start is not None:
-        if text[said:].strip():
-            spoken.append(" ".join(text[said:].split()))
-            say(spoken[-1])
-        return " ".join(spoken) or translate("Hmm, I'm not sure.", lang), bool(spoken)
+        say_part(text[said:])
+        answer = " ".join(spoken) or translate("Hmm, I'm not sure.", lang)
+        # As it was said: if the model sees its own emojis, it writes more of them
+        history.append({"role": "assistant",
+                        "content": json.dumps({"action": "none", "reply": answer}, ensure_ascii=False)})
+        return answer, bool(spoken)
+    history.append({"role": "assistant", "content": raw})
     return _act(raw, lang), False
 
 if __name__ == "__main__":
