@@ -754,6 +754,20 @@ class AuditFixes(NovaTest):
         sounds.beep((880, 100), tail=0.1)
         self.assertEqual(played, [0.6, 0.2])
 
+    def test_speaker_that_never_finishes(self):
+        """Nova waited forever then, and no longer reacted to anything."""
+        spec = importlib.util.spec_from_file_location("real_sounds", os.path.join(HERE, "sounds.py"))
+        sounds = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sounds)
+        sounds.STUCK_AFTER = 0.1
+        end = sounds.time.monotonic() + 3            # so this test ends without the fix too
+        stuck = mock.Mock()
+        type(stuck).active = property(lambda self: sounds.time.monotonic() < end)
+        sounds.sd = mock.Mock(get_stream=lambda: stuck, PortAudioError=PortAudioError)
+        with self.assertRaises(PortAudioError):      # so Nova looks for the speaker again
+            sounds.beep((880, 100), tail=0)
+        sounds.sd.stop.assert_called_once()
+
     def test_thinking_sound_holds_nothing_up(self):
         order, go, before = [], threading.Event(), set(threading.enumerate())
         with mock.patch.object(wake.sounds, "beep", lambda *tones: (go.wait(5), order.append("beep"))):
