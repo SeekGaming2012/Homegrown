@@ -249,7 +249,7 @@ def _handle(raw):
     if not isinstance(data, dict):
         data = {}  # valid JSON but not an object, like []: treat it as no answer
 
-    global pending_action
+    global pending_action, was_private
     action = data.get("action", "none")
     if isinstance(action, dict):  # {"action": {"none": "It's Tuesday."}}, sometimes when you ask the date
         data, action = {"reply": action.get("none")}, "none"
@@ -259,6 +259,7 @@ def _handle(raw):
         pending_action = action
         game = action.replace("close_game_", "").replace("_", " ")
         return f"Are you sure you want to close {game}? Anything not saved will be lost. Say yes or no."
+    was_private = action in ("use_clipboard", "look_at_screen")
     if action == "use_clipboard":
         print("(reading the clipboard)")
         return _Ready(clipboard.ask(data.get("query"), language.name(_lang)))
@@ -335,6 +336,7 @@ def _act(raw, lang):
 
 
 was_instant = False     # did the last command run without the model? (for the log)
+was_private = False     # was the last answer about your screen or what you copied? Then it stays out of the log
 
 
 def _instant(user_text, lang):
@@ -368,8 +370,8 @@ def think_stream(user_text, say, lang="en"):
 
     Returns (answer_text, already_spoken).
     """
-    global _lang
-    _lang = lang
+    global _lang, was_private
+    _lang, was_private = lang, False
     answer = _instant(user_text, lang)
     if answer is not None:
         return answer, False

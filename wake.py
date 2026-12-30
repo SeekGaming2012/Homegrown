@@ -276,7 +276,8 @@ def handle_command(stream):
             asked = time.time()
             answer, already_spoken = _think_and_talk(heard)
             print(f"(model answered after {time.time() - asked:.1f}s)")
-            print(f"{config.ASSISTANT_NAME}:", answer)
+            print(f"{config.ASSISTANT_NAME}:", f"(about your screen or what you copied: {len(answer)} characters, "
+                  "not written down)" if brain.was_private else answer)
             if not already_spoken:               # actions: say the result now
                 print(f"(end of speech to action: {time.time() - ears.speech_ended:.1f}s, "
                       f"{'instant' if brain.was_instant else 'model'})")

@@ -78,5 +78,20 @@ class StaysOnThisPc(unittest.TestCase):
                                        "/api/ps", "/api/ps"])
 
 
+class Log(NovaTest):
+    def test_no_screen_or_clipboard_in_the_log(self):
+        """What you copied can be a password or a private message, and the log is kept for a long time."""
+        self.model = {"Read what I copied": '{"action": "use_clipboard", "query": "read"}',
+                      "Read my screen": '{"action": "look_at_screen", "query": "read"}',
+                      "Hello": '{"action": "none", "reply": "Hi there."}'}
+        self.replies = list(self.model)
+        with mock.patch.object(brain.clipboard, "ask", return_value="It says swordfish."), \
+                mock.patch.object(brain.screen, "look", return_value="It shows swordfish."):
+            self.assertRaises(KeyboardInterrupt, wake.run_forever)
+        self.assertEqual(self.said, ["It says swordfish.", "It shows swordfish.", "Hi there."])
+        self.assertNotIn("swordfish", self.log.getvalue())
+        self.assertIn("Hi there.", self.log.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
