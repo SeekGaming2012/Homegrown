@@ -62,7 +62,8 @@ def _load_wake():
     _fake("openwakeword", utils=mock.Mock())
     _fake("openwakeword.model", Model=mock.Mock())
     _fake("faster_whisper", WhisperModel=mock.MagicMock())
-    _fake("mouth", STOP=threading.Event(), speak=mock.Mock(), saying_wake_word=lambda: False)
+    _fake("faster_whisper.vad", get_speech_timestamps=mock.Mock(return_value=[]), collect_chunks=mock.Mock())
+    _fake("mouth", STOP=threading.Event(), speak=mock.Mock(), prepare=mock.Mock(), saying_wake_word=lambda: False)
     _fake("sounds", beep=mock.Mock())
     _fake("tray", set_state=mock.Mock(), start=mock.Mock(), refresh_menu=mock.Mock())
     _fake("hotkey", pressed=threading.Event(), start=mock.Mock())
@@ -172,7 +173,7 @@ class NovaTest(unittest.TestCase):
     def ollama(self, url, json=None, **kwargs):
         response = mock.MagicMock()
         response.__enter__.return_value = response
-        if url.endswith("/api/generate"):        # warm_up
+        if not json["stream"]:                   # warm_up
             response.json.return_value = {}
             return response
         question = json["messages"][-1]["content"].split("] ", 1)[1]
@@ -887,7 +888,7 @@ class AuditFixes(NovaTest):
 
     def test_thinking_sound_holds_nothing_up(self):
         order, go, before = [], threading.Event(), set(threading.enumerate())
-        with mock.patch.object(wake.sounds, "beep", lambda *tones: (go.wait(5), order.append("beep"))):
+        with mock.patch.object(wake.sounds, "beep", lambda *tones, **options: (go.wait(5), order.append("beep"))):
             wake._thinking_sound()
             order.append("Whisper starts")
             go.set()

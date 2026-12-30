@@ -56,6 +56,7 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `actions.py` | The list of things it is allowed to do on your PC, including your games |
 | `mouth.py` | Turns the answer into speech and plays it |
 | `sounds.py` | Beeps and speech playback (also wakes up sleeping Bluetooth headphones) |
+| `timing.py` | Writes in the log how long each answer took, and which part of it was slow |
 | `tray.py` | The coloured icon next to the clock |
 | `taskbar_dot.py` | The same dot on your other monitors' taskbars, or next to Smooth's bar |
 | `hotkey.py` | The F9 key that works like the wake word |
@@ -259,13 +260,27 @@ Included:
 
 To add a game, make a new `.md` file in `gamehelp` with a `names:` line and your notes. Keep it under about 12,000 characters.
 
+## How fast is Nova?
+
+For every answer there is a line in `homegrown.log`, from your last word to Nova's first one:
+
+```
+(answered 1.9s after you stopped talking: silence 0.8, Whisper 0.1, thinking 0.7, voice 0.2, sound 0.1)
+```
+
+- **silence**: Nova waits this long to know that you're done (`SILENCE_TO_STOP` in `ears.py`). On the graphics card, Whisper already starts halfway.
+- **Whisper**: turning your speech into text.
+- **thinking**: the AI model until its first whole sentence, or doing the action. The line `(model: ...)` shows how much of that was loading, reading and writing.
+- **voice**: Piper makes the first sentence.
+- **sound**: waiting for the speaker. If the headphones may be asleep, that includes 0.8 seconds to wake them up.
+
 ## Instant commands
 
 Clear, simple commands run without the AI model, so they are fast and also work when Ollama is off: pause, play, next, previous, volume, mute, the time, "open <app>", gaming mode, coding mode, setting a timer, and listing or cancelling timers and reminders. They work in English, Romanian and French.
 
 The whole sentence has to be the command (a "please" is fine). "Pause the music" is instant, but "pause the music in ten minutes" goes to the AI model. "Open <app>" is instant when you say the app's exact Start menu name, one of the short names in `actions.py`, or a game from `GAMES`.
 
-The log shows how long each command took, counted from when you stopped talking: `(end of speech to action: 1.2s, instant)`. That includes the 0.8 seconds of silence Nova waits for to know that you're done.
+The log shows how long each command took, counted from when you stopped talking: `(end of speech to action: 1.2s, instant)`. That includes the 0.8 seconds of silence Nova waits for to know that you're done. See also "How fast is Nova?".
 
 "Pause" and "play" press the same media key, just like "mute" and "unmute". So "pause" when nothing is playing can start the music.
 
@@ -399,7 +414,7 @@ The more you record, the better the suggestion: new recordings are added to the 
 - Interrupting while it talks works best with headphones. With speakers, the mic can hear Nova's own voice, so Nova ignores the wake word while it says a sentence with "Hey Nova" in it, and for a second after that. F9 still interrupts then.
 - It can open apps, but not click or type inside them. It can read your screen, but not control it.
 - Romanian and French work, but not as well as English. The Romanian voice sounds a bit robotic, and a 12B model makes small grammar mistakes in Romanian. Very short commands can be detected as the wrong language.
-- The first question after Nova has been idle for 2 minutes is slow (10 to 20 seconds), because the AI model has to load into the graphics card again. It unloads so your games get the VRAM back. Instant commands are not affected.
+- The first question after Nova has been idle for 2 minutes is slow (10 to 20 seconds), because the AI model has to load into the graphics card again. Loading starts when you say "Hey Nova", and the model also reads its instructions then, while you are still talking. It unloads so your games get the VRAM back. Instant commands are not affected.
 - Song searches use the internet: the song name goes to YouTube or Spotify. The first start also downloads the Whisper and wake word models. Your voice, questions, notes, screenshots and clipboard stay on your PC.
 
 ## License
