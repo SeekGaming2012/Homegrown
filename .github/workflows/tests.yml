@@ -48,7 +48,13 @@ jobs:
           - {name: PR 4, refs: origin/claude/project-thread-amqfjf}
           - {name: PR 5, refs: origin/claude/project-thread-ymizjs}
           - {name: PR 7, refs: origin/claude/project-thread-wx2tjx}
-          - {name: all together, refs: origin/claude/project-thread-9rgdqi origin/claude/project-thread-9sm7jp origin/claude/project-thread-26jb7z origin/claude/project-thread-amqfjf origin/claude/project-thread-ymizjs origin/claude/project-thread-wx2tjx}
+          - {name: PR 8, refs: origin/claude/project-thread-ix26d8}
+          - {name: PR 9, refs: origin/claude/project-thread-7cdgwl}
+          - {name: PR 10, refs: origin/claude/project-thread-c91g1f}
+          - {name: PR 11, refs: origin/claude/project-thread-3axib3}
+          - {name: PR 12, refs: origin/claude/project-thread-bmllrr}
+          - {name: PR 13, refs: origin/claude/project-thread-pdrs4a}
+          - {name: all together, refs: origin/claude/project-thread-9rgdqi origin/claude/project-thread-9sm7jp origin/claude/project-thread-26jb7z origin/claude/project-thread-amqfjf origin/claude/project-thread-ymizjs origin/claude/project-thread-wx2tjx origin/claude/project-thread-ix26d8 origin/claude/project-thread-7cdgwl origin/claude/project-thread-c91g1f origin/claude/project-thread-3axib3 origin/claude/project-thread-bmllrr origin/claude/project-thread-pdrs4a}
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v7
