@@ -34,7 +34,8 @@ def llm():
         raise NoModel("no AI model in coding mode")
     # Ollama's default num_ctx here was 65536, which fills the graphics card and makes every
     # answer slower. All requests must use the same options, or Ollama reloads the model.
-    options = {"num_ctx": getattr(config, "CONTEXT_SIZE", 8192)}
+    # temperature: Gemma's own setting is 1, and then it sometimes picks another action for the same words.
+    options = {"num_ctx": getattr(config, "CONTEXT_SIZE", 8192), "temperature": 0.3}
     if on:
         options.update(num_gpu=0, num_thread=config.GAMING_CPU_THREADS)
     # Unloaded 2 minutes after the last use, so the memory is free again.

@@ -29,6 +29,7 @@ SYSTEM_PROMPT = f"""You are {config.ASSISTANT_NAME}, a friendly voice assistant 
 Besides doing actions, you can chat, answer questions, explain things and tell stories or jokes.
 Keep normal answers short (1-3 sentences) because they are read out loud.
 If the user asks for a story, an explanation or a list, you may talk longer (up to about 8 sentences).
+In Romanian and French, talk like a friend (tu, not dumneavoastră or vous).
 Never use emojis or smileys, whatever the language or personality, even if the user asks for them.
 You can do these actions: {", ".join(list(actions.ACTIONS) + ["look_at_screen", "use_clipboard",
                                                                 "gaming_mode_on", "gaming_mode_off",
@@ -39,9 +40,10 @@ Always reply with JSON only, in one of these two shapes:
 {{"action": "set_reminder", "minutes": <number>, "text": "<what to remind about>"}}
 {{"action": "set_reminder", "at": "<HH:MM, 24-hour clock>", "date": "<YYYY-MM-DD>", "text": "<what to remind about>"}}
 Leave out "date" if the user didn't say a day. Look the date up in the calendar.
-Use set_reminder when the user wants to be reminded of something (a timer only beeps).
+Leave out "minutes" and "at" if the user didn't say when: then you ask for it. Never make up a time.
+Use set_reminder when the user wants to be reminded of something or woken up (a timer only beeps).
 {{"action": "list_alarms", "kind": "<timer or reminder>"}}
-Use list_alarms when the user asks which timers or reminders are set, or how much time is left.
+Use list_alarms when the user asks which timers or reminders are set, or how much time is left until one.
 {{"action": "cancel_alarm", "kind": "<timer or reminder>", "minutes": <length of the timer>}}
 {{"action": "cancel_alarm", "kind": "reminder", "text": "<words from the reminder, exactly as it was set>"}}
 {{"action": "cancel_alarm", "kind": "<timer or reminder>", "all": true}}
@@ -76,7 +78,18 @@ Use these for "gaming mode" / "mod gaming" / "mode jeu". Gaming mode is not a pe
 {{"action": "coding_mode_off"}}
 Use these only when the user asks for "coding mode" / "mod coding" / "mode code". It is not a personality either.
 {{"action": "none", "reply": "<your spoken answer>"}}
-Never invent an action that is not in the list.
+Choose the action by what the user wants, even if they don't say it as a command: "it's too loud" is volume_down,
+"I don't like this song" is next_song, "let's play" and a game is the open_game action of that game, and "how long
+until the pizza?" is list_alarms if there is a reminder for it.
+But do an action only if the user wants it now. Use "none" when they only talk about something, ask how something
+works, change their mind ("never mind", "las-o baltă", "laisse tomber"), or say something that makes no sense: then
+ask what they mean.
+Never invent an action that is not in the list. With "none" nothing happens on the PC, so never write that you did
+something or are doing it, also not that you cancelled something for "forget it". If the list has an action for it,
+use that action. If not, say that you can't do it: for example close an app, send a message, call someone, change the
+brightness, switch off the PC or the lights.
+You have no internet: say that you can't look up the weather, news, scores, prices or anything else that is new.
+But work out the time in another city from the user's clock.
 Your earlier actions can have a "result": what was said to the user. Use it for follow-up questions, never write it.
 Each user message starts with the language it was spoken in and the date and time it was said,
 like [Romanian, Monday 05 January 2026, 14:05]. Write "reply" in that language. Answer questions
@@ -92,6 +105,9 @@ def apply_personality():
 # An action waiting for "yes" (e.g. closing a game). wake.py asks and runs it with confirmed().
 pending_action = None
 _pending_said = ""     # what you said, if that is needed again after the "yes"
+_pending_data = {}     # which note, timer or reminder to delete after the "yes"
+_asked_which_before = None      # the same, from the question before this one
+_asked_which = None    # the delete action that found more than one, so your next answer can be "the milk one"
 
 # How many recent messages Nova remembers (you + Nova together).
 # Older ones are forgotten, so answers don't get slower the longer Nova runs.
@@ -136,13 +152,36 @@ def warm_up():
         pass  # not a big deal - think_stream() will load it anyway
 
 
+def _time_zone():
+    """For "what time is it in Tokyo?": without this, the model guesses where you are."""
+    offset = datetime.datetime.now().astimezone().strftime("%z")
+    return f" The user's clock is UTC{offset[:3]}:{offset[3:]}."
+
+
 def _calendar():
     """Today and the next 7 days. The model can't work out the date of "Friday", but it can look it up."""
     # Not "the day after tomorrow/poimâine": with "tomorrow" next to it, the model takes poimâine for tomorrow
     names = ["today/azi/aujourd'hui = ", "tomorrow/mâine/demain = ", "poimâine/après-demain = "]
     today = datetime.date.today()
     return "\nCalendar: " + ", ".join(f"{name}{today + datetime.timedelta(days=n):%A %Y-%m-%d}"
-                                      for n, name in enumerate(names + [""] * 5)) + "."
+                                      for n, name in enumerate(names + [""] * 5)) + "." + _time_zone()
+
+
+def _saved():
+    """Your timers, reminders and notes, so the model knows what "the pizza" is, and how you wrote it down.
+    None if there are none. The newest notes, if there are many."""
+    try:
+        notes = [f"note: {n[:80]}" for n in actions._load_notes()[-10:]]
+    except OSError as e:                         # you can still ask other things
+        print(f"(could not read the notes: {e})")
+        notes = []
+    alarms = [f"{a['kind']}: " + (a["text"][:80] if a["kind"] == "reminder" else f"{a['minutes']:g} minutes")
+              for a in actions.find_alarms({})[:10]]
+    if not alarms + notes:
+        return None
+    return ("Saved now, only to know what the user means: " + "; ".join(alarms + notes)
+            + ". Use their exact words in cancel_alarm and delete_notes. If the user asks about them, don't answer "
+              "yourself but use list_alarms or read_notes.")
 
 
 def _old_code_removed(messages):
@@ -283,7 +322,25 @@ def confirmed(action, lang):
         return gaming_mode(True, _pending_said, lang, sure=True)
     if action == "coding_mode_off":
         return coding_mode(False, lang, sure=True)
+    if action in _DELETES:
+        return _delete(action, _pending_data, lang)
     return actions.run(action)
+
+
+_DELETES = ("delete_notes", "cancel_alarm")
+
+
+def _delete(action, data, lang, ask=None):
+    """Delete a note, timer or reminder and return what to say. ask(what): should Nova ask first?"""
+    global pending_action, _pending_data, _asked_which
+    result = actions.run(action, None, data.get("query"), data, ask)
+    if ask and str(result).startswith("Should I "):
+        pending_action, _pending_data = action, data
+    sentences = result if isinstance(result, list) else [result]
+    if sentences[0].startswith((actions.MORE_THAN_ONE_ALARM, actions.MORE_THAN_ONE_NOTE)):
+        _asked_which = action
+    # several sentences: each has its own ready translation
+    return _Ready(" ".join(translate(s, lang) for s in sentences))
 
 
 class Interrupted(BaseException):
@@ -335,6 +392,15 @@ def _handle(raw):
         data["all"] = commands.says_all_notes(said)     # the model also writes "all" for "delete the note"
         if not data.get("query"):                       # and the small one often doesn't write which note
             data["query"] = "last" if re.search(r"\b(last|ultim|dernier)", language.plain(said)) else "all"
+    if action in _DELETES:
+        # The model also picks these for "forget it", so what you said decides: do it, ask first, or leave it
+        said = history[-2]["content"].partition("] ")[2]
+        wish = commands.delete_wish(said)
+        if wish == "no":
+            return "Okay, I won't delete anything."
+        clear = wish == "yes" or _asked_which_before == action
+        return _delete(action, data, _lang, None if was_instant else
+                       lambda thing: not (clear and commands.names(said, thing)))
     if action != "none":
         result = actions.run(action, data.get("minutes"), data.get("query") or data.get("app"), data)
         if isinstance(result, list):         # several sentences: each has its own ready translation
@@ -431,8 +497,9 @@ def think_stream(user_text, say, lang="en"):
 
     Returns (answer_text, already_spoken).
     """
-    global _lang, was_private
+    global _lang, was_private, _asked_which, _asked_which_before
     _lang, was_private = lang, False
+    _asked_which, _asked_which_before = None, _asked_which
     answer = _instant(user_text, lang)
     if answer is not None:
         return answer, False
@@ -445,13 +512,14 @@ def think_stream(user_text, say, lang="en"):
             spoken.append(sentence)
             say(sentence)
 
+    extra = "\n\n".join(filter(None, [_saved(), gamehelp.notes_for(user_text)]))
     start = None                 # where the text of the "reply" starts in the answer
     text, said = "", 0           # that text so far, and how much of it was said
     after = None                 # what comes after the "reply", once that is finished
 
     try:
         # closing: if you interrupt the answer, the model stops writing it
-        with contextlib.closing(_ask_model(extra=gamehelp.notes_for(user_text))) as pieces:
+        with contextlib.closing(_ask_model(extra=extra or None)) as pieces:
             for piece in pieces:
                 raw += piece
                 if after is not None:            # the rest can only be code, and reading it all each time is slow
