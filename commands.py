@@ -210,8 +210,10 @@ def _plain(text):
                   language.command(re.sub(r"(?i)\b(timer|reminder|memento)-(?=\w)", r"\1", text)))
 
 
-# "Delete the last note, that's all" is not about all notes
-_THAT_IS_ALL = re.compile(r"\b(that s all|(asta|atata|atat) (e |este )?tot|c est tout)\b")
+# "Delete the last note, that's all" is not about all notes, and "all right" not about all timers
+_THAT_IS_ALL = re.compile(r"\b(that( s| is| ll be| will be| would be)? (all|everything)|all right|after all"
+                          r"|(asta|aia|atata|atat) (e |este |i |a fost |ar fi )?tot"
+                          r"|(c est|c etait|ce sera|ca sera|voila) tout|tout (de suite|a l heure))\b")
 
 
 def says_all(text):
