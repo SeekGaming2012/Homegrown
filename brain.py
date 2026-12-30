@@ -126,12 +126,25 @@ def _calendar():
                                       for n, name in enumerate(names + [""] * 5)) + "."
 
 
+def _old_code_removed(messages):
+    """Only the newest code stays, for "make it shorter", and only for the coding model.
+    The rest would fill up the model's memory."""
+    kept, keep = [], gaming.coding
+    for m in reversed(messages):
+        if "code" in m:
+            code = f"\n```\n{m['code']}\n```" if keep else ""        # the way CODE_PROMPT asks for it
+            m, keep = {"role": m["role"], "content": m["content"] + code}, False
+        kept.append(m)
+    return kept[::-1]
+
+
 def _ask_model(extra=None):
     """The model's answer, piece by piece while it is being written. In coding mode that is the coding model.
     extra: background info (like game notes) for this question only. It is put
     just before the question and not kept, so it doesn't fill up the history."""
     _trim_history()
-    messages = [{"role": "system", "content": history[0]["content"] + _calendar()}] + history[1:]
+    system = history[0]["content"] + (coding.CODE_PROMPT if gaming.coding else "") + _calendar()
+    messages = [{"role": "system", "content": system}] + _old_code_removed(history[1:])
     if extra:
         messages.insert(-1, {"role": "system", "content": extra})
     if gaming.coding:
@@ -299,14 +312,18 @@ def translate(text, lang):
 def _act(raw, lang):
     """Do what raw (the JSON answer) says, and return what to say. For an action, the last message in the
     history also gets that as its "result", so follow-up questions make sense."""
+    clipboard.new_code = ""
     answer = emojis.strip(translate(_handle(raw), lang))    # a note or app name can have them too
+    if clipboard.new_code:       # "fix the code I copied": remember it for "make it shorter"
+        history[-1]["code"] = clipboard.new_code
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
         return answer
     if isinstance(data, dict) and data.get("action", "none") != "none":
         # cut off: a translated clipboard would push everything else out of the model's memory
-        history[-1]["content"] = json.dumps({**data, "result": answer[:300]}, ensure_ascii=False)
+        result = answer[:300] if not clipboard.new_code else answer.removesuffix(clipboard.about_code).strip()[:300]
+        history[-1]["content"] = json.dumps({**data, "result": result}, ensure_ascii=False)
     return answer
 
 
@@ -364,12 +381,19 @@ def think_stream(user_text, say, lang="en"):
 
     start = None                 # where the text of the "reply" starts in the answer
     text, said = "", 0           # that text so far, and how much of it was said
+    after = None                 # what comes after the "reply", once that is finished
 
     try:
         # closing: if you interrupt the answer, the model stops writing it
         with contextlib.closing(_ask_model(extra=gamehelp.notes_for(user_text))) as pieces:
             for piece in pieces:
                 raw += piece
+                if after is not None:            # the rest can only be code, and reading it all each time is slow
+                    writing_code = "```" in after and gaming.coding
+                    after += piece
+                    if writing_code:
+                        say("")                  # this takes a while: did you say "Hey Nova" to stop it?
+                    continue
                 fixed = _fix_backslashes(raw)
                 if start is None:
                     m = re.search(r'"reply"\s*:\s*"', fixed)
@@ -377,14 +401,33 @@ def think_stream(user_text, say, lang="en"):
                         start = m.end()
                 if start is not None:
                     # From the start each time: a smiley is two codes, and the second one may come later
-                    text = json.loads(f'"{_JSON_TEXT.match(fixed, start)[0]}"', strict=False)
+                    reply = _JSON_TEXT.match(fixed, start)
+                    text = json.loads(f'"{reply[0]}"', strict=False)
+                    if gaming.coding:
+                        text = text.split("```")[0].replace("`", "")     # never read code out
                     while m := _SENTENCE_END.search(text, said):     # say every finished sentence right away
                         part, said = text[said:m.end()], m.end()
                         say_part(part)
+                    if fixed[reply.end():reply.end() + 1] == '"':
+                        part, said = text[said:], len(text)
+                        say_part(part)
+                        after = fixed[reply.end():]
     except coding.Problem as e:                  # the coding model isn't there (any more)
         history.pop()
         return translate(str(e), lang), False
 
+    code = ""
+    if gaming.coding:
+        raw, explanation, code, complete = coding.split_answer(raw, _fix_backslashes)
+    if code:
+        if start is None:                        # nothing was said yet
+            say_part(explanation.replace("`", ""))
+        about_code = clipboard.copy_code(code, complete)
+        # Before saying it: if you interrupt that, the code is still on your clipboard
+        history.append({"role": "assistant", "code": code, "content": json.dumps(
+            {"action": "none", "reply": " ".join(spoken) or about_code}, ensure_ascii=False)})
+        say_part(translate(about_code, lang))
+        return " ".join(spoken), True
     raw = _only_json(raw)
     if start is not None:
         say_part(text[said:])
