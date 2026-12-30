@@ -352,6 +352,24 @@ class SavedFiles(NovaTest):
         self.assertEqual(actions.add_note("new"), "Noted: new.")
         self.assertEqual(actions._load_notes(), ["new"])
 
+    def test_damaged_choices_and_alarms(self):
+        """Nova didn't even start with these."""
+        import personality
+        for path, read, normal, choice in (("language.txt", language.setting, "auto", "ro"),
+                                           ("personality.txt", personality.current, "Normal", "Pirate")):
+            self.addCleanup(lambda path=path: os.path.exists(path) and os.remove(path))
+            for saved, expected in ((b"\xff\xfe\x00", normal), (choice.encode("utf-8-sig"), choice)):
+                with self.subTest(path=path, saved=saved):
+                    with open(path, "wb") as f:
+                        f.write(saved)
+                    self.assertEqual(read(), expected)
+        good = {"id": "3", "kind": "timer", "minutes": 5, "due": actions.time.time() + 3600}
+        damaged = [{"id": "1"}, 5, {"id": "2", "kind": "timer", "due": 9e9}, good]
+        actions._save_list("alarms.json", damaged)
+        actions.load_saved_alarms()
+        self.assertEqual((actions._alarms, actions._load_list("alarms.json")), ([good], [good]))
+        self.assertEqual(actions._load_list("alarms.json.bad"), damaged)
+
     def test_file_without_access_is_not_overwritten(self):
         actions.add_note("milk")
         with mock.patch("builtins.open", side_effect=PermissionError), self.assertRaises(PermissionError):

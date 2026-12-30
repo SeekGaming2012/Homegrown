@@ -296,11 +296,22 @@ def _alarm_loop():
                 print(f"(could not update {ALARMS_FILE}: {e})")
 
 
+def _is_alarm(a):
+    """False for something in the file that can't ring, e.g. after you changed it by hand."""
+    return (isinstance(a, dict) and "id" in a and isinstance(a.get("due"), (int, float))
+            and (a.get("kind") == "timer" and isinstance(a.get("minutes"), (int, float))
+                 or a.get("kind") == "reminder" and isinstance(a.get("text"), str)))
+
+
 def load_saved_alarms():
     """At startup: restart the countdowns that were running before Nova was closed.
     Ones that went off while Nova was closed are said right away (if under 12 hours late)."""
     with _alarms_lock:
-        alarms = _load_list(ALARMS_FILE)
+        saved = _load_list(ALARMS_FILE)
+        alarms = [a for a in saved if _is_alarm(a)]
+        if len(alarms) < len(saved):
+            _save_list(ALARMS_FILE + ".bad", saved)
+            print(f"({ALARMS_FILE} was damaged - kept it as {ALARMS_FILE}.bad)")
         now = time.time()
         keep = []
         for a in alarms:
