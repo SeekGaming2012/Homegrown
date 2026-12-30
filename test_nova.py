@@ -542,6 +542,25 @@ class AuditFixes(NovaTest):
                 else:
                     self.assertEqual(said, [brain.phrases.lookup(text, lang) for text in english])
 
+    def test_installed_while_nova_was_running(self):
+        new = mock.Mock(stdout='[{"Name": "Blender", "AppID": "b"}]')
+        with mock.patch.dict(actions._installed_apps, {"claude": ("Claude", "c")}, clear=True), \
+                mock.patch("subprocess.run", return_value=new) as look:
+            self.assertEqual(actions.open_app("Claude"), "Opening Claude.")
+            look.assert_not_called()                  # looking takes a moment, so only when it's needed
+            self.assertEqual(actions.open_app("Blender"), "Opening Blender.")
+            self.assertEqual(actions.open_app("Krita"), "I couldn't find an app called Krita.")
+
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.dict(actions._folder_cache, clear=True), mock.patch.dict(actions._exe_cache, clear=True), \
+                mock.patch.object(actions, "_running_exes", return_value={"fc27.exe"}), \
+                mock.patch.object(actions, "_steam_game_folder", return_value=None) as find:
+            self.assertIsNone(actions.running_game(["fc_27"]))      # not installed
+            find.return_value = folder
+            self.assertIsNone(actions.running_game(["fc_27"]))      # still downloading
+            open(os.path.join(folder, "FC27.exe"), "w").close()
+            self.assertEqual(actions.running_game(["fc_27"]), "fc_27")
+
     def test_two_voices_at_once(self):
         """The real mouth.py with a fake Piper: both threads must play their own sentence."""
         played = {}

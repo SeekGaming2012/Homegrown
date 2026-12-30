@@ -134,6 +134,9 @@ def open_app(name=None):
     if not _installed_apps:
         _load_installed_apps()
     found = _find_app(str(name))
+    if not found:                              # maybe you installed it while Nova was running
+        _load_installed_apps()
+        found = _find_app(str(name))
     if not found:
         return f"I couldn't find an app called {name}."
     real_name, app_id = found
@@ -633,7 +636,7 @@ _NOT_THE_GAME = ("crash", "anticheat", "installer", "cleanup", "touchup")
 
 def _game_exe_names(folder):
     """The game's own .exe file names in its folder (cached after the first look)."""
-    if folder not in _exe_cache:
+    if not _exe_cache.get(folder):            # none yet: Steam may still be downloading it
         names = set()
         for root, _dirs, files in os.walk(folder):
             if "redist" in root.lower():          # skip installers like vcredist
@@ -660,7 +663,7 @@ def running_game(game_ids=None):
     for name, app_id in GAMES.items():
         if game_ids is not None and name not in game_ids:
             continue
-        if app_id not in _folder_cache:
+        if not os.path.isdir(_folder_cache.get(app_id) or ""):     # not installed (yet), or moved
             _folder_cache[app_id] = _steam_game_folder(app_id)
         folder = _folder_cache[app_id]
         if folder and os.path.isdir(folder) and _game_exe_names(folder) & running:
