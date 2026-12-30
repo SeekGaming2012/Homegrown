@@ -8,7 +8,7 @@ import json
 import re
 import time
 
-import requests
+import interruptible as requests     # so you can also interrupt the model while it is thinking
 
 import actions
 import clipboard

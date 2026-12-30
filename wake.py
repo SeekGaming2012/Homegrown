@@ -226,7 +226,9 @@ def _think_and_talk(heard):
     t.start()
     try:
         return brain.think_stream(heard, say, ears.last_language)
-    except brain.Interrupted:        # it did nothing, and it's no longer in the history
+    except brain.Interrupted:        # it did nothing, so the model must not see your question later
+        if brain.history[-1]["role"] == "user":
+            brain.history.pop()
         return "(interrupted)", True
     except _Interrupted:             # answered, as far as the model knows: don't let it start again
         brain.history.append({"role": "assistant", "content": '{"action": "none", "reply": "(interrupted)"}'})

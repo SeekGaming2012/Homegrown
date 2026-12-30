@@ -692,6 +692,29 @@ class AuditFixes(NovaTest):
             actions.ACTIONS["delete_notes"].assert_not_called()
         self.assertEqual((self.said, brain.history), ([], before))
 
+    def test_interrupt_a_model_that_hangs(self):
+        """Nova only reacted when the model answered, or after 2 minutes."""
+        hangs, before = threading.Event(), list(brain.history)
+        self.addCleanup(hangs.set)
+        half = [dumps({"message": {"content": '{"action": "none", "reply": "One. Tw'}})]
+
+        def lines():
+            yield from half
+            hangs.wait(10)
+
+        response = mock.MagicMock(iter_lines=lines)
+        response.__enter__.return_value = response
+        for name, post, said in (("before the answer", lambda url, **kwargs: hangs.wait(10), []),
+                                 ("halfway", lambda url, **kwargs: response, ["One."])):
+            with self.subTest(name), mock.patch.object(requests, "post", post), mock.patch.object(wake, "_warm_up"):
+                self.said.clear()
+                interrupt = threading.Timer(0.3, wake.mouth.STOP.set)
+                interrupt.start()
+                started = actions.time.monotonic()
+                self.nova_hears("Tell a story", "stop")
+                self.assertLess(actions.time.monotonic() - started, 3)
+                self.assertEqual((self.said, brain.history), (said, before))
+
     def test_game_notes_only_for_that_game(self):
         import gamehelp
         clock = mock.Mock(return_value=1e9)
