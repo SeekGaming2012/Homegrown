@@ -77,7 +77,8 @@ class CheckTest(unittest.TestCase):
         download.assert_not_called()
 
     def test_what_you_refused_or_what_failed_is_not_asked_again(self):
-        works, fails, breaks = mock.Mock(return_value=True), mock.Mock(return_value=False), mock.Mock(side_effect=OSError("no net"))
+        works, fails = mock.Mock(return_value=True), mock.Mock(return_value=False)
+        breaks = mock.Mock(side_effect=OSError("no net"))
         check.offers += [("Old?", works), ("A?", works), ("B?", fails), ("C?", breaks), ("D?", works)]
         sys.argv.append("Old?")
         self.answers = ["y", "y", "y", "n"]
@@ -148,6 +149,10 @@ class CheckTest(unittest.TestCase):
         self.assertIn("headphones: Speakers (Realtek)", out)
         self.assertIn('called "Yeti"', self.report(check.check_sound_devices, self.sound(MIC, SPEAKER, wanted="Yeti")))
         self.assertTrue(self.result)
+        long = {**MIC, "name": "Microphone (HyperX SoloCast Wireless)", "hostapi": 1}      # cut off in the default one
+        for wanted in ("solocast wireless", "AUTO", None):
+            out = self.report(check.check_sound_devices, self.sound(MIC, SPEAKER, long, wanted=wanted))
+            self.assertNotIn("[note]", out)
 
     def test_no_sound_devices(self):
         for devices, words in (([], "Windows doesn't see one"), ([MIXER, SPEAKER], "Windows only sees: Stereo Mix")):
@@ -271,7 +276,8 @@ class CheckTest(unittest.TestCase):
 
     # ---- graphics card and LM Studio ----
     def test_graphics_card(self):
-        self.patch("check.subprocess.run", lambda *a, **k: types.SimpleNamespace(stdout="NVIDIA GeForce RTX 5070, 12227\n"))
+        card = types.SimpleNamespace(stdout="NVIDIA GeForce RTX 5070, 12227\n")
+        self.patch("check.subprocess.run", lambda *a, **k: card)
         self.patch("check.site.getsitepackages", lambda: ["site"])
         self.assertIn("two NVIDIA files are missing", self.report(check.check_graphics_card, config))
         self.assertEqual(len(check.offers), 1)
@@ -297,7 +303,8 @@ class CheckTest(unittest.TestCase):
             return types.SimpleNamespace(stdout=json.dumps([{"modelKey": m} for m in models]).encode())
         os.makedirs(os.path.join("home", "bin"), exist_ok=True)
         open(os.path.join("home", "bin", "lms.exe"), "w").close()
-        with (mock.patch.object(check.subprocess, "run", run), mock.patch.object(check.shutil, "which", lambda name: None),
+        with (mock.patch.object(check.subprocess, "run", run),
+              mock.patch.object(check.shutil, "which", lambda name: None),
               mock.patch.object(check.os.path, "expanduser", lambda path: "home")):
             return self.report(check.check_lm_studio, config)
 
@@ -373,6 +380,98 @@ class CheckTest(unittest.TestCase):
         self.answers = ["n"]
         self.whole(offer=("Download A?", lambda: True))
         self.process.assert_not_called()
+
+    def everything(self, here):
+        """main() with the real checks, on a PC that has everything, or nothing but Python and its libraries."""
+        ollama_has = {"/api/tags": {"models": [{"name": config.MODEL_NAME}, {"name": config.GAMING_MODEL}]},
+                      "/api/show": {"capabilities": ["vision"]}} if here else {}
+        self.asked = []
+
+        def open_url(request, timeout):
+            self.asked.append((request.full_url, request.data))
+            path = request.full_url.removeprefix("http://127.0.0.1:11434")
+            if path not in ollama_has:
+                raise OSError("refused")
+            return io.BytesIO(json.dumps(ollama_has[path]).encode())
+
+        def run(command, **kwargs):
+            if command[0] == "nvidia-smi" and here:
+                return types.SimpleNamespace(stdout="NVIDIA GeForce RTX 5070, 12227")
+            if command[0] == "tasklist" and here:
+                return types.SimpleNamespace(stdout=b'"LM Studio.exe","1"')
+            if command[1:] == ["ls", "--json"]:
+                return types.SimpleNamespace(stdout=json.dumps([{"modelKey": config.CODING_MODEL}]).encode())
+            raise FileNotFoundError(command[0])
+        with open("requirements.txt", "w") as f:
+            f.write("requests==2.0")
+        for name in ("whisper", "models", "wakewords", "home/bin", "resources/models", "nvidia/x/bin") if here else ():
+            os.makedirs(name)
+        for name in ("whisper/model.bin", "whisper/config.json", "whisper/tokenizer.json", "whisper/vocabulary.txt",
+                     VOICE, VOICE + ".json", config.WAKE_WORD, "home/bin/lms.exe", "nvidia/x/bin/cublas64_12.dll",
+                     "nvidia/x/bin/cudnn_ops64_9.dll", "resources/models/hey_jarvis.onnx",
+                     "resources/models/hey_jarvis.tflite") if here else ():
+            open(name, "w").close()
+        self.sound(*([MIC, SPEAKER] if here else []))
+        self.fake(piper={"PiperVoice": types.SimpleNamespace(load=lambda path: None)},
+                  mouth={"_chosen_voice_path": lambda: VOICE,
+                         "available_voices": lambda lang: {"A": "a"} if here else {}},
+                  faster_whisper={"download_model": mock.Mock(side_effect=None if here else OSError,
+                                                              return_value="whisper")},
+                  openwakeword={"__file__": os.path.abspath("oww.py"), "FEATURE_MODELS": {}, "VAD_MODELS": {},
+                                "MODELS": {"hey_jarvis": {"download_url": "https://example.com/hey_jarvis.tflite"}}})
+        sys.modules["openwakeword.model"] = types.SimpleNamespace(Model=mock.Mock())       # self.fake() puts it back
+        with (mock.patch.object(check, "HERE", os.getcwd()), mock.patch.object(sys, "platform", "win32"),
+              mock.patch.object(sys, "version_info", (3, 14, 11)), mock.patch.object(check.subprocess, "run", run),
+              mock.patch.object(check.shutil, "which", lambda name: None),
+              mock.patch.object(check.importlib.metadata, "version", lambda name: "2.0"),
+              mock.patch.object(check.importlib, "import_module"),
+              mock.patch.object(check.site, "getsitepackages", lambda: [os.getcwd()]),
+              mock.patch.object(check.urllib.request, "build_opener",
+                                lambda proxy: types.SimpleNamespace(open=open_url if not proxy.proxies else None)),
+              mock.patch.object(check.os.path, "expanduser", lambda path: "home")):
+            return self.report(check.main)
+
+    def test_everything_is_here(self):
+        out = self.everything(True)
+        self.assertEqual(self.result, 0)
+        self.assertNotIn("[MISSING]", out)
+        self.assertNotIn("[note]", out)
+        for words in ("Python 3.14.11", "Python libraries", "Microphone: ", "Speaker or", "Wake word: Hey Nova",
+                      "Whisper " + config.WHISPER_SIZE, "Nova's voice", "Ollama, with", "RTX 5070", "NVIDIA files",
+                      "Romanian voice", "French voice", "the small AI model", "coding mode: Whisper small",
+                      "LM Studio, with"):
+            self.assertIn(words, out)
+        self.assertEqual(check.offers, [])
+        base = "http://127.0.0.1:11434/api/"
+        self.assertEqual(self.asked, [(base + "tags", None),
+                                      (base + "show", json.dumps({"model": config.MODEL_NAME}).encode())])
+
+    def test_nothing_is_here(self):
+        out = self.everything(False)
+        self.assertEqual(self.result, 1)
+        self.assertEqual(len(check.missing), 6)       # microphone, speaker, wake word, Whisper, voice, Ollama
+        for words in ("No NVIDIA", "No Romanian voice", "No French voice", "need Whisper small", "without LM Studio"):
+            self.assertIn(words, out)
+        self.assertEqual(len(check.offers), 6)        # wake word, Whisper, voice, two languages, small Whisper
+        self.assertEqual(len(self.questions), 6)
+
+    def test_small_model_is_missing(self):
+        self.fake(faster_whisper={"download_model": mock.Mock(side_effect=OSError)})
+        out = self.report(check.check_small_models, config, [config.MODEL_NAME], False)
+        self.assertIn(f"without the small AI model {config.GAMING_MODEL}", out)
+        run = self.patch("check.run", mock.Mock())
+        check.offers[0][1]()
+        self.assertEqual(run.call_args[0][1:], ("pull", config.GAMING_MODEL))
+        self.assertEqual(self.report(check.check_small_models, config, None, False), "")     # nothing to look at
+
+    def test_whisper_download(self):
+        download = mock.Mock(side_effect=OSError)
+        self.fake(faster_whisper={"download_model": download, "utils": types.SimpleNamespace()}, tqdm={})
+        sys.modules["tqdm.auto"] = types.SimpleNamespace(tqdm="a progress bar")
+        with self.assertRaises(OSError):
+            check.get_whisper("small")()
+        self.assertEqual(sys.modules["faster_whisper"].utils.disabled_tqdm, "a progress bar")
+        download.assert_called_once_with("small")     # and not only from this PC
 
     def test_mistake_in_config(self):
         with mock.patch.dict(sys.modules, {"config": None}):
