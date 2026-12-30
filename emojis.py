@@ -39,6 +39,11 @@ def _gap(match):
     return next((space for space in re.findall(r"\s+", match[0]) if "\n" in space), " ")
 
 
+def from_code(code):
+    """The code without emojis. Everything else stays exactly as it is: spaces and brackets matter there."""
+    return re.sub(EMOJIS + "|[\uFE0F\u20E3]", "", code)
+
+
 def strip(text):
     """The text without emojis. "" if there was nothing else in it."""
     clean = _KEYCAP.sub(lambda m: m[1] + (" " + m[2] if m[2] else ""), text)

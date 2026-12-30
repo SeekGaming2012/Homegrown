@@ -585,6 +585,199 @@ class Questions(CodingTest):
         self.assertEqual(self.say("What's on my screen?"), "Looking at the screen isn't available in coding mode.")
 
 
+class CodeAnswers(CodingTest):
+    """The explanation is spoken, and the code goes on the clipboard."""
+    CODE = 'def f(x):\n    return {"a": x}  # it\'s "fine". Really.\n\n\nprint(f(1))'
+    REPLY = "This makes a dictionary. It prints it too."
+    COPIED = " The code is on your clipboard."
+
+    def setUp(self):
+        super().setUp()
+        self.turn_on()
+        del brain.history[1:]
+        self.copied, self.copying_works, self.on_clipboard = [], True, ""
+        for patch in (mock.patch.object(clipboard, "set_text", self.set_text),
+                      mock.patch.object(clipboard, "get_text", lambda: self.on_clipboard)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        wake.mouth.STOP.clear()
+        self.addCleanup(wake.mouth.STOP.clear)
+
+    def set_text(self, text):
+        self.copied.append(text)
+        return self.copying_works
+
+    def json(self, reply=None, action="none"):
+        return dumps({"action": action, "reply": self.REPLY if reply is None else reply})
+
+    def ask(self, answer, lang="en"):
+        self.lm.answer = answer
+        self.copied.clear()
+        said = []
+        text, spoken = brain.think_stream("Write a function", lambda s: s and said.append(s), lang)
+        return " ".join(said) if spoken else text
+
+    def check_code(self, answer, said=None, code=None):
+        self.assertEqual(self.ask(answer), self.REPLY + self.COPIED if said is None else said)
+        self.assertEqual(self.copied, [(self.CODE if code is None else code).replace("\n", "\r\n")])
+
+    def test_the_way_the_model_is_asked(self):
+        answer = f"{self.json()}\n```python\n{self.CODE}\n```"
+        for size in (1, 3, 50, len(answer)):
+            with self.subTest(size=size):
+                self.lm.deltas = [answer[i:i + size] for i in range(0, len(answer), size)]
+                self.check_code(answer)
+        self.assertIn(coding.CODE_PROMPT, self.lm.chats[0]["messages"][0]["content"])
+
+    def test_other_ways_the_model_may_write_it(self):
+        block = f"```python\n{self.CODE}\n```"
+        for name, answer in {
+                "no new line": self.json() + block,
+                "words in between": f"{self.json()}\nHere it is: {block}\nHave fun!",
+                "json in a block": f"```json\n{self.json()}\n```\n\n{block}",
+                "code in the reply": self.json(f"{self.REPLY}\n{block}"),
+                "code in the reply, action last": dumps({"reply": f"{self.REPLY}\n{block}", "action": "none"}),
+                "no json": f"{self.REPLY}\n\n{block}",
+                "thoughts": f"<think>\n```no```\n</think>\n{self.json()}\n{block}",
+                "windows lines": f"{self.json()}\n{block}".replace("\n", "\r\n"),
+                "indented": f"{self.json()}\n" + "\n".join("  " + line for line in block.split("\n")),
+                "ends on the last line": f"{self.json()}\n```\n{self.CODE}```\n"}.items():
+            with self.subTest(name):
+                self.check_code(answer)
+
+    def test_code_on_one_line(self):
+        self.check_code(f"{self.json()}\n```git status```", code="git status")
+
+    def test_two_blocks(self):
+        self.check_code(f"{self.json()}\n```\na\n```\nand\n```\nb\n```", code="a\n\nb")
+
+    def test_no_new_line_at_the_end(self):
+        """Pasting one in a terminal would run the command right away."""
+        self.check_code(f"{self.json()}\n```\n\ngit push\n\n```", code="git push")
+
+    def test_marks_inside_the_code(self):
+        for code in ("/// ```\n/// f(1);\n/// ```\nfn f() {}", 'def f():\n    """\n    ```\n    f()\n    ```\n    """'):
+            with self.subTest(code=code):
+                self.check_code(f"{self.json()}\n```\n{code}\n```", code=code)
+
+    def test_backslashes(self):
+        r"""\d isn't allowed in JSON, but the model may forget that."""
+        block = "```\n" + r'print(re.findall(r"\d\n", "C:\\x"))' + "\n```"
+        self.check_code(r'{"action": "none", "reply": "It finds \d."}' + "\n" + block,
+                        said=r"It finds \d." + self.COPIED, code=r'print(re.findall(r"\d\n", "C:\\x"))')
+        self.check_code(r'{"action": "none", "reply": "It works.\n```\nre.sub(\"\d\", x)\n```"}',
+                        said="It works." + self.COPIED, code=r're.sub("\d", x)')
+
+    def test_no_explanation(self):
+        for answer in (self.json(""), dumps({"action": "none"}), ""):
+            with self.subTest(answer=answer):
+                self.check_code(f"{answer}\n```\n{self.CODE}\n```", said=self.COPIED.strip())
+
+    def test_speaks_before_the_code_is_written(self):
+        said, before = [], []
+        answer = self.json() + "\n```\nx = 1"
+
+        def pieces(extra=None):
+            yield answer
+            before.extend(said)
+            yield "\n```"
+
+        with mock.patch.object(brain, "_ask_model", pieces):
+            brain.think_stream("Write a function", lambda s: s and said.append(s))
+        self.assertEqual(" ".join(before), self.REPLY)
+        self.assertEqual(self.copied, ["x = 1"])
+
+    def test_no_code(self):
+        for answer in (self.json(), self.json() + "\n```\n\n```", self.REPLY):
+            with self.subTest(answer=answer):
+                self.assertEqual(self.ask(answer), self.REPLY)
+                self.assertEqual(self.copied, [])
+        self.assertEqual(self.ask(self.json("Use `len(x)`. That's all.")), "Use len(x). That's all.")
+
+    def test_stopped_halfway(self):
+        self.check_code(f"{self.json()}\n```\n{self.CODE}",
+                        said=self.REPLY + " The code isn't complete. What I have is on your clipboard.")
+
+    def test_clipboard_does_not_work(self):
+        self.copying_works = False
+        self.check_code(f"{self.json()}\n```\n{self.CODE}\n```",
+                        said=self.REPLY + " I couldn't put the code on your clipboard.")
+
+    def test_other_languages(self):
+        for lang, end in (("ro", "Codul este în clipboard."), ("fr", "Le code est dans le presse-papiers.")):
+            self.assertEqual(self.ask(self.json("Bun.") + "\n```\nx\n```", lang), f"Bun. {end}")
+
+    def test_no_emojis_and_nothing_else_changes(self):
+        smile = "\U0001F600"
+        code = 'x = [\n    "{0}",\n    "a {0} b",\n]  # {0}\nif x:\n    y = "\u00e9 \u2192 \u20ac"'
+        self.check_code(f"{self.json()}\n```\n{code.replace('{0}', smile)}\n```", code=code.replace("{0}", ""))
+
+    def test_make_it_shorter(self):
+        for name in ("one", "two"):
+            self.ask(f"{self.json()}\n```\n{name} = 1\n```")
+        self.ask(self.json("Hello."))
+        messages = self.lm.chats[-1]["messages"]
+        self.assertEqual(messages[-2]["content"], f"{self.json()}\n```\ntwo = 1\n```")
+        self.assertNotIn("one = 1", str(messages))          # only the newest code
+        self.assertTrue(all(set(m) == {"role", "content"} for m in messages))
+
+    def test_code_stays_out_of_the_normal_model(self):
+        self.ask(f"{self.json()}\n```\ntwo = 1\n```")
+        self.say("Coding mode off")
+        self.assertEqual(self.say("Hello"), "Hi.")
+        messages = str(self.ollama.chats[-1]["messages"])
+        self.assertIn("This makes a dictionary", messages)
+        for text in ("two = 1", coding.CODE_PROMPT[:30]):
+            self.assertNotIn(text, messages)
+
+    def test_code_you_copied(self):
+        self.on_clipboard = "retrun 1"
+        self.lm.answer = '{"action": "use_clipboard", "query": "fix it"}'
+        fixed = "I fixed `return`.\n```python\nreturn 1\n```"
+        stream = coding.stream
+
+        def answers(messages):
+            yield from stream(messages)
+            self.lm.answer = fixed
+
+        with mock.patch.object(coding, "stream", answers):
+            self.assertEqual(self.say("Fix the code I copied"), "I fixed return." + self.COPIED)
+        self.assertIn("retrun 1", self.lm.chats[-1]["messages"][-1]["content"])
+        self.assertEqual(self.copied, ["return 1"])
+        self.ask(self.json("Hello."))
+        self.assertEqual(self.lm.chats[-1]["messages"][-2]["content"],      # without "The code is on your clipboard."
+                         '{"action": "use_clipboard", "query": "fix it", "result": "I fixed return."}\n```\nreturn 1\n```')
+
+    def test_copied_code_that_is_itself_json(self):
+        self.on_clipboard, self.lm.answer = "action x", 'Done.\n```json\n{"action": "x"}\n```'
+        self.assertEqual(clipboard.ask("make it JSON"), "Done." + self.COPIED)
+        self.assertEqual(self.copied, ['{"action": "x"}'])
+
+    def test_long_copied_code(self):
+        config.CODING_CONTEXT = 20000
+        self.lm.answer = "Done.\n```\nx\n```"
+        for length, end in ((10000, self.COPIED), (10001, " The code isn't complete. What I have is on your clipboard.")):
+            self.on_clipboard = "x" * length
+            self.assertEqual(clipboard.ask("fix it"), "Done." + end)
+            self.assertIn("x" * 10000 + "\n>>>", self.lm.chats[-1]["messages"][0]["content"])
+
+    def test_wake_word_stops_long_code(self):
+        """After the explanation nothing is said for a while, but "Hey Nova" still has to work."""
+        answer = f"{self.json()}\n```\n{self.CODE}\n```"
+
+        def pieces():
+            yield answer[:-10]
+            wake.mouth.STOP.set()
+            yield answer[-10:]
+
+        self.lm.answer = pieces()
+        with mock.patch.object(wake, "speak"):
+            self.assertEqual(wake._think_and_talk("Write a function"), ("(interrupted)", True))
+        self.assertEqual(self.copied, [])
+        self.assertTrue(self.lm.closed_early)
+        self.assertEqual([m["role"] for m in brain.history], ["system", "user", "assistant"])
+
+
 class Restart(CodingTest):
     """Nova was closed or restarted, but LM Studio kept running."""
 
@@ -819,10 +1012,10 @@ class Words(CodingTest):
 
     def test_every_sentence_is_translated(self):
         found = set(re.findall(r'"(I couldn\'t [^"{]+\.|There isn\'t [^"]+\.)"', inspect.getsource(coding)))
-        self.assertEqual(len(found), 9)
+        self.assertEqual(len(found), 10)
         for text in found | {"I couldn't open Terminal.", "Starting coding mode.", "Coding mode is on.",
                              "Coding mode is off.", "Okay, coding mode stays on.", self.QUESTION,
-                             coding.STARTING, coding.NOT_THERE,
+                             coding.STARTING, coding.NOT_THERE, coding.COPIED, coding.CUT_OFF,
                              "Looking at the screen isn't available in coding mode."}:
             for lang in ("ro", "fr"):
                 self.assertTrue(phrases.lookup(text, lang), text)

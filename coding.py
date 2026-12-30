@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import threading
 import time
 
@@ -20,6 +21,7 @@ import requests
 
 import actions
 import config
+import emojis
 import gaming
 
 OPEN_TIMEOUT = 90              # seconds
@@ -276,6 +278,62 @@ def ask(prompt, timeout=120, images=()):
             {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + image}} for image in images]
     with _post([{"role": "user", "content": content}], False, timeout) as response:
         return _without_thinking(response.json()["choices"][0]["message"]["content"] or "").strip()
+
+
+# ---- Code in the answer ----
+# Added to Nova's normal instructions while coding mode is on
+CODE_PROMPT = """
+Coding mode is on. When the user asks you to write, change or fix code, or for a command, never put the code in
+"reply". Always write the JSON first, in every language, and after it the complete code in ONE block. This is the
+only answer with something after the JSON:
+{"action": "none", "reply": "<one or two spoken sentences in the user's language: what the code does>"}
+```
+<the code>
+```
+Nova puts the code on the user's clipboard and says so itself, so never mention the clipboard in "reply".
+You can't run code or change files, so never say you did.
+Do the same to change code from earlier in the conversation. If the user means code they copied, use use_clipboard.
+If the answer doesn't need code, write only the JSON and explain it in plain words.
+Never put emojis in code. If the code needs one, write its escape code, like "\\U0001F600"."""
+COPIED = "The code is on your clipboard."
+CUT_OFF = "The code isn't complete. What I have is on your clipboard."
+NOT_COPIED = "I couldn't put the code on your clipboard."
+
+# ```code``` on one line, or ```python (new line) code (new line) ```. \Z: the model stopped before the end.
+# Comments in the code can have ``` too. Those have something before them, or are further to the right.
+_BLOCK = re.compile(r"```([^`\n]+)```|(^[ \t]*)?```[^`\n]*\n(.*?)(^(?:\2)? {0,3}```[ \t]*$|```\s*\Z|\Z)", re.M | re.S)
+_FLAT_JSON = re.compile(r'\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*\}', re.S)
+
+
+def code_blocks(text):
+    """Returns (the text before the first ``` block, the code in all blocks, are they all finished)."""
+    found = list(_BLOCK.finditer(text))
+    blocks = [textwrap.dedent(m[1] or m[3].rstrip()).strip("\n") for m in found]
+    # No new line at the end: in a terminal, pasting that would run the command right away
+    code = emojis.from_code("\n\n".join(filter(None, blocks)))
+    if not code.strip():
+        return text, "", True
+    return text[:found[0].start()].strip(), code, all(m[1] or m[4] for m in found)
+
+
+def split_answer(raw, fix_json):
+    """Take the code out of the model's answer. Returns (the explanation, the code or "", is it complete).
+    The model doesn't always write it the way CODE_PROMPT asks, so code inside "reply" and an answer
+    without any JSON work too. fix_json repairs the JSON, and must not touch the code after it."""
+    found = _FLAT_JSON.search(raw)
+    try:
+        data = json.loads(fix_json(found[0]), strict=False) if found else {}
+    except json.JSONDecodeError:
+        data = {}
+    if not ("action" in data or "reply" in data):
+        return code_blocks(raw)
+    if data.get("action", "none") != "none":
+        return "", "", True
+    reply, after = str(data.get("reply") or ""), raw[found.end():]
+    if re.search(r"```\w*\s*$", raw[:found.start()]):      # the JSON has its own ```json around it
+        after = after.lstrip().removeprefix("```")
+    _, code, complete = code_blocks(after)
+    return (reply, code, complete) if code else code_blocks(reply)
 
 
 def can_see():
