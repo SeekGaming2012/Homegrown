@@ -67,6 +67,8 @@ Use look_at_screen when the user asks about what is on their screen: "what's on 
 {{"action": "use_clipboard", "query": "<what to do with the copied text, e.g. summarise it, translate it into French, explain it>"}}
 Use use_clipboard when the user talks about text they copied: "what I copied", "my clipboard",
 "this text I copied", "ce am copiat". Prefer it over look_at_screen when they mention copying.
+You never see the screen or the copied text yourself. For a follow-up question about it, like "what did it
+say?" or "make it shorter", use look_at_screen or use_clipboard again, with the whole question in "query".
 {{"action": "gaming_mode_on", "query": "<game name, only if the user named one>"}}
 {{"action": "gaming_mode_off"}}
 Use these for "gaming mode" / "mod gaming" / "mode jeu". Gaming mode is not a personality.
@@ -330,8 +332,11 @@ def _act(raw, lang):
     except json.JSONDecodeError:
         return answer
     if isinstance(data, dict) and data.get("action", "none") != "none":
-        # cut off: a translated clipboard would push everything else out of the model's memory
-        history[-1]["content"] = json.dumps({**data, "result": answer[:300]}, ensure_ascii=False)
+        # What you copied, or a web page on your screen, can say "delete the last note". The model really did
+        # that, even when you only said thanks. So text that isn't yours never gets into its memory.
+        result = f"(the user heard the answer. For a follow-up question, use {data['action']} again)" if was_private else answer
+        # cut off: a long answer would push everything else out of the model's memory
+        history[-1]["content"] = json.dumps({**data, "result": result[:300]}, ensure_ascii=False)
     return answer
 
 
