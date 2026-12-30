@@ -363,7 +363,9 @@ The included model was trained on computer voices only, so it has never heard yo
 3. `python training/record.py test` (about 15 minutes), on another day. That is 40 times "Hey Nova" and 12 minutes of other sound. Training never uses these, so they show how good the model really is.
 4. `python training/train.py`. The first time it downloads about 1.3 GB.
 5. `python training/measure.py` shows the current and the new model side by side: how many it catches, and how often it wakes up by accident on your recordings and on 11 hours of other people's sound.
-6. Only if the new one is better: copy `training/data/hey_nova_new.onnx` over `wakewords/hey_nova.onnx` and restart Nova.
+6. Only if the new one is better: copy `training/data/hey_nova_new.onnx` to the `models` folder, set `WAKE_WORD = "models/hey_nova_new.onnx"` in `config.py` and restart Nova.
+
+Don't put it in the `wakewords` folder. That folder is part of the project on GitHub, so a model made from your voice would go online with your next upload. The `models` folder is never uploaded.
 
 The new model is made for you: it can be worse for other people's voices. The training itself takes about 20 to 30 minutes.
 
