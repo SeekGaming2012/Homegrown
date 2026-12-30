@@ -81,7 +81,7 @@ def play_song(query=None):
 
 # ---- Any installed app (found automatically from the Start menu) ------------
 _installed_apps = {}      # lowercase name -> (real name, AppID)
-_SKIP_WORDS = ("uninstall", "readme", "release notes", "documentation", "help", "website",
+_SKIP_WORDS = ("uninstall", "dezinstal", "désinstall", "readme", "release notes", "documentation", "help", "website",
                "manual", "license", "changelog")
 
 

@@ -111,5 +111,16 @@ class Log(NovaTest):
         self.assertEqual((read("homegrown.old.log"), read("homegrown.log")), ("third time", "fourth"))
 
 
+class Careful(unittest.TestCase):
+    def test_never_opens_an_uninstaller(self):
+        apps = [{"Name": name, "AppID": name} for name in (
+            "Uninstall Krita", "Dezinstalare Krita", "Dezinstalați Krita", "Désinstaller Krita",
+            "Désinstallation de Krita", "Blender")]
+        with mock.patch.dict(actions._installed_apps, clear=True), mock.patch("builtins.print"), \
+                mock.patch("subprocess.run", return_value=mock.Mock(stdout=json.dumps(apps))):
+            self.assertEqual(actions.open_app("Krita"), "I couldn't find an app called Krita.")
+            self.assertEqual(actions.open_app("Blender"), "Opening Blender.")
+
+
 if __name__ == "__main__":
     unittest.main()
