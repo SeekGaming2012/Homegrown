@@ -1,13 +1,26 @@
 """How much a piece of audio sounds like the wake word. Used by wake.py, and by
 wake_tune.py, which tries your own recordings. Needs no microphone and no Windows.
 """
+import re
 from collections import deque
 
 import numpy as np
 
+import config
+
 FRAME = 1280            # 80 ms of audio at 16 kHz - what openWakeWord expects
 REMEMBER_LOUDNESS = 25  # chunks (2 seconds): longer than "Hey Nova", so the boost stays steady while you
                         # say it, but a slammed door is forgotten 2 seconds later
+
+# Every phrase that can wake Nova, for finding it in what Nova itself is about to say
+_PHRASES = [getattr(config, "WAKE_PHRASE", "Hey Jarvis"), "hey_jarvis", *getattr(config, "EXTRA_WAKE_WORDS", [])]
+_WAKE_WORD = re.compile("|".join(r"\b" + r"[\W_]+".join(map(re.escape, re.findall(r"[^\W_]+", p))) + r"\b"
+                                 for p in _PHRASES), re.IGNORECASE)
+
+
+def has_wake_word(text):
+    """Would saying this text out loud sound like the wake word?"""
+    return bool(_WAKE_WORD.search(text))
 
 
 class Scorer:

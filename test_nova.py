@@ -62,7 +62,7 @@ def _load_wake():
     _fake("openwakeword", utils=mock.Mock())
     _fake("openwakeword.model", Model=mock.Mock())
     _fake("faster_whisper", WhisperModel=mock.MagicMock())
-    _fake("mouth", STOP=threading.Event(), speak=mock.Mock())
+    _fake("mouth", STOP=threading.Event(), speak=mock.Mock(), saying_wake_word=lambda: False)
     _fake("sounds", beep=mock.Mock())
     _fake("tray", set_state=mock.Mock(), start=mock.Mock())
     _fake("hotkey", pressed=threading.Event(), start=mock.Mock())
@@ -678,6 +678,27 @@ class AuditFixes(NovaTest):
                 watcher.thread.join(5)
         self.assertTrue(wake.mouth.STOP.is_set())
         self.assertIn("(interrupted by Hey Nova, score 0.70", self.log.getvalue())
+
+    def test_own_wake_word_is_ignored(self):
+        """Nova says "Hey Nova" itself: no interruption and no wake-up. You say it later: it counts."""
+        own = iter([True, True, False])
+        with mock.patch.object(wake.mouth, "saying_wake_word", lambda: next(own)), \
+                mock.patch.object(wake.detector, "predict", return_value={"hey_nova": 0.9}) as predict:
+            watcher = self.real_watcher(FakeStream())
+            with watcher:
+                watcher.thread.join(5)
+            self.assertTrue(wake.mouth.STOP.is_set())
+            self.assertEqual(predict.call_count, 3)
+
+            wake.mouth.STOP.clear()
+            own = iter([True, False])
+            predict.side_effect = [{"hey_nova": 0.9}] * 2 + [KeyboardInterrupt]
+            self.replies = ["What time is it?"]
+            with self.assertRaises(KeyboardInterrupt):
+                wake.run_forever()
+        self.assertEqual(self.replies, [])
+        self.assertEqual(self.log.getvalue().count("ignored Hey Nova"), 3)
+        self.assertEqual(self.log.getvalue().count("woke up"), 1)
 
     def test_listens_soon_after_every_beep(self):
         """Nova hears nothing until the beep returns, and that includes the silence after it."""

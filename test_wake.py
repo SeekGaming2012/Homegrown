@@ -2,16 +2,19 @@
 Run:  python -m unittest -v test_wake
 """
 import contextlib
+import importlib.util
 import io
 import os
+import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
 import numpy as np
 
 import wake_tune
-from wakescore import FRAME, Scorer
+from wakescore import FRAME, Scorer, has_wake_word
 
 
 class FakeDetector:
@@ -68,6 +71,62 @@ class Boost(unittest.TestCase):
     def test_says_which_phrase_it_was(self):
         scorer = Scorer(FakeDetector({"hey_nova": 0.2, "hey_jarvis": 0.7}))
         self.assertEqual(scorer.score(chunk(0.1)), ("Hey Jarvis", 0.7))
+
+
+class OwnVoice(unittest.TestCase):
+    """Nova's own "Hey Nova" from the speakers must not interrupt Nova."""
+
+    def setUp(self):
+        fakes = {"piper": types.SimpleNamespace(PiperVoice=mock.Mock()), "sounds": mock.Mock()}
+        spec = importlib.util.spec_from_file_location("real_mouth", os.path.join(wake_tune.HERE, "mouth.py"))
+        self.mouth = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(sys.modules, fakes):
+            spec.loader.exec_module(self.mouth)
+        self.said, self.now = [], 100.0
+        self.interrupt = None
+
+        def synthesize(text, wav):
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(16000)
+            self.text = text
+
+        def play(audio, rate, stop):
+            self.said.append((self.text, self.mouth.saying_wake_word()))
+            return self.text != self.interrupt
+
+        self.mouth._voice_for = lambda lang: mock.Mock(synthesize_wav=synthesize)
+        self.mouth.sounds.play = play
+        self.mouth.time = mock.Mock(monotonic=lambda: self.now)
+
+    def test_which_texts_have_it(self):
+        for text in ("Say hey Nova.", "HEY, NOVA!", "Hey! Nova here.", "Zi \"Hey Nova\" oricând", "Hey Jarvis works too"):
+            self.assertTrue(has_wake_word(text), text)
+        for text in ("I'm Nova.", "Hey there.", "They Nova", "Hey Novak", "Hey, now", ""):
+            self.assertFalse(has_wake_word(text), text)
+
+    def test_only_that_sentence_is_ignored(self):
+        self.assertTrue(self.mouth.speak("I'm here. Say hey Nova to stop me."))
+        self.assertEqual(self.said, [("I'm here.", False), ("Say hey Nova to stop me.", True)])
+        self.assertTrue(self.mouth.saying_wake_word())       # the echo
+        self.now += 1.1
+        self.assertFalse(self.mouth.saying_wake_word())
+
+    def test_normal_answers_are_not_cut_up(self):
+        self.mouth.speak("One. Two.")
+        self.assertEqual(self.said, [("One. Two.", False)])
+
+    def test_interrupting_stops_the_rest(self):
+        self.interrupt = "I'm here."
+        self.assertFalse(self.mouth.speak("I'm here. Say hey Nova."))
+        self.assertEqual(len(self.said), 1)
+
+    def test_a_voice_that_fails_does_not_keep_ignoring_you(self):
+        self.mouth.sounds.play = mock.Mock(side_effect=OSError("no speaker"))
+        with self.assertRaises(OSError):
+            self.mouth.speak("Say hey Nova.")
+        self.now += 1.1
+        self.assertFalse(self.mouth.saying_wake_word())
 
 
 class Tuning(unittest.TestCase):
