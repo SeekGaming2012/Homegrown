@@ -465,6 +465,12 @@ def cancel_alarm(data=None):
     return said
 
 
+def _refresh_tray():
+    """Put the tick in the tray menu at the new choice."""
+    import tray
+    tray.refresh_menu()
+
+
 # ---- Voices ----
 def change_voice(query=None):
     """Switch Nova's voice. With a name ("Amy") it picks that one, otherwise the next one."""
@@ -485,6 +491,7 @@ def change_voice(query=None):
         i = paths.index(current) if current in paths else -1
         name = names[(i + 1) % len(names)]
     mouth.set_voice(voices[name])
+    _refresh_tray()
     return f"Okay, this is my new voice. I'm {name.split(' (')[0]}."
 
 
@@ -504,6 +511,7 @@ def change_personality(query=None):
         return "I can talk like this: " + ", ".join(personality.STYLES) + ". Which one?"
     personality.set_style(name)
     brain.apply_personality()
+    _refresh_tray()
     return f"Okay, {name} mode is on." if name != "Normal" else "Okay, back to normal."
 
 

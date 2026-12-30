@@ -64,7 +64,7 @@ def _load_wake():
     _fake("faster_whisper", WhisperModel=mock.MagicMock())
     _fake("mouth", STOP=threading.Event(), speak=mock.Mock())
     _fake("sounds", beep=mock.Mock())
-    _fake("tray", set_state=mock.Mock(), start=mock.Mock())
+    _fake("tray", set_state=mock.Mock(), start=mock.Mock(), refresh_menu=mock.Mock())
     _fake("hotkey", pressed=threading.Event(), start=mock.Mock())
     sys.modules["faster_whisper"].download_model = mock.Mock(side_effect=OSError)      # nothing downloaded yet
     sys.modules.pop("ears", None)        # or it keeps the fakes from an earlier test file
@@ -766,6 +766,19 @@ class AuditFixes(NovaTest):
                                    (False, "Un rezumat. Nu am putut pune răspunsul în clipboard.")):
                 with mock.patch.object(clipboard, "set_text", return_value=worked):
                     self.assertEqual(clipboard.ask("rezumă", "Romanian"), answer)
+
+    def test_tray_shows_what_you_chose_by_voice(self):
+        self.addCleanup(brain.apply_personality)
+        self.addCleanup(lambda: os.path.exists("personality.txt") and os.remove("personality.txt"))
+        voices = {"Amy (American)": "amy.onnx", "Ryan (American)": "ryan.onnx"}
+        with mock.patch.multiple(wake.mouth, create=True, available_voices=lambda: voices, set_voice=mock.Mock()), \
+                mock.patch.object(wake.tray, "refresh_menu") as refresh:
+            actions.change_personality("pirate")
+            self.assertEqual(refresh.call_count, 1)
+            actions.change_voice("Ryan")
+            self.assertEqual(refresh.call_count, 2)
+            actions.change_voice("Nobody")            # nothing changed
+            self.assertEqual(refresh.call_count, 2)
 
     def test_play_my_music_never_pauses(self):
         for out, keys in (("True", 0), ("", 1)):
