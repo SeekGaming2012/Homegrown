@@ -2,7 +2,13 @@
 
 Uses the same fakes as test_nova.py.
 """
+import ctypes
 import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -12,6 +18,8 @@ import requests
 
 import test_nova
 from test_nova import NovaTest
+
+REAL_WINDLL = getattr(ctypes, "windll", None)
 
 
 def setUpModule():
@@ -120,6 +128,55 @@ class Careful(unittest.TestCase):
                 mock.patch("subprocess.run", return_value=mock.Mock(stdout=json.dumps(apps))):
             self.assertEqual(actions.open_app("Krita"), "I couldn't find an app called Krita.")
             self.assertEqual(actions.open_app("Blender"), "Opening Blender.")
+
+    def test_only_the_game_itself_is_closed(self):
+        """A program from somewhere else with the same file name must stay open."""
+        with tempfile.TemporaryDirectory() as folder, mock.patch("subprocess.run") as run, \
+                mock.patch.object(actions.time, "sleep"):
+            open(os.path.join(folder, "python.exe"), "w").close()
+            paths = {1: os.path.join(folder, "python.exe"), 2: os.path.join(folder + "2", "python.exe"),
+                     3: "",                                   # Windows doesn't tell: go by the name, as before
+                     4: os.path.join(folder, "other.txt")}
+            programs = [("python.exe", 1), ("python.exe", 2), ("python.exe", 3), ("notepad.exe", 4)]
+            with mock.patch.object(actions, "_program_path", paths.get), \
+                    mock.patch.object(actions, "_running_programs", side_effect=[programs, programs[1:2], []]):
+                self.assertEqual(actions._close_programs_in(folder), "Game closed.")
+        self.assertEqual([call.args[0] for call in run.call_args_list],
+                         [["taskkill", "/PID", "1"], ["taskkill", "/PID", "3"]])
+
+    def test_list_of_running_programs(self):
+        out = '"System Idle Process","0","Services","0","8 K"\r\n"FC27.exe","4321","Console","1","5,120 K"\r\n\r\n'
+        with mock.patch("subprocess.run", return_value=mock.Mock(stdout=out)):
+            self.assertEqual(actions._running_programs(), [("system idle process", 0), ("fc27.exe", 4321)])
+            self.assertEqual(actions._running_exes(), {"system idle process", "fc27.exe"})
+
+
+REAL_RUN, REAL_POPEN = subprocess.run, subprocess.Popen
+
+
+@unittest.skipUnless(sys.platform == "win32", "needs the real Windows")
+class CloseOnRealWindows(unittest.TestCase):
+    def test_same_name_in_another_folder(self):
+        """Two copies of ping, one of them "the game"."""
+        ping = os.path.join(os.environ["SystemRoot"], "System32", "ping.exe")
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as game, \
+                tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as other, \
+                mock.patch("subprocess.run", REAL_RUN), mock.patch("ctypes.windll", REAL_WINDLL):
+            running = []
+            for folder in (game, other):
+                program = shutil.copy(ping, os.path.join(folder, "NovaTestGame.exe"))
+                running.append(REAL_POPEN([program, "-n", "60", "127.0.0.1"], stdout=subprocess.DEVNULL,
+                                          creationflags=0x08000000))
+            try:
+                self.assertEqual(os.path.normcase(os.path.realpath(actions._program_path(running[0].pid))),
+                                 os.path.normcase(os.path.realpath(os.path.join(game, "NovaTestGame.exe"))))
+                self.assertEqual(actions._close_programs_in(game), "Game closed.")
+                self.assertIsNotNone(running[0].wait(5))
+                self.assertIsNone(running[1].poll(), "the other program was closed too")
+            finally:
+                for process in running:
+                    process.kill()
+                    process.wait()
 
 
 if __name__ == "__main__":
