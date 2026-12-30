@@ -179,6 +179,16 @@ class Log(NovaTest):
         with open("homegrown.old.log", encoding="utf-8") as old:
             self.assertEqual(old.read().count("123456789\n"), 200)
 
+    def test_a_new_log_that_cannot_be_opened_does_not_stop_nova(self):
+        with mock.patch.object(wake, "MAX_LOG", 10), wake._Log() as log:
+            print("this is a full log", file=log)
+            with mock.patch("builtins.open", side_effect=PermissionError("in use")):
+                print("lost", file=log, flush=True)
+            print("goes on", file=log)
+            log.flush()
+            with open("homegrown.log", encoding="utf-8") as new:
+                self.assertEqual(new.read(), "goes on\n")
+
 
 class Careful(unittest.TestCase):
     def test_never_opens_an_uninstaller(self):

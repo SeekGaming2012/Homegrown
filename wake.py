@@ -38,17 +38,22 @@ class _Log(io.TextIOBase):
 
     def write(self, text):
         with self._lock:
+            if self._file.closed:            # it was full
+                try:
+                    self._file = _open_log()
+                except OSError:              # not possible right now: better a missing line than Nova stopping
+                    return len(text)
+                # Still the full one, because another program has it open? Then try again a bit later.
+                self._look_at = max(MAX_LOG, self._file.buffer.tell() + MAX_LOG // 10)
             self._file.write(text)
             if text.endswith("\n") and self._file.buffer.tell() > self._look_at:
                 self._file.close()           # or Windows doesn't let it become the old one
-                self._file = _open_log()
-                # Still the full one, because another program has it open? Then try again a bit later.
-                self._look_at = max(MAX_LOG, self._file.buffer.tell() + MAX_LOG // 10)
         return len(text)
 
     def flush(self):
         with self._lock:
-            self._file.flush()
+            if not self._file.closed:
+                self._file.flush()
 
     def close(self):
         super().close()
