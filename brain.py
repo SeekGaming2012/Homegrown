@@ -155,14 +155,24 @@ def _ask_model(extra=None):
                 break
 
 
+# In this order: correct in JSON, not finished yet (at the end), \', and any other backslash
+_BACKSLASH = re.compile(r'''\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}|(?:u[0-9a-fA-F]{0,3})?\Z)|(\\')|(\\)''')
+
+
+def _fix_backslashes(raw):
+    r"""Ollama makes the model write correct JSON, LM Studio doesn't: it may write C:\Windows and not C:\\Windows.
+    Correct JSON stays the same. (C:\new can't be fixed: \n is a correct code for a new line.)"""
+    return _BACKSLASH.sub(lambda m: "'" if m[1] else r"\\" if m[2] else m[0], raw)
+
+
 def _only_json(raw):
-    """The JSON in the answer. The coding model may write something around it, like ```json."""
+    """The JSON in the answer, written correctly. The coding model may write something around it, like ```json."""
     part = raw[raw.find("{"):raw.rfind("}") + 1]
     try:
-        data = json.loads(part)
+        data = json.loads(_fix_backslashes(part), strict=False)      # not strict: real line breaks are fine
     except json.JSONDecodeError:
         return raw
-    return part if "action" in data or "reply" in data else raw
+    return json.dumps(data, ensure_ascii=False) if "action" in data or "reply" in data else raw
 
 
 class _Ready(str):
@@ -225,7 +235,8 @@ def _handle(raw):
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
-        data = {"reply": raw.strip()}  # model didn't give JSON, just say what it wrote
+        # The model didn't give JSON: just say what it wrote. But never read broken JSON out
+        data = {} if raw.lstrip().startswith("{") else {"reply": raw.strip()}
     if not isinstance(data, dict):
         data = {}  # valid JSON but not an object, like []: treat it as no answer
 
@@ -351,7 +362,7 @@ def think_stream(user_text, say, lang="en"):
             spoken.append(sentence)
             say(sentence)
 
-    start = None                 # where the text of the "reply" starts in raw
+    start = None                 # where the text of the "reply" starts in the answer
     text, said = "", 0           # that text so far, and how much of it was said
 
     try:
@@ -359,13 +370,14 @@ def think_stream(user_text, say, lang="en"):
         with contextlib.closing(_ask_model(extra=gamehelp.notes_for(user_text))) as pieces:
             for piece in pieces:
                 raw += piece
+                fixed = _fix_backslashes(raw)
                 if start is None:
-                    m = re.search(r'"reply"\s*:\s*"', raw)
-                    if m and '"none"' in raw[:m.start()]:   # it's a normal answer, not an action
+                    m = re.search(r'"reply"\s*:\s*"', fixed)
+                    if m and '"none"' in fixed[:m.start()]:   # it's a normal answer, not an action
                         start = m.end()
                 if start is not None:
                     # From the start each time: a smiley is two codes, and the second one may come later
-                    text = json.loads(f'"{_JSON_TEXT.match(raw, start)[0]}"', strict=False)
+                    text = json.loads(f'"{_JSON_TEXT.match(fixed, start)[0]}"', strict=False)
                     while m := _SENTENCE_END.search(text, said):     # say every finished sentence right away
                         part, said = text[said:m.end()], m.end()
                         say_part(part)
