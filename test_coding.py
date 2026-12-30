@@ -476,7 +476,18 @@ class Questions(CodingTest):
                               (r"It is in C:\users\leo. Look there.", r"It is in C:\users\leo. Look there."),
                               (r"Use \d+ here. It\'s a number.", r"Use \d+ here. It's a number."),
                               (r"C:\\Windows \"x\" \u0103. Yes.", "C:\\Windows \"x\" \u0103. Yes."),
-                              ("One.\nTwo.", "One. Two.")):
+                              ("One.\nTwo.", "One. Two."),
+                              (r"It is in C:\new. Look there.", r"It is in C:\new. Look there."),
+                              (r"Use `C:\temp\bin\node.exe`.\nThen go on.", r"Use `C:\temp\bin\node.exe`. Then go on."),
+                              (r"Open C:\Program Files (x86)\nodejs\readme.txt, please.",
+                               r"Open C:\Program Files (x86)\nodejs\readme.txt, please."),
+                              (r"Two:\nC:\files\nD:\backup\nDone.", r"Two: C:\files D:\backup Done."),
+                              (r"Run .\test.ps1 or %TEMP%\nova.exe now.", r"Run .\test.ps1 or %TEMP%\nova.exe now."),
+                              (r"See tests\test_nova.py. Good.", r"See tests\test_nova.py. Good."),
+                              (r"Say \"C:\new\" now.", r'Say "C:\new" now.'),
+                              (r"C:\\new and C:\\temp\\bin. Yes.", r"C:\new and C:\temp\bin. Yes."),
+                              (r"It works.\nthen stop.\n1. C:\nStep two", "It works. then stop. 1. C: Step two"),
+                              (r"Ma\u0219ina\nmerge. Bun\u0103 ziua.", "Ma\u0219ina merge. Bun\u0103 ziua.")):
             for raw in ('{"action": "none", "reply": "%s"}', '{"reply": "%s", "action": "none"}'):
                 self.lm.answer = raw % reply
                 for size in (1, 2, 5, 1000):

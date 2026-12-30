@@ -156,13 +156,22 @@ def _ask_model(extra=None):
                 break
 
 
+# A path like C:\new, .\test.py or tests\test_nova.py, with one backslash and not two. \n is only part of it before a
+# small letter: after a real new line there is usually a capital or a number.
+_PATH = re.compile(r'''
+    (?:(?:(?<!\w)|(?<=\\[nrt]))[A-Za-z]:                                          # C:
+      |(?<![^\s"'`(])(?:\.\.?|~|%\w+%|\$[A-Za-z]\w*(?::\w+)?)                     # . .. ~ %TEMP% $env:TEMP
+      |(?<!\w)\w[\w.-]*(?=\\(?!n)))                                               # tests
+    (?:\\(?!n(?![a-z_]|\Z)|r\\n|u(?:[0-9a-fA-F]{4}|[0-9a-fA-F]{0,3}\Z))           # not a new line, or \u0103
+       (?:Program[ ]Files(?:[ ]\(x86\))?|[\w.$%~@(](?:[\w.$%~(){}@+,&-]*[\w$%~)}])?))+''', re.VERBOSE)
 # In this order: correct in JSON, not finished yet (at the end), \', and any other backslash
 _BACKSLASH = re.compile(r'''\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}|(?:u[0-9a-fA-F]{0,3})?\Z)|(\\')|(\\)''')
 
 
 def _fix_backslashes(raw):
     r"""Ollama makes the model write correct JSON, LM Studio doesn't: it may write C:\Windows and not C:\\Windows.
-    Correct JSON stays the same. (C:\new can't be fixed: \n is a correct code for a new line.)"""
+    Correct JSON stays the same, except \n and \t that look like a part of a path."""
+    raw = _PATH.sub(lambda m: m[0].replace("\\", r"\\"), raw)
     return _BACKSLASH.sub(lambda m: "'" if m[1] else r"\\" if m[2] else m[0], raw)
 
 
