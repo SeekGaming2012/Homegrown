@@ -14,6 +14,8 @@ from requests import RequestException  # noqa: F401 - for brain.py
 from urllib3.connection import HTTPConnection
 from urllib3.connectionpool import HTTPConnectionPool
 
+import gaming
+
 LOOK_EVERY = 0.1        # seconds
 
 _this_thread = threading.local()        # .call: the _Call that this thread is waiting for
@@ -110,7 +112,13 @@ def wait(ask, *args, **kwargs):
 
 
 def _lines(url, options):
-    with requests.post(url, **options) as response:
+    # The first piece comes when the model has loaded. Gaming and coding mode wait for that with this
+    # lock, or a question you interrupted could still load the big model after they unloaded it.
+    with gaming.loading:
+        if hung_up():
+            return
+        response = requests.post(url, **options)
+    with response:
         response.raise_for_status()
         yield from response.iter_lines()
 
