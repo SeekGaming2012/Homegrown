@@ -61,6 +61,7 @@ def _load_wake():
           _terminate=lambda: None, _initialize=lambda: None)
     _fake("openwakeword", utils=mock.Mock())
     _fake("openwakeword.model", Model=mock.Mock())
+    _fake("onnxruntime", disable_telemetry_events=mock.Mock())
     _fake("faster_whisper", WhisperModel=mock.MagicMock())
     _fake("mouth", STOP=threading.Event(), speak=mock.Mock(), saying_wake_word=lambda: False)
     _fake("sounds", beep=mock.Mock())

@@ -88,10 +88,9 @@ class StaysOnThisPc(unittest.TestCase):
 
     def test_no_usage_reports(self):
         self.assertEqual(os.environ.get("ORT_DISABLE_TELEMETRY"), "1")
-        with mock.patch.dict("sys.modules", onnxruntime=mock.Mock()) as modules, \
-                mock.patch("builtins.print"), mock.patch("subprocess.run", return_value=mock.Mock(stdout="")):
+        with mock.patch.dict("sys.modules"), mock.patch("builtins.print"):
             test_nova._load_wake()
-            modules["onnxruntime"].disable_telemetry_events.assert_called_once_with()
+            sys.modules["onnxruntime"].disable_telemetry_events.assert_called_once_with()
 
 
 class Log(NovaTest):
@@ -126,6 +125,19 @@ class Log(NovaTest):
             start("fourth")
         self.assertEqual((read("homegrown.old.log"), read("homegrown.log")), ("third time", "fourth"))
 
+    def test_without_a_window_the_messages_go_to_that_log(self):
+        with mock.patch.dict("sys.modules"), mock.patch.object(sys, "stdout", None), \
+                mock.patch.object(sys, "stderr", None):
+            with open("homegrown.log", "w") as f:
+                f.write("x" * 1_000_001)
+            test_nova._load_wake()
+            log = sys.stdout
+            self.assertIs(sys.stderr, log)
+            log.close()
+        self.assertEqual(os.path.getsize("homegrown.old.log"), 1_000_001)
+        with open("homegrown.log", encoding="utf-8") as f:
+            self.assertIn("Nova is waiting", f.read())
+
 
 class Careful(unittest.TestCase):
     def test_never_opens_an_uninstaller(self):
@@ -151,6 +163,16 @@ class Careful(unittest.TestCase):
                 self.assertEqual(actions._close_programs_in(folder), "Game closed.")
         self.assertEqual([call.args[0] for call in run.call_args_list],
                          [["taskkill", "/PID", "1"], ["taskkill", "/PID", "3"]])
+
+    def test_a_game_that_does_not_close_is_forced(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch("subprocess.run") as run, \
+                mock.patch.object(actions.time, "sleep"), \
+                mock.patch.object(actions, "_running_programs", return_value=[("game.exe", 7)]), \
+                mock.patch.object(actions, "_program_path", return_value=""):
+            open(os.path.join(folder, "game.exe"), "w").close()
+            self.assertEqual(actions._close_programs_in(folder), "I couldn't close the game.")
+        self.assertEqual([call.args[0] for call in run.call_args_list],
+                         [["taskkill", "/PID", "7"], ["taskkill", "/F", "/PID", "7"]])
 
     def test_copied_text_cannot_give_orders(self):
         """What the text says must not be in what the model gets with your next question."""
