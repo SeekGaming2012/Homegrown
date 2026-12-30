@@ -33,6 +33,9 @@ TRY_AGAIN = 1                  # seconds between looks, while LM Studio is openi
 _job = None                    # set while coding mode is starting: job.set() cancels it
 _work = threading.Lock()       # held while something is done with LM Studio
 _server = None                 # the address of LM Studio's server, once it is known
+CHECK_IS_GOOD_FOR = 30         # seconds
+_checking = threading.Lock()   # held while warm_up() looks if the model is loaded
+_checked = 0.0, None           # when that was, and the model
 
 
 class Problem(Exception):
@@ -196,6 +199,26 @@ def _loaded():
     return next(filter(_is_wanted, _json("ps", timeout=15)), None)
 
 
+def warm_up():
+    """While you're still talking: look if the model is loaded, so your question doesn't have to wait for lms."""
+    global _checked
+    if _job:
+        return
+    with _checking:
+        try:
+            _checked = time.monotonic(), _loaded()
+        except Exception:
+            _checked = 0.0, None   # _post() looks again
+
+
+def _loaded_now():
+    """What warm_up() just found, but only for one question. Otherwise look now."""
+    global _checked
+    with _checking:                # if warm_up() is still looking, wait for that
+        (when, model), _checked = _checked, (0.0, None)
+    return model if model and time.monotonic() - when < CHECK_IS_GOOD_FOR else _loaded()
+
+
 def _url():
     """Always this PC (127.0.0.1), so nothing you say leaves it."""
     global _server
@@ -213,7 +236,7 @@ def _post(messages, stream, timeout):
     if _job:
         raise Problem(STARTING)
     try:
-        model = _loaded()          # asking for a model that isn't loaded would load it, with the wrong settings
+        model = _loaded_now()      # asking for a model that isn't loaded would load it, with the wrong settings
     except Exception as e:
         print(f"(coding mode: can't see if the model is loaded: {e})")
         model = None
@@ -497,7 +520,7 @@ def switch_on(say):
 def switch_off(whisper=True):
     """Free everything again. Returns the sentences to say. The normal AI model isn't loaded: that
     happens the next time you use Nova. whisper=False leaves Whisper alone (for gaming mode)."""
-    global _job, _server
+    global _job, _server, _checked
     problems = []
     with gaming.lock:
         if _job:
@@ -508,7 +531,7 @@ def switch_off(whisper=True):
                 _try_lms("unload", "--all")
                 _try_lms("server", "stop")
                 gaming._try(problems, "I couldn't close LM Studio.", _close)
-        gaming.coding, _server = False, None
+        gaming.coding, _server, _checked = False, None, (0.0, None)
         if whisper and not gaming.on:
             gaming._try(problems, "I couldn't switch Whisper, so I'm keeping the one I had.",
                         gaming._switch_whisper, False)

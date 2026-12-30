@@ -104,18 +104,27 @@ class Whisper(DeviceTest):
         self.setting = self.patch(language, "setting", return_value="auto")
         self.record = ears._record_until_quiet
         self.heard = self.patch(ears, "_record_until_quiet", return_value=(np.zeros(16000, np.float32), True))
+        self.patch(ears, "get_speech_timestamps", return_value=["all of it"])
+        self.patch(ears, "collect_chunks", side_effect=lambda audio, parts: ([audio], None))
 
     def whisper(self, size, device, **options):
         self.loaded.append(device)
 
-        def transcribe(audio, language=None, **options):
+        def encode(features):
             if device == "cuda" and self.gpu_problem:
                 raise self.gpu_problem
-            self.languages.append(language)
-            info = types.SimpleNamespace(all_language_probs=self.probabilities)
-            return iter([types.SimpleNamespace(text=self.text)]), info
 
-        return types.SimpleNamespace(transcribe=transcribe)
+        def detect_language(features):
+            encode(features)
+            return (*self.probabilities[0], self.probabilities)
+
+        def transcribe(audio, language, **options):
+            encode(audio)
+            self.languages.append(language)
+            return iter([types.SimpleNamespace(text=self.text)]), None
+
+        return types.SimpleNamespace(transcribe=transcribe, encode=encode, detect_language=detect_language,
+                                     feature_extractor=lambda audio: np.zeros((80, 101)))
 
     def test_graphics_card_or_processor(self):
         for setting, problem, used in (("auto", None, "cuda"), ("cpu", None, "cpu"),

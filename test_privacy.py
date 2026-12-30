@@ -82,7 +82,7 @@ class StaysOnThisPc(unittest.TestCase):
             coding.ask("Hello")
             coding._unload_ollama()
         self.assertEqual(proxy.asked, [])
-        self.assertEqual(model.asked, ["/api/chat", "/api/generate", "/api/chat", "/v1/chat/completions",
+        self.assertEqual(model.asked, ["/api/chat", "/api/chat", "/api/chat", "/v1/chat/completions",
                                        "/api/ps", "/api/ps"])
 
 
