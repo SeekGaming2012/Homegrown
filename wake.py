@@ -130,7 +130,7 @@ YES_PHRASES = {"da vreau", "da vreau sa l inchizi",
 _WITH_YES = re.compile(r"\b(e in regula|j en|c est)\b|\b(stop|opreste|arrete) (it|l|le|jocul|the game|le jeu|qwen|coding mode|modul coding|le mode code)$")
 # These only look like a yes. "Sûr" (sure) without its accent is "sur" (on): "je suis sur le jeu".
 # "Ferme-la" and "închide-te" are for Nova, not for the game
-_NO_YES = re.compile(r"\bsur (le|la|les|l|un|une|ce|cet|cette|mon|ma|mes)\b|\bferme la$|\binchide te\b(?! rog)")
+_NO_YES = re.compile(r"\bsur (le|la|les|l|un|une|ce|cet|cette|mon|ma|mes)\b|\bferme la\b|\binchide te\b(?! rog)")
 
 
 def is_yes(reply, game=""):

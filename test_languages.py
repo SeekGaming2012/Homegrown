@@ -390,7 +390,7 @@ NOT_INSTANT = """
 
 # Answers to "are you sure?" that must leave the game open
 NOT_A_YES = """
-    Ferme-la | Ferme-la ! | Închide-te | Oui, je suis en jeu | Da, sunt în joc | Nu | Nu, mulțumesc |
+    Ferme-la | Ferme-la ! | Ferme-la, s'il te plaît | Ferme-la, merci | Oui, ferme-la, Nova | Închide-te | Oui, je suis en jeu | Da, sunt în joc | Nu | Nu, mulțumesc |
     Nu sunt sigur | Nu chiar | Mai bine nu | Stai | Stai puțin | Așteaptă | Lasă-l | Lasă-l deschis |
     Nu-l închide | Nu închide | Da, dar stai | Da... nu | Nu, nu | Normal că nu | Sigur că nu |
     Bineînțeles că nu | Desigur că nu | Absolut deloc | Nu vreau | Vreau să joc | Nu acum | Nu încă | Poate |
@@ -545,10 +545,15 @@ class Deleting(test_commands.CommandTest):
 
     def test_that_is_all_is_not_all(self):
         """"C'est tout" at the end of a sentence says that you are done, not that everything must go."""
-        for text in ("Supprime la dernière note, c'est tout", "Șterge notița, asta e tot", "Șterge ultima notiță, atât tot",
-                     "Delete the last note, that's all"):
+        endings = {"Supprime la dernière note": ("c'est tout", "ce sera tout", "voilà tout"),
+                   "Șterge ultima notiță": ("asta e tot", "asta-i tot", "atât tot"),
+                   "Delete the last note": ("that's all", "that is all", "that'll be all", "that will be all",
+                                            "that's everything")}
+        for text in [f"{first}, {end}{more}" for first, ends in endings.items() for end in ends
+                     for more in (".", ", Nova", ", merci", ", mulțumesc", ", thank you")]:
             self.assertFalse(commands.says_all_notes(text), text)
-        for text in ("Annule le minuteur, c'est tout", "Anulează cronometrul, asta e tot", "Cancel the timer, that's all"):
+        for text in ("Annule le minuteur, c'est tout", "Anulează cronometrul, asta e tot", "Cancel the timer, that's all",
+                     "All right, cancel the timer", "Annule le minuteur tout de suite, je suis prêt"):
             self.assertFalse(commands.says_all(text), text)
         for text in ("Șterge toate notițele, mulțumesc", "Tu peux supprimer toutes mes notes ?", "Șterge tot"):
             self.assertTrue(commands.says_all_notes(text), text)
