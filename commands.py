@@ -242,6 +242,9 @@ _DONT_DELETE = re.compile(rf"\b(don t|do not|dont|never|not|nu( mi| le| l| o| i|
                           rf" ({_DELETE_VERB})\b")
 _ABOUT_DELETING = re.compile(r"(how|should|why|did|does|when|what|who|cum|de ce|ai|ar trebui|comment|pourquoi|as tu"
                              r"|dois je|est ce que je|qui|cine|cand|quand)\b")
+# "Remind me to delete the note about milk" is for later
+_NOT_NOW = re.compile(r"(?<!don t )(?<!not )\bremind me\b|\b(aminteste mi|adu mi aminte|rappelle moi"
+                      r"|(don t|do not|dont) forget|(sa )?nu (ma lasa sa )?uit[ai]?|n oublie[zr]? pas)\b")
 _SAVED_THING = re.compile(rf"\b(notes?|notita|notitele|notite|notitei|nota|notele|remind\w*|aminti\w*|amintesti|aminte"
                           rf"|rappel\w*|{_KIND.replace('?P<kind>', '')})\b")
 
@@ -251,14 +254,15 @@ def delete_wish(text):
     said = _plain(re.sub(r"(?i)^\W*(no|nu|non)\s*[,.!]", "", text))      # "No, delete the note"
     if _DONT_DELETE.search(said):
         return "no"
-    clear = _DELETE.search(said) and _SAVED_THING.search(said) and not _ABOUT_DELETING.match(said)
+    clear = (_DELETE.search(said) and _SAVED_THING.search(said)
+             and not _ABOUT_DELETING.match(said) and not _NOT_NOW.search(said))
     return "yes" if clear else "ask"
 
 
 _NOT_A_NAME = set("""please that this them last first from about with note list one only just want need could would
                   anymore more longer done ready already okay thanks asta aceasta acea ultima ultimul prima despre din
                   mele acum pentru multumesc deja gata cette derniere dernier premiere avec dans pour plait merci
-                  maintenant peux""".split())
+                  maintenant peux every everything toate tous toutes tout""".split())
 
 
 def names(text, thing):

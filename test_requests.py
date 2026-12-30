@@ -43,12 +43,14 @@ class DeleteOnlyIfYouSaySo(RequestTest):
                         "The eggs are done, stop the timer", "Șterge notița cu laptele", "Scoate laptele din notițe",
                         "Nu mai am nevoie de cronometru", "Nu mai trebuie să-mi amintești de pizza",
                         "Supprime la note sur le lait", "Enlève-le de mes notes", "Plus besoin du rappel pour la pizza",
-                        "Laisse tomber le minuteur, annule-le"),
+                        "Laisse tomber le minuteur, annule-le", "Don't remind me about the pizza"),
                 "no": ("Don't delete my notes", "Please do not cancel my timer", "Nu șterge notițele",
                        "Nu-mi șterge notița", "Nu anula cronometrul", "Ne supprime pas mes notes",
                        "N'annule pas le minuteur"),
                 "ask": ("Forget it", "Never mind", "Delete it", "Cancel", "Clear the screen", "My meeting got cancelled",
-                        "How do I delete a note in OneNote?", "Should I delete my notes?", "Las-o baltă", "Șterge",
+                        "Remind me to delete the note about milk", "Don't forget to delete the note about milk",
+                        "Amintește-mi să șterg notița", "Nu uita să ștergi notița", "Rappelle-moi de supprimer la note",
+                        "N'oublie pas de supprimer la note", "How do I delete a note in OneNote?", "Should I delete my notes?", "Las-o baltă", "Șterge",
                         "Mi-au anulat zborul", "Cum șterg o notiță?", "Laisse tomber", "Oublie",
                         "Mon rendez-vous a été annulé", "Comment supprimer une note ?", "I deleted that note already",
                         "Thanks for watching!")}.items():
@@ -83,6 +85,15 @@ class DeleteOnlyIfYouSaySo(RequestTest):
                 self.assertEqual(self.saved(), ([], 0))
                 actions._save_list("notes.json", ["buy milk"])
                 self.add(minutes=10)
+
+    def test_yes_in_your_own_words(self):
+        for yes in ("Yes, cancel it", "Yes, remove it.", "Yes, cancel the timer", "Da, anulează-l", "Oui, annule-le", "Delete it"):
+            with self.subTest(yes=yes):
+                actions._alarms.clear()
+                self.add(minutes=10)
+                self.model["Forget it"] = ALARM
+                self.nova_hears("Forget it", yes)
+                self.assertEqual(self.saved()[1], 0)
 
     def test_interrupted_question_deletes_nothing(self):
         self.interrupt_on = "Should I delete"
@@ -142,12 +153,33 @@ class DeleteOnlyIfYouSaySo(RequestTest):
         self.assertIn("There is more than one", self.said[0])       # you didn't say "all"
         self.assertEqual(self.saved()[1], 2)
 
+    def test_all_notes_the_same_in_every_language(self):
+        for you in ("Delete all my notes", "Delete every note", "Șterge toate notițele", "Supprime toutes mes notes"):
+            with self.subTest(you=you):
+                actions._save_list("notes.json", ["buy milk", "call mom"])
+                self.model[you] = NOTE
+                self.assertEqual(brain.think_stream(you, None)[0], "All notes deleted.")
+
+    def test_asks_before_all(self):
+        self.add(minutes=20)
+        actions._save_list("notes.json", ["buy milk", "call mom"])
+        for you, model, question in (("How do I delete all my notes?", NOTE, "Should I delete all your notes? Say yes or no."),
+                                     ("Should I cancel all my timers?", '{"action": "cancel_alarm", "kind": "timer", "all": true}',
+                                      "Should I cancel all 2? Say yes or no.")):
+            with self.subTest(you=you):
+                self.model[you] = model
+                self.assertEqual(brain.think_stream(you, None)[0], question)
+                self.assertEqual(self.saved(), (["buy milk", "call mom"], 2))
+
     def test_questions_in_your_language(self):
         for text in (ASK_NOTE, ASK_TIMER, LEFT, "Should I delete all your notes? Say yes or no.",
                      "Should I cancel the timer for 1 hour 5 minutes? Say yes or no.",
                      "Should I cancel the reminder: pizza? Say yes or no.", "Should I cancel all 3? Say yes or no."):
             for lang in ("ro", "fr"):
                 self.assertTrue(phrases.lookup(text, lang), text)
+        for length, said in (("1 hour", "d'une heure"), ("10 minutes", "de 10 minutes")):
+            self.assertEqual(phrases.lookup(f"Should I cancel the timer for {length}? Say yes or no.", "fr"),
+                             f"J'annule le minuteur {said} ? Dis oui ou non.")
 
 
 

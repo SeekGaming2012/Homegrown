@@ -121,7 +121,10 @@ YES_WORDS = set("yes yeah yep yup sure confirm "
                 "da sigur sigura siguranta confirm confirma desigur bineinteles exact evident absolut categoric "
                 "oui ouais sur certain certaine confirme absolument exactement evidemment affirmatif carrement".split())
 CLOSE_WORDS = set("close inchide ferme".split())                    # also a yes, if Nova asked to close something
-DELETE_WORDS = set("delete sterge stergi supprime".split())         # not "cancel": that can also mean "no, stop"
+DELETE_WORDS = set("delete sterge stergi supprime".split())
+# Fine next to a yes: "Yes, cancel it". Not a yes on its own, because "cancel" can also mean "no, stop"
+WITH_A_DELETE = ("cancel remove them all timer timers reminder reminders note notes anuleaza anulezi le pe toate cronometrul "
+                 "mementoul notita notitele annule annuler enleve minuteur rappel tous toutes")
 OK_WORDS = set("i m am it the game please do ok okay now go ahead just that and nova thank you thanks "
                "te rog jocul l il o acum sunt bine ca multumesc cu chiar hai poti sa inchizi va "
                "le la jeu s te plait vas y je suis bien merci vous tu peux fermer".split())
@@ -156,7 +159,7 @@ def confirm_pending(stream):
     reply = listen(stream, wait_for_speech=5, on_recorded=_thinking_sound).lower()
     print("You:", reply or "(nothing)")
     deleting = action in ("delete_notes", "cancel_alarm")
-    if deleting and is_yes(reply, verbs=DELETE_WORDS):
+    if deleting and is_yes(reply, game=WITH_A_DELETE, verbs=DELETE_WORDS):
         result = brain.confirmed(action, lang)
     elif deleting:
         result = "Okay, I won't delete anything."
