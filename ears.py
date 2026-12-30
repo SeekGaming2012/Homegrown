@@ -2,6 +2,7 @@
 
 Test it on its own:  python ears.py
 """
+import ctypes
 import glob
 import itertools
 import os
@@ -25,7 +26,7 @@ _add_nvidia_dlls()
 
 import numpy as np  # noqa: E402
 import sounddevice as sd  # noqa: E402
-from faster_whisper import WhisperModel  # noqa: E402
+from faster_whisper import WhisperModel, download_model  # noqa: E402
 
 import config  # noqa: E402
 import language  # noqa: E402
@@ -35,13 +36,26 @@ _model = None
 _on_gpu = False
 
 
+def _whisper(size, **options):
+    """Load Whisper from this PC. By its name alone, it would ask huggingface.co for a newer version every time.
+    Only when it isn't (completely) here yet, it is downloaded."""
+    try:
+        folder = download_model(size, local_files_only=True)
+        if all(glob.glob(os.path.join(glob.escape(folder), name))
+               for name in ("model.bin", "config.json", "tokenizer.json", "vocabulary.*")):
+            size = folder
+    except Exception:       # not downloaded yet, or size is a folder of your own
+        pass
+    return WhisperModel(size, **options)
+
+
 def _load(gpu):
     global _model, _on_gpu
     if gpu:
-        _model = WhisperModel(config.WHISPER_SIZE, device="cuda", compute_type="float16")
+        _model = _whisper(config.WHISPER_SIZE, device="cuda", compute_type="float16")
         _on_gpu = True
     else:
-        _model = WhisperModel(config.WHISPER_SIZE, device="cpu", compute_type="int8")
+        _model = _whisper(config.WHISPER_SIZE, device="cpu", compute_type="int8")
         _on_gpu = False
 
 
@@ -77,8 +91,8 @@ def switch(gaming):
     before = _model, _on_gpu
     try:
         if gaming:
-            _model = WhisperModel(config.GAMING_WHISPER_SIZE, device="cpu", compute_type="int8",
-                                  cpu_threads=config.GAMING_CPU_THREADS)
+            _model = _whisper(config.GAMING_WHISPER_SIZE, device="cpu", compute_type="int8",
+                              cpu_threads=config.GAMING_CPU_THREADS)
             _on_gpu = False
         else:
             load_best()
@@ -124,6 +138,29 @@ def _transcribe(audio):
         print(f"(Whisper repeated its hint words: {text!r} - ignored)")
         return ""
     return text
+
+
+def _count_devices():
+    """How many microphones and speakers Windows has right now. This is quick and disturbs nothing."""
+    return ctypes.windll.winmm.waveInGetNumDevs(), ctypes.windll.winmm.waveOutGetNumDevs()
+
+
+_counted = _count_devices()     # when the list of devices was made
+
+
+def devices_changed():
+    """Was something plugged in or out? The sound library only looks when it starts, so until it is
+    restarted it doesn't know about a new device, and keeps talking to the old speaker."""
+    return _count_devices() != _counted
+
+
+def restart_audio():
+    """Let the sound library look for devices again. This cuts off everything that is playing."""
+    global _counted
+    sd.stop()                   # first, or it would close the last sound again later, when that is gone
+    sd._terminate()
+    _counted = _count_devices()
+    sd._initialize()
 
 
 # Names that are NOT real microphones (virtual devices, system mixers, line inputs)
