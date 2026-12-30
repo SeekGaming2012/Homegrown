@@ -268,7 +268,7 @@ For every answer there is a line in `homegrown.log`, from your last word to Nova
 (answered 1.9s after you stopped talking: silence 0.8, Whisper 0.1, thinking 0.7, voice 0.2, sound 0.1)
 ```
 
-- **silence**: Nova waits this long to know that you're done (`SILENCE_TO_STOP` in `ears.py`). On the graphics card, Whisper already starts halfway.
+- **silence**: Nova waits this long to know that you're done (`SILENCE_TO_STOP` in `ears.py`).
 - **Whisper**: turning your speech into text.
 - **thinking**: the AI model until its first whole sentence, or doing the action. The line `(model: ...)` shows how much of that was loading, reading and writing.
 - **voice**: Piper makes the first sentence.

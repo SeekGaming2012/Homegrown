@@ -22,78 +22,12 @@ def setUpModule():
     wake = test_nova.wake
 
 
-LOUD, QUIET = [np.full((1600, 1), v, dtype=np.float32) for v in (0.5, 0.001)]
-
-
-class Microphone:
-    read_available = 0
-
-    def __init__(self, *blocks):
-        self.blocks = iter(blocks)
-
-    def read(self, n):
-        return next(self.blocks), False
-
-
 class Quietly(unittest.TestCase):
     def setUp(self):
         self.log = io.StringIO()
         redirect = contextlib.redirect_stdout(self.log)
         redirect.__enter__()
         self.addCleanup(redirect.__exit__, None, None, None)
-
-
-class Listening(Quietly):
-    def setUp(self):
-        super().setUp()
-        self.heard = []                 # how many seconds Whisper got, every time
-        self.addCleanup(setattr, ears, "last_language", ears.last_language)
-        for patch in (mock.patch.object(ears, "_transcribe", self.transcribe),
-                      mock.patch.object(ears, "_model", object())):
-            patch.start()
-            self.addCleanup(patch.stop)
-
-    def transcribe(self, audio):
-        self.heard.append(round(len(audio) / ears.SAMPLE_RATE, 1))
-        ears.last_language = f"language {len(self.heard)}"
-        if self.heard[-1] in self.fails:
-            raise RuntimeError("no graphics card")
-        return f"text {len(self.heard)}"
-
-    def listen(self, *blocks, gpu=True, fails=()):
-        self.heard.clear()
-        self.fails = fails
-        with mock.patch.object(ears, "_on_gpu", gpu), mock.patch.object(ears, "_load"):
-            return ears.listen(Microphone(*blocks))
-
-    def test_whisper_starts_during_the_silence(self):
-        self.assertEqual(self.listen(*[QUIET] * 3 + [LOUD] * 5 + [QUIET] * 8), "text 1")
-        self.assertEqual(self.heard, [1.2])         # 0.4 seconds of the 0.8 seconds of silence
-        self.assertEqual(ears.last_language, "language 1")
-
-    def test_you_go_on_talking(self):
-        answer = self.listen(*[QUIET] * 3 + [LOUD] * 5 + [QUIET] * 5 + [LOUD] * 5 + [QUIET] * 8)
-        self.assertEqual(answer, f"text {len(self.heard)}")
-        self.assertIn(self.heard[-1], (2.2, 2.6))       # 2.2: a new head start, 2.6: everything
-        self.assertEqual(ears.last_language, f"language {len(self.heard)}")
-
-    def test_soft_last_word(self):
-        """Too soft to count as talking, but Whisper has to hear it."""
-        soft = LOUD * 0.03
-        self.assertEqual(self.listen(*[QUIET] * 3 + [LOUD] * 5 + [QUIET] * 5 + [soft] + [QUIET] * 2), "text 2")
-        self.assertEqual(self.heard, [1.2, 1.6])
-
-    def test_not_on_the_processor(self):
-        self.listen(*[QUIET] * 3 + [LOUD] * 5 + [QUIET] * 8, gpu=False)
-        self.assertEqual(self.heard, [1.6])
-
-    def test_head_start_fails(self):
-        self.assertEqual(self.listen(*[QUIET] * 3 + [LOUD] * 5 + [QUIET] * 8, fails=[1.2]), "text 2")
-        self.assertEqual(self.heard, [1.2, 1.6])
-
-    def test_nobody_talks(self):
-        self.assertEqual(self.listen(*[QUIET] * 60), "")
-        self.assertEqual(self.heard, [])
 
 
 class Whisper(Quietly):

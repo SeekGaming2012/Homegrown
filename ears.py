@@ -9,7 +9,6 @@ import os
 import re
 import site
 import sys
-import threading
 import time
 from ctypes import wintypes
 
@@ -288,7 +287,6 @@ def _input_device(refresh=False):
 MAX_SECONDS = 20         # never record longer than this, counted from when you start talking
 WAIT_FOR_SPEECH = 5      # give up if you don't start talking within this time
 SILENCE_TO_STOP = 0.8    # stop this long after you stop talking
-HEAD_START = 0.4         # on the graphics card, Whisper already starts after this much of that silence
 
 # Things Whisper "hears" in silence or noise - treat them as nothing
 _HALLUCINATIONS = {"thanks for watching", "thank you for watching", "thank you",
@@ -308,47 +306,10 @@ def _flush(stream):
 
 
 speech_ended = 0.0      # when you stopped talking (time.time()), for the log
-silence_level = 0.0     # anything softer than this in the last recording is not a word, not even a soft one
-BLOCK = SAMPLE_RATE // 10                       # record in pieces of 100 ms
 
 
-class _HeadStart:
-    """Lets Whisper start while Nova still waits to see if you're really done talking. If you go on
-    talking, or if there was any sound after all, that work is thrown away."""
-
-    def __init__(self):
-        self.thread = None
-
-    def start(self, audio):
-        if self.thread and self.thread.is_alive():      # still busy with an earlier pause
-            return
-        self.length, self.text, self.language_before = len(audio), None, last_language
-        self.thread = threading.Thread(target=self._work, args=(audio,), daemon=True)
-        self.thread.start()
-
-    def _work(self, audio):
-        try:
-            self.text = _transcribe(audio)
-        except Exception as e:              # listen() tries again, and knows what to do then
-            print(f"(Whisper's head start failed: {e})")
-
-    def finish(self, audio):
-        """The text, or None if Whisper has to listen to the whole recording."""
-        global last_language
-        if not self.thread:
-            return None
-        self.thread.join()
-        rest = audio[self.length:]
-        rest = rest[:len(rest) // BLOCK * BLOCK].reshape(-1, BLOCK)
-        if self.text is not None and np.sqrt(np.mean(rest ** 2, axis=1)).max(initial=0) <= silence_level:
-            return self.text
-        last_language = self.language_before
-        return None
-
-
-def _record_until_quiet(stream=None, wait_for_speech=None, on_pause=None):
+def _record_until_quiet(stream=None, wait_for_speech=None):
     """Record until you stop talking (instead of always waiting a fixed time).
-    on_pause: gets the recording so far when you have been quiet for HEAD_START seconds.
 
     If an open mic stream is passed in, it records from that one, so a
     Bluetooth headset doesn't have to reconnect its mic (which cuts the sound).
@@ -356,12 +317,13 @@ def _record_until_quiet(stream=None, wait_for_speech=None, on_pause=None):
     if stream is None:
         with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32",
                             device=_input_device()) as own:
-            return _record_until_quiet(own, wait_for_speech, on_pause)
-    global speech_ended, silence_level
+            return _record_until_quiet(own, wait_for_speech)
+    global speech_ended
     _flush(stream)
+    block = int(SAMPLE_RATE * 0.1)                 # 100 ms pieces
     chunks, noise, peak, heard, quiet = [], None, 0.0, False, 0
     for i in itertools.count():
-        data, _ = stream.read(BLOCK)
+        data, _ = stream.read(block)
         chunks.append(data.copy())
         rms = float(np.sqrt(np.mean(data ** 2)))
         noise = rms if noise is None else min(noise, rms)
@@ -375,10 +337,7 @@ def _record_until_quiet(stream=None, wait_for_speech=None, on_pause=None):
             quiet = quiet + 1 if rms < max(0.25 * peak, 2 * noise) else 0
             if quiet * 0.1 >= SILENCE_TO_STOP or (i - started + 1) * 0.1 >= MAX_SECONDS:
                 break
-            if on_pause and quiet == round(HEAD_START * 10):
-                on_pause(np.concatenate(chunks)[:, 0])
     speech_ended = time.time() - quiet * 0.1
-    silence_level = max(2 * noise, 0.02 * peak)
     audio = np.squeeze(np.concatenate(chunks))
     print(f"(recorded {len(audio)/SAMPLE_RATE:.1f}s, speech heard: {heard}, "
           f"loudest {peak:.3f}, background {noise or 0:.4f})")
@@ -410,8 +369,7 @@ def listen(stream=None, wait_for_speech=None, on_recorded=None):
         load_best()
 
     print("Listening...")
-    early = _HeadStart()        # not on the processor: too slow to be done in time, and your game needs it
-    audio, heard = _record_until_quiet(stream, wait_for_speech, early.start if _on_gpu else None)
+    audio, heard = _record_until_quiet(stream, wait_for_speech)
     if on_recorded:
         on_recorded()
     if not heard:
@@ -421,9 +379,7 @@ def listen(stream=None, wait_for_speech=None, on_recorded=None):
     timing.done("silence")
     started = time.time()
     try:
-        text = early.finish(audio)
-        if text is None:
-            text = _transcribe(audio)
+        text = _transcribe(audio)
     except RuntimeError:
         if not _on_gpu:
             raise
