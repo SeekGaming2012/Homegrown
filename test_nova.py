@@ -9,6 +9,7 @@ import importlib.util
 import io
 import os
 import re
+import socket
 import sys
 import tempfile
 import threading
@@ -44,6 +45,11 @@ class FakeStream:
         return np.full((n, 1), 0.5, dtype=np.float32), False
 
 
+def hears_speech(audio):
+    """Instead of the real speech detector: everything loud is speech."""
+    return (np.abs(audio).reshape(-1, 512).max(axis=1) > 0.1).astype(np.float32)[:, None]
+
+
 def _fake(name, **attrs):
     module = types.ModuleType(name)
     module.__dict__.update(attrs)
@@ -61,11 +67,18 @@ def _load_wake():
           _terminate=lambda: None, _initialize=lambda: None)
     _fake("openwakeword", utils=mock.Mock())
     _fake("openwakeword.model", Model=mock.Mock())
+    _fake("onnxruntime", disable_telemetry_events=mock.Mock())
     _fake("faster_whisper", WhisperModel=mock.MagicMock())
-    _fake("mouth", STOP=threading.Event(), speak=mock.Mock())
+    _fake("faster_whisper.vad", get_speech_timestamps=mock.Mock(return_value=[]), collect_chunks=mock.Mock(),
+          get_vad_model=lambda: hears_speech)
+    _fake("mouth", STOP=threading.Event(), speak=mock.Mock(), prepare=mock.Mock(), hush=mock.Mock(),
+          saying_wake_word=lambda: False)
     _fake("sounds", beep=mock.Mock())
-    _fake("tray", set_state=mock.Mock(), start=mock.Mock())
+    _fake("tray", set_state=mock.Mock(), start=mock.Mock(), refresh_menu=mock.Mock())
     _fake("hotkey", pressed=threading.Event(), start=mock.Mock())
+    sys.modules["sounddevice"].stop = lambda: None
+    sys.modules["sounddevice"]._initialize = mock.Mock()
+    sys.modules["faster_whisper"].download_model = mock.Mock(side_effect=OSError)      # nothing downloaded yet
     sys.modules.pop("ears", None)        # or it keeps the fakes from an earlier test file
 
     spec = importlib.util.spec_from_file_location("wake", os.path.join(HERE, "wake.py"))
@@ -75,6 +88,7 @@ def _load_wake():
             spec.loader.exec_module(module)
         except KeyboardInterrupt:
             pass
+    module.looked_for_devices = sys.modules["sounddevice"]._initialize.call_count
     return module
 
 
@@ -146,7 +160,7 @@ class NovaTest(unittest.TestCase):
             raise KeyboardInterrupt
         return {"hey_nova": 1.0}
 
-    def listen(self, stream, wait_for_speech=None, on_recorded=None):
+    def listen(self, stream, wait_for_speech=None, on_recorded=None, early=None):
         reply = self.replies.pop(0)
         if isinstance(reply, BaseException):
             raise reply
@@ -170,7 +184,7 @@ class NovaTest(unittest.TestCase):
     def ollama(self, url, json=None, **kwargs):
         response = mock.MagicMock()
         response.__enter__.return_value = response
-        if url.endswith("/api/generate"):        # warm_up
+        if not json["stream"]:                   # warm_up
             response.json.return_value = {}
             return response
         question = json["messages"][-1]["content"].split("] ", 1)[1]
@@ -243,6 +257,27 @@ class Bug2OneErrorStopsNova(NovaTest):
         self.assertIn("Sorry, something went wrong.", self.said)
         self.assertNotIn("Hello", str(brain.history))    # or the model could still act on it later
 
+    def test_says_that_ollama_is_not_running(self):
+        """With the real error of a port where nothing listens."""
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            url = f"http://127.0.0.1:{s.getsockname()[1]}/api/chat"
+        with self.assertRaises(requests.ConnectionError) as off:
+            requests.request("post", url, json={}, timeout=5, proxies=brain.offline.DIRECT)
+        self.model["Hello"] = off.exception
+        for lang, said in (("en", "Ollama isn't running. Open it"), ("ro", "Ollama nu este pornit."),
+                           ("fr", "Ollama n'est pas lancé.")):
+            with self.subTest(lang=lang), mock.patch.object(brain.config, "OLLAMA_URL", url):
+                self.said.clear()
+                wake.ears.last_language = lang
+                self.nova_hears("Hello")
+                self.assertEqual(len(self.said), 1)
+                self.assertTrue(self.said[0].startswith(said), self.said)
+        self.said.clear()                            # the same error, but from another address
+        wake.ears.last_language = "en"
+        self.nova_hears("Hello")
+        self.assertEqual(self.said, ["Sorry, something went wrong."])
+
     def test_tray_is_waiting_right_after_an_error(self):
         self.model["Hello"] = requests.ConnectionError("ollama is off")
         self.nova_hears("Hello")
@@ -260,13 +295,21 @@ class Bug2OneErrorStopsNova(NovaTest):
             self.check_next_command_works("Open Spotify", error="no spotify")
         self.assertIn("Sorry, something went wrong.", self.said)
 
+    def test_failed_action_is_forgotten(self):
+        """Otherwise the model thinks it worked."""
+        self.model["Note that I need milk"] = '{"action": "add_note", "text": "milk"}'
+        with mock.patch.object(actions, "_save_list", side_effect=PermissionError("no access")):
+            self.check_next_command_works("Note that I need milk", error="no access")
+        self.assertIn("Sorry, something went wrong.", self.said)
+        self.assertNotIn("milk", str(brain.history))
+
     def test_ollama_stops_halfway(self):
         self.model["Hello"] = {"error": "out of memory"}
         self.check_next_command_works("Hello", error="out of memory")
         self.assertEqual(self.said[0], "Sorry, something went wrong.")
 
     def test_never_silent_after_an_odd_answer(self):
-        for raw in ("[]", "5", "null", '"hi"', "",
+        for raw in ("[]", "5", "null", '"hi"', "", '{"action": "set_reminder", "minutes": 20, "te',
                     '{"action": "none", "reply": ""}', '{"action": "none", "reply": null}'):
             for lang, said in (("en", "Hmm, I'm not sure."), ("ro", "Hmm, nu știu sigur.")):
                 with self.subTest(raw=raw, lang=lang):
@@ -292,9 +335,55 @@ class Bug2OneErrorStopsNova(NovaTest):
         self.assertIn("mic problem: headset off", self.log.getvalue())
         self.assertNotIn("Sorry, something went wrong.", self.said)
 
+    def test_a_night_without_a_microphone_does_not_fill_the_log(self):
+        """Nova tries again every 2 seconds. But the same problem later on is a new one."""
+        problems = [PortAudioError("headset off")] * 500 + [None] + [PortAudioError("headset off")] * 500
+        frames = []
+
+        def microphone(**kwargs):
+            if not problems:
+                raise KeyboardInterrupt
+            if problem := problems.pop(0):
+                raise problem
+            return FakeStream()
+
+        def predict(pcm):
+            frames.append(1)
+            if len(frames) > 100:                     # 8 seconds: it really worked again
+                raise PortAudioError("headset off")
+            return {"hey_nova": 0.0}
+
+        with mock.patch.object(wake.sd, "InputStream", microphone), \
+                mock.patch.object(wake.detector, "predict", predict), self.assertRaises(KeyboardInterrupt):
+            wake.run_forever()
+        self.assertEqual(self.log.getvalue().count("mic problem: headset off"), 2)
+
     def test_tray_is_waiting_while_microphone_reconnects(self):
         self.nova_hears(PortAudioError("headset off"))
         self.assertEqual(self.states[-1], "waiting")
+
+    def test_a_click_without_a_microphone_does_nothing_later(self):
+        """F9 or a click on the dot while the headset is off: that can be hours before it's back."""
+        self.addCleanup(wake.hotkey.pressed.clear)
+        tries, listened = [], []
+
+        def microphone(**kwargs):
+            tries.append(1)
+            if len(tries) < 3:
+                wake.hotkey.pressed.set()
+                raise PortAudioError("headset off")
+            return FakeStream()
+
+        def predict(pcm):                             # nobody says "Hey Nova"
+            if len(tries) == 3 and listened.append(wake.hotkey.pressed.is_set()) is None and len(listened) > 2:
+                raise KeyboardInterrupt
+            return {"hey_nova": 0.0}
+
+        with mock.patch.object(wake.sd, "InputStream", microphone), \
+                mock.patch.object(wake.detector, "predict", predict), \
+                mock.patch.object(wake, "handle_command") as command:
+            self.nova_hears()
+        command.assert_not_called()
 
     def test_ctrl_c_during_a_command_still_quits(self):
         self.replies = [KeyboardInterrupt(), "What time is it?"]
@@ -341,6 +430,45 @@ class SavedFiles(NovaTest):
                 self.assertEqual(self.read(path + ".bad"), '["milk", "eg')
         self.assertEqual(actions.add_note("new"), "Noted: new.")
         self.assertEqual(actions._load_notes(), ["new"])
+
+    def test_saved_lists_changed_in_another_editor(self):
+        """Some editors put an invisible mark (BOM) at the start of the file. That isn't damage."""
+        for path, saved in (("notes.json", ["milk"]), ("alarms.json", [{"id": "1", "kind": "timer", "minutes": 1, "due": 9e9}])):
+            with self.subTest(path):
+                with open(path, "w", encoding="utf-8-sig") as f:
+                    f.write(dumps(saved))
+                self.assertEqual(actions._load_list(path), saved)
+                self.assertFalse(os.path.exists(path + ".bad"))
+
+    def test_damaged_choices_and_alarms(self):
+        """Nova didn't even start with these."""
+        import personality
+        for path, read, normal, choice in (("language.txt", language.setting, "auto", "ro"),
+                                           ("personality.txt", personality.current, "Normal", "Pirate")):
+            self.addCleanup(lambda path=path: os.path.exists(path) and os.remove(path))
+            for saved, expected in ((b"\xff\xfe\x00", normal), (choice.encode("utf-8-sig"), choice)):
+                with self.subTest(path=path, saved=saved):
+                    with open(path, "wb") as f:
+                        f.write(saved)
+                    self.assertEqual(read(), expected)
+        good = {"id": "3", "kind": "timer", "minutes": 5, "due": actions.time.time() + 3600}
+        damaged = [{"id": "1"}, 5, {"id": "2", "kind": "timer", "due": 9e9}, good]
+        actions._save_list("alarms.json", damaged)
+        actions.load_saved_alarms()
+        self.assertEqual((actions._alarms, actions._load_list("alarms.json")), ([good], [good]))
+        self.assertEqual(actions._load_list("alarms.json.bad"), damaged)
+
+    def test_every_damaged_copy_is_kept(self):
+        for text in ("[1", "[2", "[3"):
+            with open("notes.json", "w", encoding="utf-8") as f:
+                f.write(text)
+            self.assertEqual(actions._load_list("notes.json"), [])
+        self.assertEqual([self.read("notes.json" + end) for end in (".bad", ".bad2", ".bad3")], ["[1", "[2", "[3"])
+        actions._save_list("alarms.json.bad", ["older"])
+        actions._save_list("alarms.json", [{"id": "1"}])
+        actions.load_saved_alarms()
+        self.assertEqual(actions._load_list("alarms.json.bad"), ["older"])
+        self.assertEqual(actions._load_list("alarms.json.bad2"), [{"id": "1"}])
 
     def test_file_without_access_is_not_overwritten(self):
         actions.add_note("milk")
@@ -448,9 +576,9 @@ class SavedFiles(NovaTest):
 
     def test_model_can_look_up_the_date(self):
         day = mock.Mock(wraps=actions.datetime.date, today=lambda: actions.datetime.datetime(2026, 12, 29).date())
-        with mock.patch.object(brain.datetime, "date", day), mock.patch.object(requests, "post") as post:
+        with mock.patch.object(brain.datetime, "date", day), mock.patch.object(brain.requests, "post") as post:
             brain.history.append({"role": "user", "content": "[English] Remind me on Friday"})
-            brain._ask_model(extra="Game notes")
+            list(brain._ask_model(extra="Game notes"))
         first, extra, question = post.call_args.kwargs["json"]["messages"]
         for part in ("today/azi/aujourd'hui = Tuesday 2026-12-29", "poimâine/après-demain = Thursday 2026-12-31",
                      ", Friday 2027-01-01", ", Tuesday 2027-01-05."):
@@ -495,15 +623,16 @@ class SavedFiles(NovaTest):
         with actions._alarms_lock:
             self.assertEqual(actions._load_list("alarms.json"), [])
 
-    def test_restart_says_missed_reminders_and_forgets_old_ones(self):
+    def test_restart_says_every_missed_reminder_and_forgets_old_timers(self):
         now = actions.time.time()
         actions._save_list("alarms.json", [
             {"id": "1", "kind": "reminder", "text": "old", "due": now - 13 * 3600},
             {"id": "2", "kind": "reminder", "text": "missed", "due": now - 3600},
-            {"id": "3", "kind": "timer", "minutes": 5, "due": now + 3600}])
+            {"id": "3", "kind": "timer", "minutes": 5, "due": now + 3600},
+            {"id": "4", "kind": "timer", "minutes": 5, "due": now - 13 * 3600}])
         actions.load_saved_alarms()
         self.assertEqual([(a["id"], a.get("missed", False)) for a in actions._alarms],
-                         [("2", True), ("3", False)])
+                         [("1", True), ("2", True), ("3", False)])
 
 
 class AuditFixes(NovaTest):
@@ -512,12 +641,56 @@ class AuditFixes(NovaTest):
             for name in ("Phasmophobia.exe", "UnityCrashHandler64.exe"):
                 open(os.path.join(folder, name), "w").close()
             self.assertEqual(actions._game_exe_names(folder), {"phasmophobia.exe"})
-            with mock.patch.object(actions, "_running_exes", return_value={"unitycrashhandler64.exe"}):
+            with mock.patch.object(actions, "_running_programs", return_value=[("unitycrashhandler64.exe", 1)]):
                 self.assertEqual(actions._close_programs_in(folder), "That game isn't running.")
-            with mock.patch.object(actions, "_running_exes", return_value={"phasmophobia.exe"}):
+            with mock.patch.object(actions, "_running_programs", return_value=[("phasmophobia.exe", 1)]):
                 self.assertEqual(actions._close_programs_in(folder), "I couldn't close the game.")
-            with mock.patch.object(actions, "_running_exes", side_effect=[{"phasmophobia.exe"}, set()]):
+            with mock.patch.object(actions, "_running_programs", side_effect=[[("phasmophobia.exe", 1)], [], []]):
                 self.assertEqual(actions._close_programs_in(folder), "Game closed.")
+
+    def test_screen_and_clipboard_problems_in_your_language(self):
+        """The model may be the problem, so these must be written out in phrases.py."""
+        import screen
+        clipboard, off = brain.clipboard, requests.ConnectionError("ollama is off")
+        for lang in ("en", "ro", "fr"):
+            said = []
+            with mock.patch.object(brain, "_lang", lang), mock.patch.object(brain.gaming, "ask") as ask:
+                with mock.patch.object(clipboard, "get_text", return_value=""):
+                    said.append(clipboard.ask("summarise"))
+                with mock.patch.object(screen, "_screenshot_jpeg", side_effect=OSError):
+                    said.append(screen.look("what is this"))
+                ask.assert_not_called()
+                with mock.patch.object(clipboard, "get_text", return_value="copied"), \
+                        mock.patch.object(screen, "_screenshot_jpeg", return_value=""):
+                    for ask.side_effect, ask.return_value in ((off, None), (None, "")):
+                        said += [clipboard.ask("summarise"), screen.look("what is this")]
+            with self.subTest(lang=lang):
+                if lang == "en":
+                    english = said
+                    self.assertEqual(said[1], "I couldn't take a screenshot.")
+                else:
+                    self.assertEqual(said, [brain.phrases.lookup(text, lang) for text in english])
+
+    def test_installed_while_nova_was_running(self):
+        new = mock.Mock(stdout='[{"Name": "Blender", "AppID": "b"}, {"Name": "Photoshop", "AppID": "p"}]')
+        with mock.patch.dict(actions._installed_apps, {"claude": ("Claude", "c"), "photos": ("Photos", "f")}, clear=True), \
+                mock.patch("subprocess.run", return_value=new) as look:
+            self.assertEqual(actions.open_app("Claude"), "Opening Claude.")
+            look.assert_not_called()                  # looking takes a moment, so only when it's needed
+            self.assertEqual(actions.open_app("Photoshop"), "Opening Photoshop.")       # not Photos
+            self.assertEqual(actions.open_app("Blender"), "Opening Blender.")
+            self.assertEqual(actions.open_app("Blander"), "Opening Blender.")           # misheard
+            self.assertEqual(actions.open_app("Krita"), "I couldn't find an app called Krita.")
+
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.dict(actions._folder_cache, clear=True), mock.patch.dict(actions._exe_cache, clear=True), \
+                mock.patch.object(actions, "_running_programs", return_value=[("fc27.exe", 1)]), \
+                mock.patch.object(actions, "_steam_game_folder", return_value=None) as find:
+            self.assertIsNone(actions.running_game(["fc_27"]))      # not installed
+            find.return_value = folder
+            self.assertIsNone(actions.running_game(["fc_27"]))      # still downloading
+            open(os.path.join(folder, "FC27.exe"), "w").close()
+            self.assertEqual(actions.running_game(["fc_27"]), "fc_27")
 
     def test_two_voices_at_once(self):
         """The real mouth.py with a fake Piper: both threads must play their own sentence."""
@@ -557,6 +730,22 @@ class AuditFixes(NovaTest):
             for command in re.split(r"[.?!]", language.HINTS[lang]):
                 self.assertFalse(echo(command, language.HINTS[lang]), command)
 
+    def test_whisper_only_goes_online_to_download(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(wake.ears, "WhisperModel") as model, \
+                mock.patch.object(wake.ears, "download_model", return_value=folder) as find:
+            for name in ("config.json", "tokenizer.json", "vocabulary.txt", "model.bin"):
+                wake.ears._whisper("small", device="cpu")
+                model.assert_called_with("small", device="cpu")      # not complete: this downloads the rest
+                open(os.path.join(folder, name), "w").close()
+            wake.ears._whisper("small", device="cpu")
+            model.assert_called_with(folder, device="cpu")
+            find.side_effect = FileNotFoundError                     # never downloaded
+            wake.ears._whisper("small", device="cpu")
+            model.assert_called_with("small", device="cpu")
+            for call in find.call_args_list:
+                self.assertTrue(call.kwargs["local_files_only"])
+
     def test_nothing_heard(self):
         for setting, sorry in (("auto", "Sorry, I didn't catch that."), ("ro", "Scuze, nu am înțeles.")):
             with self.subTest(setting=setting), mock.patch.object(language, "setting", return_value=setting):
@@ -589,6 +778,72 @@ class AuditFixes(NovaTest):
             self.nova_hears("Tell a story", "stop")
         self.assertEqual([m["role"] for m in brain.history[1:]], ["user", "assistant"])
 
+    def test_interrupted_before_the_action(self):
+        """You say "Hey Nova, stop" while the model is still thinking: then it must not do it anyway."""
+        self.model = {"Get rid of my notes": '{"action": "delete_notes", "query": "all"}'}
+        ollama, before = self.ollama, list(brain.history)
+
+        def slow(url, **kwargs):
+            wake.mouth.STOP.set()
+            return ollama(url, **kwargs)
+
+        with mock.patch.object(requests, "post", slow), mock.patch.object(wake, "_warm_up"), \
+                mock.patch.dict(actions.ACTIONS, delete_notes=mock.Mock(return_value="All notes deleted.")):
+            self.nova_hears("Get rid of my notes", "stop")
+            actions.ACTIONS["delete_notes"].assert_not_called()
+        self.assertEqual((self.said, brain.history), ([], before))
+
+    def test_interrupt_a_model_that_hangs(self):
+        """Nova only reacted when the model answered, or after 2 minutes."""
+        hangs = threading.Event()
+        self.addCleanup(hangs.set)
+        half = [dumps({"message": {"content": '{"action": "none", "reply": "One. Tw'}})]
+
+        def lines():
+            yield from half
+            hangs.wait(10)
+
+        response = mock.MagicMock(iter_lines=lines)
+        response.__enter__.return_value = response
+        for name, post, said, kept in (("halfway", lambda url, **kwargs: response, ["One."], 2),
+                                       ("before the answer", lambda url, **kwargs: hangs.wait(10), [], 0)):
+            with self.subTest(name), mock.patch.object(requests, "post", post), mock.patch.object(wake, "_warm_up"):
+                self.said.clear()
+                before = list(brain.history)
+                interrupt = threading.Timer(0.3, wake.mouth.STOP.set)
+                interrupt.start()
+                started = actions.time.monotonic()
+                self.nova_hears("Tell a story", "stop")
+                self.assertLess(actions.time.monotonic() - started, 3)
+                self.assertEqual((self.said, brain.history[:len(before)]), (said, before))
+                self.assertEqual(len(brain.history) - len(before), kept)     # "explain that again" must make sense
+
+    def test_interrupted_question_does_not_load_the_big_model_later(self):
+        """You interrupt while the 12B loads, and turn gaming mode on: it must be gone after that."""
+        import gaming
+        asked, loaded, order = threading.Event(), threading.Event(), []
+
+        def post(url, json=None, stream=False, **kwargs):
+            if stream:
+                asked.set()
+                loaded.wait(5)
+            order.append((json["model"], json.get("keep_alive") != 0))
+            return mock.MagicMock()
+
+        def interrupt():
+            asked.wait(5)
+            wake.mouth.STOP.set()
+
+        self.addCleanup(setattr, gaming, "on", False)
+        big, small = wake.config.MODEL_NAME, wake.config.GAMING_MODEL
+        with mock.patch.object(requests, "post", post), mock.patch.object(gaming, "_switch_whisper"), \
+                mock.patch.object(gaming, "_open_app"):
+            threading.Thread(target=interrupt).start()
+            self.assertEqual(wake._think_and_talk("Tell a story"), ("(interrupted)", True))
+            threading.Timer(0.3, loaded.set).start()
+            gaming.switch_on()
+        self.assertEqual(order, [(big, True), (small, True), (big, False)])
+
     def test_game_notes_only_for_that_game(self):
         import gamehelp
         clock = mock.Mock(return_value=1e9)
@@ -603,16 +858,34 @@ class AuditFixes(NovaTest):
             clock.return_value += 9 * 60           # 18 minutes after the game was named
             self.assertIsNone(gamehelp.notes_for("What is the capital of France?"))
 
+    def test_game_notes_saved_by_another_editor(self):
+        """One file that wasn't UTF-8 made every question fail, also those that have nothing to do with games."""
+        import gamehelp
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(gamehelp, "FOLDER", folder):
+            for name, encoding in (("bad", "utf-16"), ("good", "utf-8-sig")):
+                with open(os.path.join(folder, name + ".md"), "w", encoding=encoding) as f:
+                    f.write(f"names: {name} game\nJump.")
+            self.assertEqual(gamehelp._games(), {"good": (["good game", "good"], "Jump.")})
+        self.assertIn("bad.md", self.log.getvalue())
+
     def test_only_a_clear_yes(self):
         for reply in ("Yes.", "Yeah, sure", "Yes, please close it", "Do it", "Yes, close FC 27",
                       "Da.", "Da, închide-l", "Sigur, închide jocul",
-                      "Oui !", "Oui, vas-y", "Ferme le jeu, s'il te plaît"):
+                      "Da, sunt sigură", "Sigur că da", "Da, mulțumesc", "Yes, thank you",
+                      "Oui, je suis sûr", "Bien sûr !", "Oui, merci", "Oui !", "Oui, vas-y", "Ferme le jeu, s'il te plaît"):
             self.assertTrue(wake.is_yes(reply, "fc 27"), reply)
         for reply in ("", "No", "Okay", "Please", "Yes?", "Are you sure?", "Yes, but wait", "Yes, no", "I'm not sure",
                       "Don't close it", "Sure, after I save", "Close Discord", "Yes, close Phasmophobia",
                       "Nu", "Nu închide", "Nu sunt sigur", "Da, dar stai puțin",
-                      "Non", "Ne ferme pas", "Je ne suis pas sûr", "Oui, mais attends"):
+                      "Non", "Ne ferme pas", "Je ne suis pas sûr", "Pas sûr", "Merci", "Oui, mais attends", "Nu sunt sigură", "Mulțumesc"):
             self.assertFalse(wake.is_yes(reply, "fc 27"), reply)
+
+    def test_stop_without_accents(self):
+        for stop in ("Stop.", "That’s enough!", "Arrête.", "Arrete", "Arrête-toi !", "Ca suffit.", "Tais toi",
+                     "Las-o balta.", "Lasa", "Oprește-te."):
+            with self.subTest(stop=stop):
+                self.nova_hears(stop)                 # asking the model would say something
+                self.assertEqual(self.said, [])
 
     def test_only_the_wake_word_is_cut_off(self):
         for heard, command in {
@@ -632,7 +905,7 @@ class AuditFixes(NovaTest):
             self.speak(text, lang)
 
         for too_early, replies in ((True, ["What time is it?"]), (False, ["What time is it?", "stop"])):
-            def listen(stream, wait_for_speech=None, on_recorded=None):
+            def listen(stream, wait_for_speech=None, on_recorded=None, early=None):
                 if too_early:
                     wake.hotkey.pressed.set()
                 on_recorded()
@@ -649,6 +922,56 @@ class AuditFixes(NovaTest):
                 wake.handle_command(FakeStream())
                 self.assertEqual(len(self.said), 1 if too_early else 0)
                 self.assertEqual(self.replies, [])
+
+    def test_log_says_what_woke_nova(self):
+        scores = [{"hey_nova": 0.25, "hey_jarvis": 0.0}, {"hey_nova": 0.0, "hey_jarvis": 0.0},
+                  {"hey_nova": 0.1, "hey_jarvis": 0.8}]
+        self.replies = ["What time is it?"]
+        with mock.patch.object(wake.detector, "predict", side_effect=scores + [KeyboardInterrupt]), \
+                self.assertRaises(KeyboardInterrupt):
+            wake.run_forever()
+        self.assertIn("(almost: Hey Nova score 0.25, needs 0.3", self.log.getvalue())
+        self.assertIn("(woke up: Hey Jarvis score 0.80, needs 0.3", self.log.getvalue())
+
+    def test_log_when_f9_wakes_nova(self):
+        self.addCleanup(wake.hotkey.pressed.clear)
+        wake.hotkey.pressed.set()
+        self.replies = ["What time is it?"]
+        with mock.patch.object(wake.detector, "predict", side_effect=[{"hey_nova": 0.0}, KeyboardInterrupt]), \
+                self.assertRaises(KeyboardInterrupt):
+            wake.run_forever()
+        self.assertEqual(self.replies, [])
+        self.assertIn("(hotkey pressed)", self.log.getvalue())
+        self.assertNotIn("woke up", self.log.getvalue())
+
+    def test_log_says_what_interrupted_nova(self):
+        with mock.patch.object(wake.detector, "predict", return_value={"hey_nova": 0.7}):
+            watcher = self.real_watcher(FakeStream())
+            with watcher:
+                watcher.thread.join(5)
+        self.assertTrue(wake.mouth.STOP.is_set())
+        self.assertIn("(interrupted by Hey Nova, score 0.70", self.log.getvalue())
+
+    def test_own_wake_word_is_ignored(self):
+        """Nova says "Hey Nova" itself: no interruption and no wake-up. You say it later: it counts."""
+        own = iter([True, True, False])
+        with mock.patch.object(wake.mouth, "saying_wake_word", lambda: next(own)), \
+                mock.patch.object(wake.detector, "predict", return_value={"hey_nova": 0.9}) as predict:
+            watcher = self.real_watcher(FakeStream())
+            with watcher:
+                watcher.thread.join(5)
+            self.assertTrue(wake.mouth.STOP.is_set())
+            self.assertEqual(predict.call_count, 3)
+
+            wake.mouth.STOP.clear()
+            own = iter([True, False])
+            predict.side_effect = [{"hey_nova": 0.9}] * 2 + [KeyboardInterrupt]
+            self.replies = ["What time is it?"]
+            with self.assertRaises(KeyboardInterrupt):
+                wake.run_forever()
+        self.assertEqual(self.replies, [])
+        self.assertEqual(self.log.getvalue().count("ignored Hey Nova"), 3)
+        self.assertEqual(self.log.getvalue().count("woke up"), 1)
 
     def test_listens_soon_after_every_beep(self):
         """Nova hears nothing until the beep returns, and that includes the silence after it."""
@@ -677,9 +1000,23 @@ class AuditFixes(NovaTest):
         sounds.beep((880, 100), tail=0.1)
         self.assertEqual(played, [0.6, 0.2])
 
+    def test_speaker_that_never_finishes(self):
+        """Nova waited forever then, and no longer reacted to anything."""
+        spec = importlib.util.spec_from_file_location("real_sounds", os.path.join(HERE, "sounds.py"))
+        sounds = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sounds)
+        sounds.STUCK_AFTER = 0.1
+        end = sounds.time.monotonic() + 3            # so this test ends without the fix too
+        stuck = mock.Mock()
+        type(stuck).active = property(lambda self: sounds.time.monotonic() < end)
+        sounds.sd = mock.Mock(get_stream=lambda: stuck, PortAudioError=PortAudioError)
+        with self.assertRaises(PortAudioError):      # so Nova looks for the speaker again
+            sounds.beep((880, 100), tail=0)
+        sounds.sd.stop.assert_called_once()
+
     def test_thinking_sound_holds_nothing_up(self):
         order, go, before = [], threading.Event(), set(threading.enumerate())
-        with mock.patch.object(wake.sounds, "beep", lambda *tones: (go.wait(5), order.append("beep"))):
+        with mock.patch.object(wake.sounds, "beep", lambda *tones, **options: (go.wait(5), order.append("beep"))):
             wake._thinking_sound()
             order.append("Whisper starts")
             go.set()
@@ -689,7 +1026,7 @@ class AuditFixes(NovaTest):
 
     def test_streamed_answer_with_codes_for_letters(self):
         """JSON may write "ă" as \\u0103 and a smiley as two of those, and they can arrive in pieces."""
-        raw = dumps({"action": "none", "reply": 'Bună ziua! Zi "Nova"?\nE în C:\\Nova 😀. Gata'})
+        raw = dumps({"action": "none", "reply": 'Bună ziua! Zi "Nova"?\nE în C:\\Nova \U0001F600. Gata'})
         self.assertIn(r"\u0103", raw)
         for size in (1, 5, len(raw)):
             pieces, said = [], []
@@ -703,8 +1040,8 @@ class AuditFixes(NovaTest):
             response.__enter__.return_value = response
             with self.subTest(size=size), mock.patch.object(requests, "post", return_value=response):
                 answer = brain.think_stream("Salut", lambda sentence: said.append((sentence, len(pieces))), "ro")
-                self.assertEqual([s for s, _ in said], ["Bună ziua!", 'Zi "Nova"?', "E în C:\\Nova 😀.", "Gata"])
-                self.assertEqual(answer, ('Bună ziua! Zi "Nova"? E în C:\\Nova 😀. Gata', True))
+                self.assertEqual([s for s, _ in said], ["Bună ziua!", 'Zi "Nova"?', "E în C:\\Nova.", "Gata"])
+                self.assertEqual(answer, ('Bună ziua! Zi "Nova"? E în C:\\Nova. Gata', True))
                 if size == 1:
                     self.assertLess(said[0][1], len(pieces) / 2)      # it talks while the model still writes
 
@@ -723,6 +1060,89 @@ class AuditFixes(NovaTest):
         restart.assert_not_called()
         self.assertEqual([call.kwargs["device"] for call in opened.call_args_list], [3])
 
+    def test_mic_or_speaker_plugged_in(self):
+        """Nova stayed on the fallback mic and the old speaker until it was restarted."""
+        used, connected = [], [1, 1, "Speakers"]
+
+        def predict(pcm):
+            used.append(opened.call_args.kwargs["device"])
+            if len(used) == 100:
+                connected[0] = 2                     # you plug your mic back in
+            if len(used) == 300:
+                raise KeyboardInterrupt
+            return {"hey_nova": 0.0}
+
+        with mock.patch.object(wake.ears, "_look_at_devices", lambda: tuple(connected)), \
+                mock.patch.object(wake.ears, "_known_devices", tuple(connected)), \
+                mock.patch.object(wake, "_input_device", lambda refresh=False: connected[0]), \
+                mock.patch.object(wake.sd, "_terminate") as restart, \
+                mock.patch.object(wake.sd, "InputStream", side_effect=FakeStream) as opened, \
+                mock.patch.object(wake.detector, "predict", predict), self.assertRaises(KeyboardInterrupt):
+            wake.run_forever()
+        restart.assert_called_once()                 # it interrupts the sound, so only when something changed
+        self.assertEqual((used[0], used[99], used[-1]), (1, 1, 2))
+        self.assertLess(used.count(1), 100 + 70)     # within about 5 seconds
+
+    def test_another_speaker_chosen_in_windows(self):
+        speakers, chosen = ["Speakers (Realtek)", "Headphones (HyperX)"], [0]
+
+        def which(device, message, number, flags):
+            number._obj.value = chosen[0]
+
+        def about(number, speaker, size):
+            speaker._obj.name = speakers[number.value or 0]
+
+        winmm = mock.Mock(waveOutMessage=which, waveOutGetDevCapsW=about,
+                          waveInGetNumDevs=lambda: 1, waveOutGetNumDevs=lambda: 2)
+        ears = wake.ears
+        with mock.patch.object(ears.ctypes, "windll", mock.Mock(winmm=winmm)), \
+                mock.patch.object(ears, "_known_devices", ears._look_at_devices()):
+            self.assertFalse(ears.devices_changed())
+            chosen[0] = 1
+            self.assertTrue(ears.devices_changed())
+            ears.restart_audio()
+            self.assertFalse(ears.devices_changed())
+            speakers.reverse()                        # Windows can also give the chosen one the old number
+            self.assertTrue(ears.devices_changed())
+
+    @unittest.skipUnless(sys.platform == "win32", "asks Windows itself")
+    def test_looking_at_the_real_devices(self):
+        """Without fakes. It only looks, so it needs no speaker and changes nothing."""
+        with mock.patch.object(wake.ears.ctypes, "windll", ctypes.LibraryLoader(ctypes.WinDLL)):
+            mics, speakers, name = wake.ears._look_at_devices()
+        self.assertEqual(bool(name), speakers > 0, (mics, speakers, name))
+        self.assertEqual(ctypes.sizeof(wake.ears._WAVEOUTCAPS), 84)      # what Windows expects
+
+    def test_looks_for_devices_after_loading(self):
+        """A headset can connect while Nova starts, and loading Whisper takes a while."""
+        self.assertEqual(wake.looked_for_devices, 1)
+
+    def test_restarting_the_sound(self):
+        steps = mock.Mock()                      # stop first: that closes the last sound while it still exists
+        with mock.patch.multiple(wake.sd, stop=steps.stop, _terminate=steps.terminate, _initialize=steps.initialize), \
+                mock.patch.object(wake.ears, "_known_devices", None):
+            wake.ears.restart_audio()
+            self.assertFalse(wake.ears.devices_changed())
+        self.assertEqual([call[0] for call in steps.mock_calls], ["stop", "terminate", "initialize"])
+
+    def test_mic_problem_does_not_cut_off_a_reminder(self):
+        import gaming
+        restarted, speaking = threading.Event(), threading.Event()
+        with mock.patch.object(wake.sd, "_terminate", restarted.set), \
+                mock.patch.object(wake.sd, "InputStream", side_effect=[PortAudioError("unplugged"), KeyboardInterrupt]):
+            def reminder():
+                with gaming.lock:                    # like _alarm_loop
+                    speaking.set()
+                    cut_off.append(restarted.wait(0.3))
+
+            cut_off, t = [], threading.Thread(target=reminder)
+            t.start()
+            speaking.wait(5)
+            with self.assertRaises(KeyboardInterrupt):
+                wake.run_forever()
+            t.join(5)
+        self.assertEqual((cut_off, restarted.is_set()), ([False], True))
+
     def test_clipboard_that_another_program_has_open(self):
         clipboard, copied = brain.clipboard, ctypes.create_unicode_buffer("copied")
         with mock.patch.object(clipboard, "_user32") as windows, mock.patch.object(clipboard, "_kernel32") as memory:
@@ -739,6 +1159,19 @@ class AuditFixes(NovaTest):
                                    (False, "Un rezumat. Nu am putut pune răspunsul în clipboard.")):
                 with mock.patch.object(clipboard, "set_text", return_value=worked):
                     self.assertEqual(clipboard.ask("rezumă", "Romanian"), answer)
+
+    def test_tray_shows_what_you_chose_by_voice(self):
+        self.addCleanup(brain.apply_personality)
+        self.addCleanup(lambda: os.path.exists("personality.txt") and os.remove("personality.txt"))
+        voices = {"Amy (American)": "amy.onnx", "Ryan (American)": "ryan.onnx"}
+        with mock.patch.multiple(wake.mouth, create=True, available_voices=lambda: voices, set_voice=mock.Mock()), \
+                mock.patch.object(wake.tray, "refresh_menu") as refresh:
+            actions.change_personality("pirate")
+            self.assertEqual(refresh.call_count, 1)
+            actions.change_voice("Ryan")
+            self.assertEqual(refresh.call_count, 2)
+            actions.change_voice("Nobody")            # nothing changed
+            self.assertEqual(refresh.call_count, 2)
 
     def test_play_my_music_never_pauses(self):
         for out, keys in (("True", 0), ("", 1)):
