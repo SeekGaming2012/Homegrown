@@ -219,6 +219,49 @@ class DuringTheBeep(HearingTest):
         self.hear(mic, self.NOVA)
         self.assertGreaterEqual(mic.seconds, 6)
 
+    def answer(self, mic, says, beep=1.0):
+        """Nova asks "are you sure?", beeps for a second, and gets this answer. What does it do?"""
+        def listening_sound(ms):
+            mic.beep_until = beep
+            while mic.seconds < beep and time.time() < give_up:       # nobody reads it: the sound piles up
+                mic.at += 0 if ears_open else 1600
+                time.sleep(0.001)
+            mic.read_available = 0 if ears_open else mic.at
+            mic.at, mic.beep_until = mic.at if ears_open else 0, None
+        give_up = time.time() + 5
+        ears_open = []
+        real = ears.EarlyWords.__enter__
+
+        def enter(early):
+            ears_open.append(early)
+            return real(early)
+        self.whisper = lambda audio: says
+        wake.brain.pending_action = "close_game_fc_27"
+        with mock.patch.object(ears.EarlyWords, "__enter__", enter), \
+                mock.patch.object(wake, "_listening_sound", listening_sound), \
+                mock.patch.object(wake, "_thinking_sound"), mock.patch.object(wake, "speak") as speak, \
+                mock.patch.object(wake.tray, "set_state"), \
+                mock.patch.object(wake.brain, "confirmed", return_value="Game closed.") as confirmed:
+            wake.confirm_pending(mic)
+        self.assertEqual(speak.call_args[0][0], "Game closed." if confirmed.called else "Okay, I'll leave it open.")
+        return confirmed.called
+
+    def test_a_quick_yes_during_the_beep(self):
+        self.assertTrue(self.answer(Mic((0.2, 0), (0.5, 0.5)), "Yes."))
+        self.assertEqual(np.count_nonzero(self.given[0]), 8000)        # all of it, and nothing cut in half
+
+    def test_a_yes_after_the_beep(self):
+        self.assertTrue(self.answer(Mic((2, 0), (0.5, 0.5)), "Yes."))
+
+    def test_a_quick_no_leaves_the_game_open(self):
+        self.assertFalse(self.answer(Mic((0.2, 0), (0.5, 0.5)), "No."))
+
+    def test_no_answer_leaves_the_game_open(self):
+        mic = Mic((1, 0))
+        self.assertFalse(self.answer(mic, "Yes."))
+        self.assertEqual(self.given, [])
+        self.assertGreaterEqual(mic.seconds, 6)                        # five seconds from the beep
+
     def test_microphone_fails_during_the_beep(self):
         mic = mock.Mock(read_available=0)
         mic.read.side_effect = test_nova.PortAudioError("headset off")
