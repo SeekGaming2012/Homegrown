@@ -68,6 +68,7 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `aloud.py` | How the Romanian and French voices read numbers and times ("două minute", "neuf heures") |
 | `gamehelp.py` + `gamehelp/` | The game helper and one notes file per game |
 | `gaming.py` | Gaming mode, and which AI model every request uses |
+| `smallmodel.py` | Extra help for the small AI model of gaming mode: examples, and asking again if its answer can't be right |
 | `coding.py` | Coding mode: starts and stops the coding model in LM Studio |
 | `screen.py` | Takes a screenshot when you ask about your screen |
 | `clipboard.py` | Reads the text you copied and puts the answer back |

@@ -25,6 +25,7 @@ import offline
 import personality
 import phrases
 import screen
+import smallmodel
 
 SYSTEM_PROMPT = f"""You are {config.ASSISTANT_NAME}, a friendly voice assistant on the user's PC.
 Besides doing actions, you can chat, answer questions, explain things and tell stories or jokes.
@@ -202,7 +203,7 @@ def _old_code_removed(messages):
 
 def _messages(coming=0):
     """The instructions and the conversation, for the model. warm_up() needs exactly the same as your question."""
-    system = history[0]["content"] + (coding.CODE_PROMPT if gaming.coding else "") + _calendar()
+    system = history[0]["content"] + (coding.CODE_PROMPT if gaming.coding else smallmodel.HELP if gaming.on else "") + _calendar()
     return [{"role": "system", "content": system}] + _old_code_removed(history[_oldest(coming):])
 
 
@@ -396,6 +397,10 @@ def _handle(raw):
         data, action = {"reply": action.get("none")}, "none"
     if action != "none" and interrupted():       # you may have said "Hey Nova, stop" while the model was thinking
         raise Interrupted
+    if action == "list_voices" and commands.wants_other_voice(history[-2]["content"].partition("] ")[2]):
+        action = "change_voice"
+    if gaming.on and not was_instant and smallmodel.is_reminder(action, history[-2]["content"].partition("] ")[2]):
+        action = "set_reminder"
     if action in actions.NEEDS_CONFIRM:
         pending_action = action
         game = action.replace("close_game_", "").replace("_", " ")
@@ -415,6 +420,8 @@ def _handle(raw):
             return f"Looking at the screen isn't available in {'coding' if gaming.coding else 'gaming'} mode."
         print("(looking at the screen)")
         return _Ready(screen.look(data.get("query"), language.name(_lang)))
+    if gaming.on and not was_instant:
+        smallmodel.fill_in(action, data, history[-2]["content"].partition("] ")[2], datetime.datetime.now())
     if action == "cancel_alarm" and not commands.says_all(history[-2]["content"]):
         data.pop("all", None)                # the model sometimes adds it for "cancel the timer"
     if action == "delete_notes":
@@ -524,13 +531,16 @@ _SENTENCE_END = re.compile(rf"[.!?](?:{emojis.EMOJIS})?\s")
 class _OnlySaidIt(Exception):
     """The model says that it does something, but it didn't choose an action."""
 
-    def __init__(self, sentence, spoken, style=None):
+    def __init__(self, sentence, spoken, style=None, wrong=None):
         super().__init__(sentence)
+        self.wrong = wrong                       # why the action that it chose can't be right (see smallmodel.py)
         self.style = style                       # the personality that you asked for
         self.spoken = spoken                     # what was already said before that
 
     def correction(self):
         already = f' You already said "{" ".join(self.spoken)}", so don\'t repeat that.' if self.spoken else ""
+        if self.wrong:
+            return f'You were about to answer {self}, but {self.wrong}.'
         if honest.cant_open(str(self)):
             return (f'You were about to answer "{self}", but open_app opens every program on this PC.{already} If the user '
                     'wants a program opened now, answer {"action": "open_app", "app": "<its name>"}. If not, use "none".')
@@ -581,6 +591,8 @@ def _answer(user_text, say, lang, only_said=None):
         if gaming.coding and coding.SAYS_COPIED.fullmatch(sentence):
             return
         if sentence:                             # not if it was only an emoji
+            if gaming.on and only_said is None and not spoken and (why := smallmodel.missed(user_text)):
+                raise _OnlySaidIt(raw.strip(), spoken, wrong=why)
             if style and not spoken:
                 raise _OnlySaidIt(sentence, spoken, style)
             # Only the first sentences: that is where it promises something, and a story may be about anything
@@ -595,6 +607,7 @@ def _answer(user_text, say, lang, only_said=None):
     apps = f"Installed on this PC: {', '.join(apps)}. Use open_app if the user wants it opened now." if apps else None
     style = None if gaming.coding else personality.asked_for(user_text)
     extra = "\n\n".join(filter(None, [_saved(), apps, gamehelp.notes_for(user_text),
+                                      smallmodel.reminder(lang) if gaming.on else None,
                                       only_said and only_said.correction()]))
     start = None                 # where the text of the "reply" starts in the answer
     text, said = "", 0           # that text so far, and how much of it was said
@@ -660,8 +673,20 @@ def _answer(user_text, say, lang, only_said=None):
         history.append({"role": "assistant",
                         "content": json.dumps({"action": "none", "reply": answer}, ensure_ascii=False)})
         return answer, bool(spoken)
+    if gaming.on and (why := _wrong_action(raw, user_text, again=only_said is not None)):
+        if only_said is None:
+            raise _OnlySaidIt(raw.strip(), spoken, wrong=why)
+        raw = json.dumps({"action": "none", "reply": translate("Hmm, I'm not sure.", lang)}, ensure_ascii=False)
     history.append({"role": "assistant", "content": raw})
     return _act(raw, lang), False
+
+
+def _wrong_action(raw, said, again):
+    try:
+        data = json.loads(raw)
+        return smallmodel.wrong(data.get("action"), data, said, again)
+    except (ValueError, AttributeError):         # no JSON, or not an object
+        return None
 
 if __name__ == "__main__":
     print(f"Type to {config.ASSISTANT_NAME} (Ctrl+C to quit)")
