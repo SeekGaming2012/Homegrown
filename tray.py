@@ -9,6 +9,8 @@ Right-click it to open the log or quit.
 
 If pystray or Pillow aren't installed, everything still works, just without the icon.
 """
+import atexit
+import contextlib
 import os
 import threading
 
@@ -35,6 +37,11 @@ LABELS = {
 
 _icon = None
 _images = {}
+_state, _talking = "waiting", 0         # what Nova is doing, and how many sentences it's saying meanwhile
+_state_lock = threading.Lock()
+_menu_is_open = False
+_menu_lock = threading.Lock()
+WM_NOTIFY, WM_RBUTTONUP = 0x400 + 11, 0x0205       # the message pystray gets for its icon, and a right-click
 
 
 def _make_image(rgb):
@@ -51,14 +58,18 @@ def _open_log(icon, item):
 
 def _voice_items():
     """The "Voice" submenu: every voice in the models folder, the current one ticked."""
+    import gaming
     import mouth
     voices = mouth.available_voices()
+
+    def example():
+        with gaming.lock:            # not while you're talking to Nova: the mic would hear it
+            mouth.speak("This is my new voice.")
 
     def choose(path):
         def action(icon, item):
             mouth.set_voice(path)
-            threading.Thread(target=mouth.speak, args=("This is my new voice.",),
-                             daemon=True).start()
+            threading.Thread(target=example, daemon=True).start()
         return action
 
     def is_current(path):
@@ -128,9 +139,13 @@ def _switch_mode(switch, stops_coding):
         with gaming.lock:
             lang = language.setting()
             lang = ears.last_language if lang == "auto" else lang
-            answer = switch(lang)
-            print(answer)
-            mouth.speak(answer, lang)
+            set_state("thinking")            # loading a model takes a while, and Nova can't listen meanwhile
+            try:
+                answer = switch(lang)
+                print(answer)
+                mouth.speak(answer, lang)
+            finally:
+                set_state("waiting")
 
     threading.Thread(target=work, daemon=True).start()
 
@@ -161,14 +176,42 @@ def _coding_is_on(item):
 
 def refresh_menu():
     """Update the tick marks after something was changed by voice."""
-    if _icon is not None:
+    with _menu_lock:
+        if _icon is None or _menu_is_open:      # a new menu replaces the old one, and an open one gets stuck then
+            return
         try:
             _icon.update_menu()
         except Exception:
             pass  # never let the icon break the assistant
 
 
+def _fresh_menu(show):
+    """show is what pystray does with a mouse button on the icon. Before it opens the menu, make a new one,
+    so the ticks and the voices are always right."""
+    def on_mouse(wparam, button):
+        global _menu_is_open
+        if button != WM_RBUTTONUP or _menu_is_open:
+            return show(wparam, button)
+        refresh_menu()
+        with _menu_lock:
+            _menu_is_open = True
+        try:
+            return show(wparam, button)         # waits until the menu is closed
+        finally:
+            _menu_is_open = False
+    return on_mouse
+
+
+def _remove_icon():
+    """Otherwise Windows keeps showing it after Nova has stopped, until your mouse passes over it."""
+    try:
+        _icon.visible = False
+    except Exception:
+        pass
+
+
 def _quit(icon, item):
+    _remove_icon()
     icon.stop()
     os._exit(0)   # stops the whole assistant right away
 
@@ -245,7 +288,14 @@ def start():
             pystray.MenuItem(f"Quit {name}", _quit),
         ),
     )
+    try:
+        _icon._message_handlers[WM_NOTIFY] = _fresh_menu(_icon._message_handlers[WM_NOTIFY])
+    except Exception as e:                  # another pystray may work differently inside
+        print("(the tray menu is only updated when something changes:", e, ")")
     threading.Thread(target=_icon.run, daemon=True).start()
+    import mouth
+    mouth.talking = talking
+    atexit.register(_remove_icon)           # Ctrl+C, or an error that stops Nova
     threading.Thread(target=_keep_menu_on_top, daemon=True).start()
     try:
         import taskbar_dot                  # the dot on other monitors' taskbars, or next to Smooth
@@ -260,12 +310,34 @@ def show_menu():
     if _icon is None or not getattr(_icon, "_hwnd", None):
         return
     import ctypes
-    WM_NOTIFY, WM_RBUTTONUP = 0x400 + 11, 0x0205       # the message pystray listens for
     ctypes.windll.user32.PostMessageW(_icon._hwnd, WM_NOTIFY, 0, WM_RBUTTONUP)
 
 
 def set_state(state):
     """Change the icon colour: "waiting", "listening", "thinking" or "talking"."""
+    global _state
+    with _state_lock:
+        _state = state
+        _show_state()
+
+
+@contextlib.contextmanager
+def talking():
+    """Blue while Nova says something, also when you didn't ask for it just now, like a reminder."""
+    global _talking
+    with _state_lock:
+        _talking += 1
+        _show_state()
+    try:
+        yield
+    finally:
+        with _state_lock:
+            _talking -= 1
+            _show_state()
+
+
+def _show_state():
+    state = "talking" if _talking else _state
     try:
         import taskbar_dot
         taskbar_dot.set_state(state)
