@@ -754,6 +754,7 @@ class CodeAnswers(CodingTest):
                 ("en", "It reads your clipboard. Then it stops."),
                 ("en", "The script is a small loop that watches your clipboard and saves it."),
                 ("en", "The command is short and prints what is on the clipboard."),
+                ("en", "The result is on your clipboard after the loop ends."),
                 ("ro", "Programul verifică ce este în clipboard."),
                 ("fr", "Le code est court et lit le presse-papiers.")):
             with self.subTest(reply):
