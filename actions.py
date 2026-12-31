@@ -259,11 +259,19 @@ def _save_list(path, data):
         json.dump(data, f, ensure_ascii=False, indent=1)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(path + ".tmp", path)
+    for wait in (0.1, 0.3, 0.6, None):       # a virus scanner or a backup can have the old file open for a moment
+        try:
+            os.replace(path + ".tmp", path)
+            return
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
 
 
 # ---- Saved alarms: timers and reminders survive a restart ----
 ALARMS_FILE = "alarms.json"
+MISSED_AFTER = 5 * 60       # seconds. This much too late, Nova says "Missed reminder"
 _alarms_lock = threading.Lock()
 _alarms = []        # the ones this copy of Nova will ring
 
@@ -278,6 +286,8 @@ def _schedule(alarm):
 def _ring(alarm):
     if alarm not in _alarms:                 # cancelled while it had to wait
         return
+    if time.time() - alarm["due"] > MISSED_AFTER:      # the PC was asleep: don't let 14:00 sound like now
+        alarm["missed"] = True
     try:
         if alarm["kind"] == "timer":
             _timer_done(alarm.get("minutes"))

@@ -50,8 +50,8 @@ class Whisper(Quietly):
             self.encode(features)
             return "ro", 0.9, [("ro", 0.9)]
 
-        def transcribe(self, audio, language, initial_prompt):
-            return [mock.Mock(text=f"{language} {self.encode(audio[None]):.0f}")], None
+        def transcribe(self, audio, language, **options):
+            return [mock.Mock(text=f"{language} {self.encode(audio[None]):.0f}", avg_logprob=-0.2)], None
 
     def hear(self, *sounds):
         with mock.patch.multiple(ears, last_language="en", get_speech_timestamps=lambda audio: ["all of it"],
@@ -82,8 +82,8 @@ class Whisper(Quietly):
     def test_language_from_the_same_sound(self):
         model, sound = mock.Mock(), np.ones(16000, dtype=np.float32)
         model.feature_extractor.return_value = np.arange(20).reshape(2, 10)
-        model.detect_language.return_value = ("it", 0.6, [("it", 0.6), ("ro", 0.35), ("en", 0.05)])
-        model.transcribe.return_value = [mock.Mock(text=" Bună.")], None
+        model.detect_language.return_value = ("ro", 0.55, [("ro", 0.55), ("it", 0.4), ("en", 0.05)])
+        model.transcribe.return_value = [mock.Mock(text=" Bună.", avg_logprob=-0.2)], None
         with mock.patch.multiple(ears, _model=model, last_language="en", get_speech_timestamps=lambda audio: ["part"],
                                  collect_chunks=lambda audio, parts: ([audio[:8000]], None)), \
                 mock.patch.object(ears.language, "setting", return_value="auto"):
@@ -260,6 +260,20 @@ class WholeCommand(test_nova.NovaTest):
         self.assertEqual(at_that_moment, [(True, True)])
         self.assertTrue(wait_for(lambda: self.prepared == ["en", "ro"]), self.prepared)
 
+    def test_no_time_after_an_answer_that_failed(self):
+        """A reminder later on would get the time of that answer."""
+        for problem in (test_nova.PortAudioError("speaker gone"), OSError("no voice")):
+            with self.subTest(problem=problem), \
+                    mock.patch.object(wake, "speak", side_effect=problem), \
+                    mock.patch.object(wake, "listen", self.listen_and_start_the_clock):
+                self.nova_hears("Next song")
+                timing.answered()
+                self.assertNotIn("(answered", self.log.getvalue())
+
+    def listen_and_start_the_clock(self, *args, **kwargs):
+        timing.start(1.0)
+        return self.listen(*args, **kwargs)
+
     def test_no_time_after_a_command_without_an_answer(self):
         timing.start(1.0)
         self.nova_hears("Stop")
@@ -291,8 +305,8 @@ class EveryStep(Quietly):
         mouth._voice_for = lambda lang: mock.Mock(synthesize_wav=synthesize)
         mouth.sounds = mock.Mock(play=lambda audio, rate, stop: timing.answered())
         with mock.patch.multiple(ears, _model=object(), speech_ended=time.time() - 0.8, _transcribe=lambda audio: "Hi",
-                                 _record_until_quiet=lambda *args: (np.zeros(10), True)):
-            ears.listen()
+                                 _Recording=mock.Mock(return_value=mock.Mock(one_breath=False, goes_on=lambda busy: False))):
+            ears.listen(mock.Mock(read_available=0))
         mouth.speak("Hello.")
         self.assertRegex(self.log.getvalue(), r"\(answered 0\.8s after you stopped talking: silence 0\.8, "
                                               r"Whisper 0\.0, thinking 0\.0, voice 0\.0, sound 0\.0\)")

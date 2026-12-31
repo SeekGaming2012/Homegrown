@@ -44,6 +44,11 @@ class FakeStream:
         return np.full((n, 1), 0.5, dtype=np.float32), False
 
 
+def hears_speech(audio):
+    """Instead of the real speech detector: everything loud is speech."""
+    return (np.abs(audio).reshape(-1, 512).max(axis=1) > 0.1).astype(np.float32)[:, None]
+
+
 def _fake(name, **attrs):
     module = types.ModuleType(name)
     module.__dict__.update(attrs)
@@ -63,7 +68,8 @@ def _load_wake():
     _fake("openwakeword.model", Model=mock.Mock())
     _fake("onnxruntime", disable_telemetry_events=mock.Mock())
     _fake("faster_whisper", WhisperModel=mock.MagicMock())
-    _fake("faster_whisper.vad", get_speech_timestamps=mock.Mock(return_value=[]), collect_chunks=mock.Mock())
+    _fake("faster_whisper.vad", get_speech_timestamps=mock.Mock(return_value=[]), collect_chunks=mock.Mock(),
+          get_vad_model=lambda: hears_speech)
     _fake("mouth", STOP=threading.Event(), speak=mock.Mock(), prepare=mock.Mock(), hush=mock.Mock(),
           saying_wake_word=lambda: False)
     _fake("sounds", beep=mock.Mock())
@@ -153,7 +159,7 @@ class NovaTest(unittest.TestCase):
             raise KeyboardInterrupt
         return {"hey_nova": 1.0}
 
-    def listen(self, stream, wait_for_speech=None, on_recorded=None):
+    def listen(self, stream, wait_for_speech=None, on_recorded=None, early=None):
         reply = self.replies.pop(0)
         if isinstance(reply, BaseException):
             raise reply
@@ -306,6 +312,29 @@ class Bug2OneErrorStopsNova(NovaTest):
         self.check_next_command_works(PortAudioError("headset off"), error=None)
         self.assertIn("mic problem: headset off", self.log.getvalue())
         self.assertNotIn("Sorry, something went wrong.", self.said)
+
+    def test_a_night_without_a_microphone_does_not_fill_the_log(self):
+        """Nova tries again every 2 seconds. But the same problem later on is a new one."""
+        problems = [PortAudioError("headset off")] * 500 + [None] + [PortAudioError("headset off")] * 500
+        frames = []
+
+        def microphone(**kwargs):
+            if not problems:
+                raise KeyboardInterrupt
+            if problem := problems.pop(0):
+                raise problem
+            return FakeStream()
+
+        def predict(pcm):
+            frames.append(1)
+            if len(frames) > 100:                     # 8 seconds: it really worked again
+                raise PortAudioError("headset off")
+            return {"hey_nova": 0.0}
+
+        with mock.patch.object(wake.sd, "InputStream", microphone), \
+                mock.patch.object(wake.detector, "predict", predict), self.assertRaises(KeyboardInterrupt):
+            wake.run_forever()
+        self.assertEqual(self.log.getvalue().count("mic problem: headset off"), 2)
 
     def test_tray_is_waiting_while_microphone_reconnects(self):
         self.nova_hears(PortAudioError("headset off"))
@@ -832,7 +861,7 @@ class AuditFixes(NovaTest):
             self.speak(text, lang)
 
         for too_early, replies in ((True, ["What time is it?"]), (False, ["What time is it?", "stop"])):
-            def listen(stream, wait_for_speech=None, on_recorded=None):
+            def listen(stream, wait_for_speech=None, on_recorded=None, early=None):
                 if too_early:
                     wake.hotkey.pressed.set()
                 on_recorded()

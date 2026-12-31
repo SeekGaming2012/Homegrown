@@ -80,9 +80,7 @@ def check_python():
     elif sys.version_info[:2] < OLDEST:
         say(MISSING, f"Python {version} is too old.", "Install Python 3.14, see Setup in README.md.")
     elif sys.version_info[:2] != TESTED:
-        say(NOTE, f"Python {version}. Nova is tested with Python 3.14.",
-            "If the libraries below can't be installed, install Python 3.14 next to it and use: "
-            "py -V:3.14 check.py")
+        say(NOTE, f"Python {version}. Nova is tested with Python 3.14.")
     else:
         say(READY, f"Python {version}")
 
@@ -111,9 +109,12 @@ def check_libraries():
         except Exception as e:
             broken.append((name, short(e)))
     if absent:
+        fits = OLDEST <= sys.version_info[:2] <= TESTED    # on another one, pip fails with a page of errors
         say(MISSING, "Python libraries: " + ", ".join(absent),
-            "To install them yourself: python -m pip install -r requirements.txt")
-        if OLDEST <= sys.version_info[:2] <= TESTED:       # newer: pip would fail with pages of errors
+            "To install them yourself: python -m pip install -r requirements.txt" if fits else
+            "They may not work with this Python. Install Python 3.14 next to it (see Setup in README.md) and use:\n"
+            "py -V:3.14 check.py")
+        if fits:
             offers.append(("Install the missing Python libraries? (about 190 MB. Quit Nova first)",
                            lambda: python("-m", "pip", "install", "-r", "requirements.txt")))
     for name, error in broken:
@@ -306,6 +307,7 @@ def check_wake_word(config):
     files = wake_files()
     if not all(map(os.path.exists, files)):
         say(MISSING, "The files that recognise the wake word",
+            "A download stopped halfway, and Nova can't repair that by itself." if any(map(os.path.exists, files)) else
             "Nova also downloads them by itself the first time it starts, if there is internet then.")
         offers.append(("Download the wake word files? (about 20 MB)", get_wake_files))
         return
