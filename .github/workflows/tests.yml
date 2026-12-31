@@ -1,0 +1,35 @@
+# Runs Nova's automatic tests on a real Windows computer at GitHub, for every pull request.
+# The tests use fakes for the microphone, the AI models and the graphics card.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+      - name: Install the libraries
+        run: python -m pip install -r requirements.txt
+      - name: Load the real libraries
+        run: python -c "import faster_whisper, numpy, openwakeword, piper, PIL, pystray, requests, sounddevice, tkinter"
+      - name: Run the tests
+        run: python -m unittest -v

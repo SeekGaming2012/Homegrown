@@ -122,7 +122,7 @@ class Switching(GamingTest):
         self.assertEqual(self.say("Gaming mode."), "Gaming mode is on.")
         self.check(on=True)
         self.assertEqual(self.ollama.loaded[SMALL],
-                         {"num_ctx": config.CONTEXT_SIZE, "num_gpu": 0, "num_thread": 4})
+                         {"num_ctx": config.CONTEXT_SIZE, "temperature": 0.3, "num_gpu": 0, "num_thread": 4})
         self.assertEqual(ears._model.kwargs["cpu_threads"], 4)
         self.assertEqual(self.opened, ["Discord"])
         self.assertEqual(self.keys, [])                 # volume None = not touched
@@ -163,7 +163,7 @@ class Switching(GamingTest):
         self.opened.clear()
         self.assertEqual(self.say("Stop gaming mode"), "Gaming mode is off.")
         self.check(on=False)
-        self.assertEqual(self.ollama.loaded[BIG], {"num_ctx": config.CONTEXT_SIZE})
+        self.assertEqual(self.ollama.loaded[BIG], {"num_ctx": config.CONTEXT_SIZE, "temperature": 0.3})
         self.assertEqual(self.opened, [])
         self.say("Gaming mode off")                      # twice is safe
         self.check(on=False)
@@ -245,7 +245,7 @@ class EveryRequestUsesTheRightModel(GamingTest):
             clipboard.ask("summarise")
             screen.look("what is this")
         self.ollama.answer = '{"action": "none", "reply": "Hi."}'
-        self.assertEqual(len(self.ollama.chats), 4)
+        self.assertEqual(len(self.ollama.chats), 5)
         return self.ollama.chats
 
     def test_all_requests(self):
@@ -284,6 +284,14 @@ class Words(GamingTest):
                 "Don't turn on gaming mode": None, "Open Phasmophobia": None, "": None}.items():
             with self.subTest(text=text):
                 self.assertEqual(gaming.command(text), wanted)
+
+    def test_leave_it_on(self):
+        for text in ("Leave gaming mode on.", "Please leave the gaming mode on", "Leave on gaming mode"):
+            self.assertIsNone(gaming.command(text), text)
+            with mock.patch.object(gaming, "on", True):
+                self.assertEqual(gaming.command(text), "on", text)
+        with mock.patch.object(gaming, "on", True):
+            self.assertEqual(gaming.command("Leave gaming mode"), "off")
 
     def test_misheard_off(self):
         heard = ("Gaming Mode Open", "I said gaming mode up", "Gaming mode of.")

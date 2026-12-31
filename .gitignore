@@ -29,3 +29,6 @@ notes.old.json
 # Secrets
 .env
 .env.*
+# Wake word training: your voice, downloads and other big files
+training/recordings/
+training/data/
