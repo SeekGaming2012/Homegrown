@@ -211,6 +211,9 @@ def _ask_model(extra=None):
     if extra:
         messages.insert(-1, {"role": "system", "content": extra})
     if gaming.coding:
+        question = messages[-1]
+        messages[-1] = {**question, "content": question["content"]
+                        + coding.REMINDER.format(language=language.name(_lang))}
         yield from coding.stream(messages)
         return
     with requests.post(
@@ -508,6 +511,8 @@ def think_stream(user_text, say, lang="en"):
 
     def say_part(part):
         sentence = " ".join(emojis.strip(part).split())
+        if gaming.coding and coding.SAYS_COPIED.fullmatch(sentence):
+            return
         if sentence:                             # not if it was only an emoji
             spoken.append(sentence)
             say(sentence)
@@ -561,10 +566,13 @@ def think_stream(user_text, say, lang="en"):
         if start is None:                        # nothing was said yet
             say_part(explanation.replace("`", ""))
         about_code = clipboard.copy_code(code, complete)
-        # Before saying it: if you interrupt that, the code is still on your clipboard
+        # Before saying it: if you interrupt that, the code is still on your clipboard. about_code isn't in it,
+        # because the model would say that itself from then on, and not what the code does
         history.append({"role": "assistant", "code": code, "content": json.dumps(
-            {"action": "none", "reply": " ".join(spoken) or about_code}, ensure_ascii=False)})
-        say_part(translate(about_code, lang))
+            {"action": "none", "reply": " ".join(spoken) or "This is the code."}, ensure_ascii=False)})
+        about_code = translate(about_code, lang)
+        spoken.append(about_code)
+        say(about_code)
         return " ".join(spoken), True
     raw = _only_json(raw)
     if start is not None:

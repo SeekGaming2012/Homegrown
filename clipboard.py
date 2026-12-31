@@ -123,6 +123,33 @@ def copy_code(code, complete):
     return (coding.COPIED if complete else coding.CUT_OFF) if copied else coding.NOT_COPIED
 
 
+# Lines that only code has: a function, a tag, a call, SQL, or something gets a value
+_CODE = re.compile(r"""^\s*(?:
+        (?:async\s+)?(?:def|function|func|fn)\s*\w*\s*\( | class\s+\w+\s*(?:\(.*\))?\s*[:{]\s*$
+      | from\s+[\w.]+\s+import\b | import\s+(?:[\w.]+;?|.*[{*"'].*|[\w.]+\s+as\s+\w+)\s*$ | \#include\b | <\?
+      | (?:using|package)\s+[\w.:]+;\s*$ | (?:public|private|protected|static)\b.*(?:[{;=]|\w\()
+      | (?:const|let|var)\s+[\w$\s,{}\[\]:<>|]+= | return\s+(?:\S+;\s*$|.*[=\[({+*/<>"])
+      | (?:SELECT\s|INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM|CREATE\s+(?:TABLE|VIEW|INDEX))
+      | </?[a-zA-Z][\w-]*(?:\s[^>]*)?>|<!(?:--|doctype)
+      | (?:await\s+|new\s+)?[\w.$]+\(.*\);?\s*$ | \$\w+\s*[-+*/.]?=
+      | (?:[\w$*&:<>]+\s+)?[\w.\[\]$"']+\s*[-+*/|]?=\s*(?:
+            ["'\[({]|.*(?:\w[(\[]|\w\.[a-z]|\s[-+*/]\s|;\s*$))
+      | [a-z_][\w.]*(?:\[.*\])?\s*[-+*/|]?=\s*[\w.-]+\s*$
+    )|^.*(?:\)|=>|else|try|do)\s*\{\s*$|^\s*\}[\s;,)]*$""", re.VERBOSE)
+# Lines that code has a lot too, but normal text now and then: "Total = 25 lei", "Dear Ana:", "See you;"
+_MAYBE_CODE = re.compile(r"""[{};]\s*$ | \w\(.*\)\s*$ | ^\s*(?:
+        (?:if|elif|else|for|while|try|except|with)\b.*:\s*(?:\#.*)?$ | return\b | // | /\* | \#\s | @\w
+      | (?:FROM|WHERE|GROUP|ORDER|HAVING|JOIN|SET)\s | [\w.\[\]$:]+\s*[-+*/|]?=\s*\S)""", re.VERBOSE)
+
+
+def _is_code(text):
+    """Is this code, and not normal text? Then at least one line can't be anything else, and many look like code."""
+    lines = [line[:200] for line in text.splitlines() if line.strip()]
+    sure = sum(bool(_CODE.search(line)) for line in lines)
+    maybe = sum(bool(_MAYBE_CODE.search(line) and not _CODE.search(line)) for line in lines)
+    return sure > 0 and sure + maybe >= 0.4 * len(lines)
+
+
 def _ask_coding_model(task, language_name):
     """The same as ask(), for the coding model. If it writes code, only that goes on the clipboard, and isn't read out."""
     import brain                # imported here because brain.py imports this file
@@ -141,9 +168,14 @@ def _ask_coding_model(task, language_name):
               + f"Task: {task or 'Summarise this.'}\n"
               f"Answer in {language_name}, unless the task asks for another language. Never use emojis.\n"
               "If the task is to write, change or fix code: say in one or two sentences what you did, and then "
-              "give the complete code in one ``` block. The code is not read out loud, everything else is.\n"
-              "For any other task: no code, no markdown and no bullet points. Keep it short (at most 5 sentences) "
-              "unless the task is a translation; then give the full translation and nothing else.")
+              "give the complete code in one ``` block. The code is not read out loud, everything else is, so use "
+              "words there and not signs like <=.\n"
+              "For any other task, like explaining code: no code, no markdown and no bullet points. "
+              "Keep it short (at most 5 sentences) unless the task is a translation; then give only the full "
+              "translation, without the original text.\n"
+              # Again at the end: the task is often in English, and then the model forgot this
+              + (f"Don't forget to answer in {language_name}, unless the task asks for another language."
+                 if language_name != "English" else ""))
     try:       # in pieces, because long code takes longer than one request may wait
         answer = "".join(coding.stream([{"role": "user", "content": prompt}]))
     except Exception as e:
@@ -155,6 +187,8 @@ def _ask_coding_model(task, language_name):
         return f"{answer.replace('`', '')} {say(copy_code(code, complete and not cut))}".strip()
     if not answer:
         return say("I couldn't make sense of what you copied.")
+    if _is_code(text):          # keep it: "now make it shorter" needs the code, not the explanation
+        return answer
     if not set_text(answer):    # so you can paste the summary or translation
         answer += " " + say("I couldn't put this answer on your clipboard.")
     return answer
