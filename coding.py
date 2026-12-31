@@ -332,7 +332,7 @@ Never put emojis in code. If the code needs one, write its escape code, like "\\
 # Added to your newest question only: without it, Qwen often forgets the JSON and starts with the code
 REMINDER = """
 (Write the JSON first, with "reply" in {language}. If I want code or a command, the action is "none", and the code
-comes after the JSON in a ``` block. Otherwise don't write a ``` block.)"""
+comes after the JSON in a ``` block. For any other question, no ``` block, not even as an example.)"""
 # The model says it too, now and then. Nova only wants to say it once, and only when it's true
 SAYS_COPIED = re.compile(
     r"\s*(?:(?:the |your )?(?:\w+ )?(?:code|script|command) (?:is|has been)\b.*\bclipboard"
