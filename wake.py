@@ -192,8 +192,9 @@ def confirm_pending(stream):
     """Listen for yes/no after an "are you sure?" question (closing a game, stopping a busy Qwen, or deleting)."""
     action, brain.pending_action = brain.pending_action, None
     lang = ears.last_language          # of the command: a short "da" is easily heard as another language
-    _listening_sound(80)
-    reply = listen(stream, wait_for_speech=5, on_recorded=_thinking_sound).lower()
+    with ears.EarlyWords(stream) as early:       # a quick "yes" is often said during the beep
+        _listening_sound(80)
+    reply = listen(stream, wait_for_speech=5, on_recorded=_thinking_sound, early=early).lower()
     print("You:", reply or "(nothing)")
     deleting = action in ("delete_notes", "cancel_alarm")
     if deleting and is_yes(reply, game=WITH_A_DELETE, verbs=DELETE_WORDS):
