@@ -334,13 +334,21 @@ REMINDER = """
 (Write the JSON first, with "reply" in {language}. If I want code or a command, the action is "none", and the code
 comes after the JSON in a ``` block. For any other question, no ``` block, not even as an example.)"""
 # The model says it too, now and then. Nova only wants to say it once, and only when it's true
+# (so not "The script is a loop that reads your clipboard")
+_THING = r"(?:code|script|command|function|query|file|program|page|app|class|regex|version|result)"
+_LUCRU = r"(?:codul|scriptul|comanda|funcția|interogarea|fișierul|programul|pagina|versiunea|clasa)"
+_CHOSE = r"(?:code|script|commande|fonction|requête|fichier|programme|page|version|classe)"
 SAYS_COPIED = re.compile(
-    r"\s*(?:(?:the |your )?(?:\w+ )?(?:code|script|command) (?:is|has been)\b.*\bclipboard"
-    r"|i(?:'ve| have)? (?:put|copied|placed) (?:it|the code|the script|the command)\b.*\bclipboard"
-    r"|(?:codul|scriptul|comanda) (?:este|e|a fost)\b.*\bclipboard"
-    r"|(?:am pus|am copiat|l-am pus|l-am copiat)\b.*\bclipboard"
-    r"|(?:le |votre |ton )(?:code|script) (?:est|a été)\b.*\bpresse-papiers"
-    r"|(?:j'ai|je l'ai) (?:mis|copié|placé)\b.*\bpresse-papiers)", re.I)
+    rf"(?:(?:(?:it|(?:(?:the|your) )?(?:[\w-]+ ){{0,2}}{_THING}(?: with (?:\w+ ){{0,2}}\w+)?) (?:is|has been)|it's)"
+    r" (?:(?:now|already|also|ready|copied|put|placed|saved) )*"
+    rf"|i(?:'ve| have)? (?:(?:also|just|already) )?(?:put|copied|placed|saved) (?:it|the (?:[\w-]+ ){{0,2}}{_THING}) )"
+    r"(?:on|in|to|onto) (?:your|the) clipboard(?:,? (?:now|already|(?:and )?ready to paste|so you can paste it))?[.!]*"
+    rf"|(?:(?:{_LUCRU}(?: \w+)? )?(?:este|e|a fost) (?:(?:acum|deja|gata|copiată?|pusă?) )*"
+    rf"|(?:l-|o )?am (?:pus|copiat)(?:-o)? (?:{_LUCRU} )?)(?:în|pe) clipboard(?:-ul)?(?: tău)?(?: acum)?[.!]*"
+    rf"|(?:(?:il|elle|(?:le|la|votre|ton|ta) (?:[\w-]+ )?{_CHOSE}(?: \w+)?) (?:est|a été)"
+    r" (?:(?:maintenant|déjà|aussi|bien|prête?|copiée?|mise?) )*"
+    rf"|(?:j'ai|je l'ai) (?:mis|copié|placé)e? (?:(?:le|la) {_CHOSE} )?)"
+    r"(?:dans|sur) (?:le|votre|ton) presse-papiers(?: maintenant)?[.!]*", re.I)
 COPIED = "The code is on your clipboard."
 CUT_OFF = "The code isn't complete. What I have is on your clipboard."
 NOT_COPIED = "I couldn't put the code on your clipboard."

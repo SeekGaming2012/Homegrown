@@ -511,7 +511,7 @@ def think_stream(user_text, say, lang="en"):
 
     def say_part(part):
         sentence = " ".join(emojis.strip(part).split())
-        if gaming.coding and coding.SAYS_COPIED.match(sentence):
+        if gaming.coding and coding.SAYS_COPIED.fullmatch(sentence):
             return
         if sentence:                             # not if it was only an emoji
             spoken.append(sentence)

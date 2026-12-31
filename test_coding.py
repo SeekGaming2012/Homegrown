@@ -738,6 +738,8 @@ class CodeAnswers(CodingTest):
         for lang, own, end in (
                 ("en", "The code is now on your clipboard.", "The code is on your clipboard."),
                 ("en", "The code has been copied to your clipboard!", "The code is on your clipboard."),
+                ("en", "The function is on your clipboard.", "The code is on your clipboard."),
+                ("en", "It's on your clipboard now.", "The code is on your clipboard."),
                 ("en", "I've copied it to your clipboard.", "The code is on your clipboard."),
                 ("ro", "Am pus codul pe clipboard.", "Codul este în clipboard."),
                 ("fr", "J'ai mis le code dans le presse-papiers.", "Le code est dans le presse-papiers."),
@@ -747,8 +749,21 @@ class CodeAnswers(CodingTest):
                 self.assertEqual(self.ask(self.json(f"Bun. {own}") + "\n```\nx\n```", lang), f"Bun. {end}")
                 self.assertEqual(self.ask(self.json(f"Bun. {own}"), lang), "Bun.")
         self.assertEqual(self.ask(self.json("The code is on your clipboard.")), "Hmm, I'm not sure.")
-        for reply in ("Press Control C to put the code on your clipboard.", "It reads your clipboard. Then it stops."):
-            self.assertEqual(self.ask(self.json(reply)), reply)
+        for lang, reply in (
+                ("en", "Press Control C to put the code on your clipboard."),
+                ("en", "It reads your clipboard. Then it stops."),
+                ("en", "The script is a small loop that watches your clipboard and saves it."),
+                ("en", "The command is short and prints what is on the clipboard."),
+                ("ro", "Programul verifică ce este în clipboard."),
+                ("fr", "Le code est court et lit le presse-papiers.")):
+            with self.subTest(reply):
+                self.assertEqual(self.ask(self.json(reply), lang), reply)
+
+    def test_the_answer_has_everything_that_was_said(self):
+        self.lm.answer, said = f"{self.json()}\n```\nx\n```", []
+        answer = brain.think_stream("Write a function", said.append)
+        self.assertEqual(answer, (self.REPLY + self.COPIED, True))
+        self.assertEqual(" ".join(filter(None, said)), answer[0])
 
     def test_reminder_is_only_with_the_newest_question(self):
         for lang, name in (("en", "English"), ("ro", "Romanian"), ("fr", "French")):
@@ -851,19 +866,39 @@ class CodeAnswers(CodingTest):
     def test_explaining_copied_code_keeps_it_on_the_clipboard(self):
         """Or "now make it shorter" would work on the explanation."""
         self.lm.answer = self.REPLY
-        for text in (self.CODE, "for (const x of list) {\n  send(x);\n}", "SELECT city\nFROM users\nWHERE active = 1\nORDER BY city",
-                     "<ul>\n  <li>One</li>\n</ul>", "#include <stdio.h>\nint main() {\n  return 0;\n}"):
+        for text in (self.CODE, "for (const x of list) {\n  send(x);\n}", "<ul>\n  <li>One</li>\n</ul>",
+                     "SELECT city\nFROM users\nWHERE active = 1\nORDER BY city", "x = 5", "print('hi')", "import os",
+                     "#include <stdio.h>\nint main() {\n  return 0;\n}", "return x + 1", "$x = Get-Item a"):
             with self.subTest(text):
                 self.on_clipboard = text
                 self.assertEqual(clipboard.ask("explain it"), self.REPLY)
                 self.assertEqual(self.copied, [])
+
+    def test_translation_of_copied_text_is_copied(self):
+        """Also of a short message with words or signs that code has too."""
+        self.lm.answer = self.REPLY
         for text in ("The meeting is on Friday (at ten).\nBring the papers; and a pen.", "Milk, eggs = 5 lei",
-                     "Dear team:\n\nif you have time, please return the keys.\nThanks!"):
+                     "Dear team:\n\nif you have time:\nreturn the keys;", "let me know when you arrive",
+                     "return the book to the library", "public transport is free today", "package arrived today",
+                     "@ana are you coming?", "Total = 25 lei", "See you;", "Bring your friend(s)",
+                     "import taxes are high", "using discord tonight?", "FROM NOW ON\nSET the table"):
             with self.subTest(text):
                 self.on_clipboard = text
                 self.copied.clear()
                 self.assertEqual(clipboard.ask("translate it"), self.REPLY)
                 self.assertEqual(self.copied, [self.REPLY])
+
+    def test_language_of_an_answer_about_copied_text(self):
+        """The task is often in English, so the language you speak has to be the last thing the model reads."""
+        self.on_clipboard = "x = 5"
+        for name in ("Romanian", "French"):
+            clipboard.ask("what does this do", name)
+            self.assertTrue(self.lm.chats[-1]["messages"][0]["content"].endswith(
+                f"Don't forget to answer in {name}, unless the task asks for another language."))
+        clipboard.ask("what does this do", "English")
+        prompt = self.lm.chats[-1]["messages"][0]["content"]
+        self.assertIn("Answer in English, unless", prompt)
+        self.assertNotIn("Don't forget", prompt)
 
     def test_copied_code_that_is_itself_json(self):
         self.on_clipboard, self.lm.answer = "action x", 'Done.\n```json\n{"action": "x"}\n```'
