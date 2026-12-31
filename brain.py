@@ -19,6 +19,7 @@ import config
 import emojis
 import gamehelp
 import gaming
+import honest
 import language
 import offline
 import personality
@@ -52,9 +53,11 @@ user didn't say which one. Use "all" only when the user clearly wants all of the
 {{"action": "play_song", "query": "<song name and artist, as the user said it>"}}
 {{"action": "open_app", "app": "<app name as the user said it>"}}
 Use open_app for any program that has no dedicated action in the list (for example Claude, Discord, Chrome, VS Code).
+It opens every program on the PC, also parts of Windows like Calculator or Settings, so never say that you can't.
 {{"action": "play_youtube", "query": "<song or video, as the user said it>"}}
 {{"action": "change_personality", "query": "<personality name, e.g. pirate, commentator, butler, short, normal>"}}
-Use change_personality when the user wants you to talk differently (a different mode or style).
+Use change_personality when the user wants you to talk or sound differently, shorter, like someone else, or normal
+again. You can't do that yourself without this action. The names: {", ".join(personality.STYLES)}.
 {{"action": "change_voice", "query": "<voice name, or empty for the next voice>"}}
 Use change_voice when the user wants a different voice, and list_voices when they ask which voices you have.
 Use play_youtube when the user says YouTube, or wants a video. It starts playing right away.
@@ -86,8 +89,9 @@ works, change their mind ("never mind", "las-o baltă", "laisse tomber"), or say
 ask what they mean.
 Never invent an action that is not in the list. With "none" nothing happens on the PC, so never write that you did
 something or are doing it, also not that you cancelled something for "forget it". If the list has an action for it,
-use that action. If not, say that you can't do it: for example close an app, send a message, call someone, change the
+use that action, also if the user says why they need it. If not, say that you can't do it: for example close an app, send a message, call someone, change the
 brightness, switch off the PC or the lights.
+If you aren't sure about a fact, say so, and don't make up a name.
 You have no internet: say that you can't look up the weather, news, scores, prices or anything else that is new.
 But work out the time in another city from the user's clock.
 Your earlier actions can have a "result": what was said to the user. Use it for follow-up questions, never write it.
@@ -350,6 +354,23 @@ class Interrupted(BaseException):
 interrupted = lambda: False     # noqa: E731 - wake.py replaces it: did you interrupt this command?
 
 
+def _right_day(data, said):
+    """Fill in the day of a reminder if you said one ("joi la trei") and the model left it out."""
+    now = datetime.datetime.now()
+    day = commands.day_said(said, now)
+    if day is None or day == now.date():
+        return
+    if not data.get("at"):                        # "in 105 minutes" for "Thursday": it only guessed
+        try:
+            due = now + datetime.timedelta(minutes=float(data.get("minutes")))
+        except (TypeError, ValueError, OverflowError):
+            return
+        if due.date() < day:
+            data.pop("minutes")                   # so Nova asks when
+    elif "T" not in str(data["at"]) and data.get("date") in (None, "", now.date().isoformat()):
+        data["date"] = day.isoformat()
+
+
 def _handle(raw):
     """Turn the model's JSON answer into what to say (running an action if needed)."""
     try:
@@ -389,7 +410,8 @@ def _handle(raw):
         data.pop("all", None)                # the model sometimes adds it for "cancel the timer"
     if action == "delete_notes":
         said = history[-2]["content"]
-        data["all"] = commands.says_all_notes(said)     # the model also writes "all" for "delete the note"
+        all_first = commands.says_all_notes_first(said.partition("] ")[2])
+        data["all"] = all_first or commands.says_all_notes(said)     # the model also writes "all" for "delete the note"
         if not data.get("query"):                       # and the small one often doesn't write which note
             data["query"] = "last" if re.search(r"\b(last|ultim|dernier)", language.plain(said)) else "all"
     if action in _DELETES:
@@ -398,9 +420,11 @@ def _handle(raw):
         wish = commands.delete_wish(said)
         if wish == "no":
             return "Okay, I won't delete anything."
-        clear = wish == "yes" or _asked_which_before == action
+        clear = (wish == "yes" or _asked_which_before == action) and not (action == "delete_notes" and all_first)
         return _delete(action, data, _lang, None if was_instant else
                        lambda thing: not (clear and commands.names(said, thing)))
+    if action == "set_reminder":
+        _right_day(data, history[-2]["content"].partition("] ")[2])
     if action != "none":
         result = actions.run(action, data.get("minutes"), data.get("query") or data.get("app"), data)
         if isinstance(result, list):         # several sentences: each has its own ready translation
@@ -488,6 +512,23 @@ _JSON_TEXT = re.compile(r'(?:[^"\\]|\\u[0-9a-fA-F]{4}|\\[^u])*')
 _SENTENCE_END = re.compile(rf"[.!?](?:{emojis.EMOJIS})?\s")
 
 
+class _OnlySaidIt(Exception):
+    """The model says that it does something, but it didn't choose an action."""
+
+    def __init__(self, sentence, spoken):
+        super().__init__(sentence)
+        self.spoken = spoken                     # what was already said before that
+
+    def correction(self):
+        already = f' You already said "{" ".join(self.spoken)}", so don\'t repeat that.' if self.spoken else ""
+        if honest.cant_open(str(self)):
+            return (f'You were about to answer "{self}", but open_app opens every program on this PC.{already} If the user '
+                    'wants a program opened now, answer {"action": "open_app", "app": "<its name>"}. If not, use "none".')
+        return (f'You were about to answer "{self}" with the action "none", but then nothing happens.{already} If the '
+                'user wants that now and the list has an action for it, answer with that action. If not, use "none" '
+                "and say honestly that you can't do it, or only answer without promising anything.")
+
+
 def think_stream(user_text, say, lang="en"):
     """Send what the user said to the model. It starts talking after the FIRST sentence.
 
@@ -504,15 +545,33 @@ def think_stream(user_text, say, lang="en"):
     if answer is not None:
         return answer, False
     history.append({"role": "user", "content": _tagged(user_text, lang)})
-    raw, spoken = "", []
+    try:
+        return _answer(user_text, say, lang)
+    except _OnlySaidIt as only_said:
+        print(f"(the model only said it, asking again: {only_said})")
+        return _answer(user_text, say, lang, only_said)
+
+
+def _answer(user_text, say, lang, only_said=None):
+    """Ask the model and say its answer. only_said: what it wrongly answered the first time."""
+    raw, spoken = "", list(only_said.spoken) if only_said else []
+    did_something = any('"result"' in m["content"] for m in history[-5:-1] if m["role"] == "assistant")
 
     def say_part(part):
         sentence = " ".join(emojis.strip(part).split())
+        # Only in the first sentences: that is where it says so, and a story may be about anything
+        if (only_said is None and len(spoken) < 3 and not gaming.coding
+                and (honest.only_says_it(sentence, did_something, bool(actions.find_alarms({})))
+                     or honest.cant_open(sentence))):
+            raise _OnlySaidIt(sentence, spoken)
         if sentence:                             # not if it was only an emoji
             spoken.append(sentence)
             say(sentence)
 
-    extra = "\n\n".join(filter(None, [_saved(), gamehelp.notes_for(user_text)]))
+    apps = actions.apps_named(user_text)
+    apps = f"Installed on this PC: {', '.join(apps)}. Use open_app if the user wants it opened now." if apps else None
+    extra = "\n\n".join(filter(None, [_saved(), apps, gamehelp.notes_for(user_text),
+                                      only_said and only_said.correction()]))
     start = None                 # where the text of the "reply" starts in the answer
     text, said = "", 0           # that text so far, and how much of it was said
     after = None                 # what comes after the "reply", once that is finished
