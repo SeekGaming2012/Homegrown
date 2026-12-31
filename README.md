@@ -260,7 +260,7 @@ Switch by saying "change your voice" or "use Ryan's voice", or in the tray icon 
 
 ## Notes, screen and clipboard
 
-**Notes.** "Note that...", "read my notes", "delete the last note", "delete the note about milk", "delete all my notes". If several notes match, Nova lists them and deletes nothing. They are saved in `notes.json` on your PC (never uploaded to GitHub) and survive a restart. After "delete all my notes", the old ones are still in `notes.old.json`, in case Nova misunderstood you.
+**Notes.** "Note that...", "read my notes", "delete the last note", "delete the note about milk", "delete all my notes". If several notes match, Nova lists them and deletes nothing. If it isn't clear that you want to delete something ("forget it"), or Nova finds another note than you named, it asks "should I delete it?" first and only does it after a yes. They are saved in `notes.json` on your PC (never uploaded to GitHub) and survive a restart. After "delete all my notes", the old ones are still in `notes.old.json`, in case Nova misunderstood you.
 
 **Screen.** "What's on my screen?", "what does this error say?", "translate this page". Nova takes one screenshot, only when you ask, and sends it to your local model. It is not saved. This needs a model that can see images: run `ollama show <your model>` and look for `vision` under Capabilities (`gemma4:12b` has it). Small text is sometimes misread, and games in exclusive fullscreen can give a black screenshot (borderless windowed works).
 
@@ -306,7 +306,7 @@ The log shows how long each command took, counted from when you stopped talking:
 
 "Pause" and "play" press the same media key, just like "mute" and "unmute". So "pause" when nothing is playing can start the music.
 
-If several timers or reminders match, Nova lists them and cancels nothing. "Cancel all timers" doesn't ask "are you sure?" and leaves your reminders alone.
+If several timers or reminders match, Nova lists them and cancels nothing. If it isn't clear that you want to cancel one, it asks first, like with notes. "Cancel all timers" doesn't ask "are you sure?" and leaves your reminders alone.
 
 ## Gaming mode
 
@@ -443,7 +443,7 @@ First run `python check.py` in Nova's folder. It finds most problems with the se
 - "Hey Nova" misses more often than "Hey Jarvis". "Hey Jarvis" and F9 always work as a backup.
 - Without Spotify Premium it cannot start a specific song by itself. It opens the search results and you click play.
 - Reminders can be set up to a year ahead, timers up to 10 hours.
-- Timers and reminders are saved in `alarms.json` and survive a restart. If one went off while Nova was closed (less than 12 hours ago), it is said right after starting. If one goes off while the PC sleeps, it is said when the PC wakes up. If one goes off while you're talking to Nova, it comes right after the answer.
+- Timers and reminders are saved in `alarms.json` and survive a restart. If one went off while Nova was closed (less than 12 hours ago), it is said right after starting. If one goes off while the PC sleeps, it is said when the PC wakes up. If one goes off while you're talking to Nova, it comes right after the answer. F9 (or a click on the dot) stops a reminder that Nova is saying. "Hey Nova" doesn't, because the mic may be hearing the reminder: Nova finishes it and then listens.
 - Interrupting while it talks works best with headphones. With speakers, the mic can hear Nova's own voice, so Nova ignores the wake word while it says a sentence with "Hey Nova" in it, and for a second after that. F9 still interrupts then.
 - It can open apps, but not click or type inside them. It can read your screen, but not control it.
 - Romanian and French work, but not as well as English. The Romanian voice sounds a bit robotic, and a 12B model makes small grammar mistakes in Romanian. Very short commands can be detected as the wrong language.

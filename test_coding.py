@@ -899,16 +899,17 @@ class CodeAnswers(CodingTest):
 
     def test_wake_word_stops_long_code(self):
         """After the explanation nothing is said for a while, but "Hey Nova" still has to work."""
-        answer, explained = f"{self.json()}\n```\n{self.CODE}\n```", threading.Event()
+        answer = f"{self.json()}\n```\n{self.CODE}\n```"
+        said = threading.Event()
 
         def pieces():
             yield answer[:-10]
-            explained.wait(5)
+            said.wait(5)                # the explanation: the model may be read in another thread
             wake.mouth.STOP.set()
             yield answer[-10:]
 
         self.lm.answer = pieces()
-        with mock.patch.object(wake, "speak", side_effect=lambda *a, **k: explained.set() or True):
+        with mock.patch.object(wake, "speak", side_effect=lambda *a: said.set()):
             self.assertEqual(wake._think_and_talk("Write a function"), ("(interrupted)", True))
         self.assertEqual(self.copied, [])
         self.assertTrue(self.lm.closed_early)
