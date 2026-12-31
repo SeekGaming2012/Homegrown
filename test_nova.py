@@ -307,6 +307,29 @@ class Bug2OneErrorStopsNova(NovaTest):
         self.assertIn("mic problem: headset off", self.log.getvalue())
         self.assertNotIn("Sorry, something went wrong.", self.said)
 
+    def test_a_night_without_a_microphone_does_not_fill_the_log(self):
+        """Nova tries again every 2 seconds. But the same problem later on is a new one."""
+        problems = [PortAudioError("headset off")] * 500 + [None] + [PortAudioError("headset off")] * 500
+        frames = []
+
+        def microphone(**kwargs):
+            if not problems:
+                raise KeyboardInterrupt
+            if problem := problems.pop(0):
+                raise problem
+            return FakeStream()
+
+        def predict(pcm):
+            frames.append(1)
+            if len(frames) > 100:                     # 8 seconds: it really worked again
+                raise PortAudioError("headset off")
+            return {"hey_nova": 0.0}
+
+        with mock.patch.object(wake.sd, "InputStream", microphone), \
+                mock.patch.object(wake.detector, "predict", predict), self.assertRaises(KeyboardInterrupt):
+            wake.run_forever()
+        self.assertEqual(self.log.getvalue().count("mic problem: headset off"), 2)
+
     def test_tray_is_waiting_while_microphone_reconnects(self):
         self.nova_hears(PortAudioError("headset off"))
         self.assertEqual(self.states[-1], "waiting")

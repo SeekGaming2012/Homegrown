@@ -94,6 +94,12 @@ class StaysOnThisPc(unittest.TestCase):
 
 
 class Log(NovaTest):
+    def setUp(self):
+        super().setUp()
+        for name in ("homegrown.log", "homegrown.old.log"):
+            if os.path.exists(name):
+                os.remove(name)
+
     def test_no_screen_or_clipboard_in_the_log(self):
         """What you copied can be a password or a private message, and the log is kept for a long time."""
         self.model = {"Read what I copied": '{"action": "use_clipboard", "query": "read"}',
@@ -137,6 +143,51 @@ class Log(NovaTest):
         self.assertEqual(os.path.getsize("homegrown.old.log"), 1_000_001)
         with open("homegrown.log", encoding="utf-8") as f:
             self.assertIn("Nova is waiting", f.read())
+
+    def test_a_full_log_is_replaced_while_nova_runs(self):
+        def size(name):
+            return os.path.getsize(name) if os.path.exists(name) else 0
+
+        with mock.patch.object(wake, "MAX_LOG", 1000), wake._Log() as log:
+            def talk(name):
+                for number in range(100):
+                    print(f"{name} {number:02}", file=log)
+                    self.assertLess(size("homegrown.log"), 1020)
+                    self.assertLess(size("homegrown.old.log"), 1020)
+
+            threads = [threading.Thread(target=talk, args=(name,)) for name in ("one", "two", "six")]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            log.flush()
+        with open("homegrown.old.log", encoding="utf-8") as old, open("homegrown.log", encoding="utf-8") as new:
+            lines = (old.read() + new.read()).splitlines()
+        self.assertGreater(len(lines), 100)
+        for line in lines:                       # nothing is cut in half
+            self.assertRegex(line, r"^((one|two|six) \d\d)*$")
+
+    def test_a_full_log_that_another_program_has_open_goes_on(self):
+        with mock.patch.object(wake, "MAX_LOG", 1000), wake._Log() as log:
+            with mock.patch.object(os, "replace", side_effect=PermissionError("in use")) as replace:
+                for _ in range(200):
+                    print("123456789", file=log)
+            self.assertLess(replace.call_count, 25)          # not at every line
+            self.assertFalse(os.path.exists("homegrown.old.log"))
+            for _ in range(20):
+                print("later", file=log)
+        with open("homegrown.old.log", encoding="utf-8") as old:
+            self.assertEqual(old.read().count("123456789\n"), 200)
+
+    def test_a_new_log_that_cannot_be_opened_does_not_stop_nova(self):
+        with mock.patch.object(wake, "MAX_LOG", 10), wake._Log() as log:
+            print("this is a full log", file=log)
+            with mock.patch("builtins.open", side_effect=PermissionError("in use")):
+                print("lost", file=log, flush=True)
+            print("goes on", file=log)
+            log.flush()
+            with open("homegrown.log", encoding="utf-8") as new:
+                self.assertEqual(new.read(), "goes on\n")
 
 
 class Careful(unittest.TestCase):
