@@ -392,17 +392,22 @@ class _Recording:
         self.started = None         # when you started talking, in seconds from the start of the recording
         self.last = 0.0             # when you said the last thing
         self.loudest = 0.0
-        if heard_already is not None:
-            self.audio = heard_already
+        if heard_already is not None:       # it can be longer than the 1.5 s that _is_speech() looks back
+            for start in range(0, len(heard_already), SAMPLE_RATE // 10):
+                self._add(heard_already[start:start + SAMPLE_RATE // 10])
 
     @property
     def seconds(self):
         return len(self.audio) / SAMPLE_RATE
 
     def hear(self):
-        """Record 100 ms more, and notice if you're talking in it. Speech from before count_from doesn't count."""
+        """Record 100 ms more, and notice if you're talking in it."""
         data, _ = self.stream.read(SAMPLE_RATE // 10)
-        self.audio = np.concatenate([self.audio, data[:, 0]])
+        self._add(data[:, 0])
+
+    def _add(self, sound):
+        """This was heard next. Speech from before count_from doesn't count."""
+        self.audio = np.concatenate([self.audio, sound])
         speech = _is_speech(self.audio)
         if not len(speech):
             return

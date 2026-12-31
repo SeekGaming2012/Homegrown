@@ -163,8 +163,8 @@ class GoingOn(HearingTest):
 class DuringTheBeep(HearingTest):
     NOVA = np.full(19200, 0.4, dtype=np.float32)      # 1.2 seconds with "Hey Nova" in it
 
-    def hear(self, mic, just_heard=None, beep=1.0):
-        """Beep for a second, then listen. Whisper needs 0.4 seconds of sound."""
+    def hear(self, mic, just_heard=None, beep=1.0, busy=0.4):
+        """Beep for a second, then listen. busy: how many seconds of sound Whisper needs."""
         def recorded():
             self.stopped = mic.seconds
         mic.beep_until = beep
@@ -172,7 +172,7 @@ class DuringTheBeep(HearingTest):
             while mic.seconds < beep:
                 time.sleep(0.001)
             mic.beep_until = None
-        with mock.patch.object(ears._InBackground, "is_alive", lambda thread: mic.seconds - self.stopped < 0.4):
+        with mock.patch.object(ears._InBackground, "is_alive", lambda thread: mic.seconds - self.stopped < busy):
             return ears.listen(mic, on_recorded=recorded, early=early)
 
     def test_in_one_breath(self):
@@ -200,6 +200,16 @@ class DuringTheBeep(HearingTest):
                 self.assertEqual(self.hear(Mic((before, 0), (0.8, 0.5), (pause, 0), (1, 0.3)), self.NOVA), "open Steam")
                 self.assertEqual(len(self.given), 2)
                 self.assertGreaterEqual(np.count_nonzero(self.given[1] == np.float32(0.3)), 16000)
+
+    def test_command_while_whisper_is_busy_with_the_wake_word(self):
+        """A slow Whisper needs seconds for the "Hey Nova". A command you said in that time counts too, all of it."""
+        for pause, seconds in ((2.5, 0.8), (2, 3.5)):
+            self.given.clear()
+            self.whisper = lambda audio: "Hey Nova." if len(self.given) == 1 else "open Steam"
+            with self.subTest(pause=pause, seconds=seconds):
+                mic = Mic((0.8, 0.5), (pause, 0), (seconds, 0.3))
+                self.assertEqual(self.hear(mic, self.NOVA, busy=6), "open Steam")
+                self.assertGreaterEqual(np.count_nonzero(self.given[1] == np.float32(0.3)), seconds * 16000 - 10)
 
     def test_only_the_wake_word(self):
         self.whisper = lambda audio: "Hey Nova."
