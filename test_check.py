@@ -121,6 +121,8 @@ class CheckTest(unittest.TestCase):
             self.assertFalse(self.result)
             self.assertIn("Python libraries: piper-tts", out)
             self.assertEqual(len(check.offers), offers)
+            self.assertEqual("py -V:3.14 check.py" in out, not offers)
+            self.assertEqual("pip install" in out, bool(offers))
 
     def test_library_that_does_not_start(self):
         def broken(name):
@@ -264,7 +266,7 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(sorted(self.downloaded),
                          ["features.onnx", "features.tflite", "hey_jarvis.onnx", "hey_jarvis.tflite"])
         os.remove(os.path.join("resources", "models", "features.onnx"))     # stopped halfway
-        self.assertIn("[MISSING]", self.wake_word())
+        self.assertIn("stopped halfway", self.wake_word())
         check.offers[0][1]()
         self.assertEqual(self.downloaded, ["features.onnx"])
         self.assertIn("Wake word: Hey Nova", self.wake_word())
