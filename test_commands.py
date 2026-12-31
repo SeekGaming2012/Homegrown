@@ -359,25 +359,24 @@ class Timers(CommandTest):
 
     def test_stop_the_alarm_asks_first(self):
         """A timer just rang and is gone: "stop the alarm" must not cancel the reminder that is left."""
+        self.addCleanup(setattr, brain, "pending_action", None)
         self.model = {"Could you stop the alarm": '{"action": "cancel_alarm", "kind": "reminder", "text": "pills"}'}
         self.add(text="take the pills", left=60)
         question = "Should I cancel the reminder: take the pills? Say yes or no."
         self.assertEqual(self.say("Stop the alarm"), question)
         self.assertEqual(self.saved(), ["0"])
-        self.say("No")
         self.assertEqual(self.saved(), ["0"])
         self.assertEqual(brain.think_stream("Could you stop the alarm", None)[0], question)
         self.assertEqual(self.saved(), ["0"])
-        self.say("No")
         self.say("Stop the alarm")
-        self.say("Yes")
+        self.assertEqual(brain.confirmed(brain.pending_action, "en"), "Cancelled 1 reminder: take the pills.")
         self.assertEqual(self.saved(), [])
 
     def test_stop_the_alarm_asks_before_another_timer(self):
+        self.addCleanup(setattr, brain, "pending_action", None)
         self.add(minutes=25)
         self.assertEqual(self.say("Stop the alarm"), "Should I cancel the timer for 25 minutes? Say yes or no.")
         self.assertEqual(self.saved(), ["0"])
-        self.say("No")
         self.assertEqual(self.say("Cancel all alarms"), "Cancelled 1 timer: 25 minutes.")
 
     def test_not_saved_means_not_cancelled(self):
