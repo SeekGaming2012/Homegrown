@@ -260,7 +260,7 @@ def _load_list(path):
     """The list saved in path, or [] if there is none yet. A damaged file is kept as path.bad.
     Any other problem (e.g. no access) is an error, so the file is never overwritten by mistake."""
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8-sig") as f:       # some editors add a mark at the start (BOM)
             data = json.load(f)
         if isinstance(data, list):
             return data

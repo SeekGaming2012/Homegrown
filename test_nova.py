@@ -409,6 +409,15 @@ class SavedFiles(NovaTest):
         self.assertEqual(actions.add_note("new"), "Noted: new.")
         self.assertEqual(actions._load_notes(), ["new"])
 
+    def test_saved_lists_changed_in_another_editor(self):
+        """Some editors put an invisible mark (BOM) at the start of the file. That isn't damage."""
+        for path, saved in (("notes.json", ["milk"]), ("alarms.json", [{"id": "1", "kind": "timer", "minutes": 1, "due": 9e9}])):
+            with self.subTest(path):
+                with open(path, "w", encoding="utf-8-sig") as f:
+                    f.write(dumps(saved))
+                self.assertEqual(actions._load_list(path), saved)
+                self.assertFalse(os.path.exists(path + ".bad"))
+
     def test_damaged_choices_and_alarms(self):
         """Nova didn't even start with these."""
         import personality
