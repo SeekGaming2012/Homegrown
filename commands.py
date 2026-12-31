@@ -329,6 +329,13 @@ def names(text, thing):
     return not rest or bool(rest & {w[:4] for w in language.plain(thing).split()})
 
 
+def only_says_alarm(text):
+    """ "Stop the alarm", and nothing about which one: it may be about one that just rang."""
+    said = _plain(text)
+    return (bool(re.search(r"\balarm(a|e)?\b", said)) and not says_all(text)
+            and not re.search(rf"\b({_TIMER}|{_REMINDER})\b", said) and names(text, ""))
+
+
 def _minutes(number, unit):
     n = int(number) if number.isdigit() else _NUMBERS[number]
     return n / 60 if unit.startswith("sec") else n * 60 if unit[0] in "ho" else n
