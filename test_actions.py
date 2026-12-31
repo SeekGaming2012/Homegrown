@@ -295,6 +295,7 @@ class Alarms(ActionTest):
 
     def restart(self, minutes_closed=0):
         actions._alarms.clear()
+        actions._alarms_loaded = False
         self.now += minutes_closed * 60
         actions.load_saved_alarms()
 
@@ -310,6 +311,44 @@ class Alarms(ActionTest):
         self.assertIn("beep", self.after(0.2))
         self.assertEqual(self.after(30), [])
         self.assertEqual(self.saved(), [])
+
+    @contextlib.contextmanager
+    def locked_file(self):
+        """alarms.json is there, but another program has it open."""
+        def locked(path, *args, **kwargs):
+            if path == "alarms.json":
+                raise PermissionError(13, "Permission denied", path)
+            return open(path, *args, **kwargs)
+        with mock.patch.object(actions, "open", locked, create=True):
+            yield
+
+    def test_the_file_was_locked_while_nova_started(self):
+        self.remind("take the pills", 20)
+        with self.locked_file():
+            with self.assertRaises(OSError):
+                self.restart()
+            self.assertEqual(self.after(1), [])             # still locked: Nova keeps trying
+        self.assertEqual(self.after(1), [])
+        self.assertEqual([a["text"] for a in actions.find_alarms({})], ["take the pills"])
+        self.assertEqual(self.after(18.1), ["beep", "Reminder: take the pills"])
+        self.assertEqual(self.after(30), [])
+        self.assertEqual(self.saved(), [])
+
+    def test_a_timer_set_before_the_saved_ones_were_loaded_rings_once(self):
+        self.remind("take the pills", 20)
+        with self.locked_file(), self.assertRaises(OSError):
+            self.restart()
+        self.remind("call mom", 30)
+        self.assertEqual(self.after(1), [])
+        self.assertEqual([a["text"] for a in actions.find_alarms({})], ["take the pills", "call mom"])
+        self.assertCountEqual(self.after(29.1), ["beep", "Missed reminder: take the pills", "beep", "Reminder: call mom"])
+        self.assertEqual(self.saved(), [])
+
+    def test_saved_ones_ring_when_the_file_can_only_be_read(self):
+        self.remind("take the pills", 20)
+        with mock.patch.object(actions, "_save_list", side_effect=PermissionError), self.assertRaises(OSError):
+            self.restart()
+        self.assertEqual(self.after(20.1), ["beep", "Reminder: take the pills"])
 
     def test_the_pc_was_asleep(self):
         actions.run("set_timer", minutes=10)
