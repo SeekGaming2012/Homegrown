@@ -42,7 +42,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: wake word, refs: origin/claude/project-thread-91zzaa origin/claude/project-thread-amqfjf}
+          - {name: everything together, refs: origin/claude/project-thread-91zzaa origin/claude/project-thread-amqfjf origin/claude/project-thread-nbgtj0}
+          - {name: PR 4, refs: origin/claude/project-thread-amqfjf}
+          - {name: PR 17, refs: origin/claude/project-thread-x9sdsc}
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v7
@@ -61,7 +63,20 @@ jobs:
           git checkout -q --detach origin/main
           for ref in ${{ matrix.refs }}; do git merge --no-edit "$ref"; done
           git log --oneline --merges -10
+          for ref in ${{ matrix.refs }}; do git rev-parse --short "$ref"; done
       - run: python -m pip install -r requirements.txt
+      - name: Which sound devices this computer has
+        run: |
+          Get-Service Audiosrv, AudioEndpointBuilder | Format-Table Name, Status
+          python -c "import ctypes, sounddevice; w = ctypes.windll.winmm; print('microphones', w.waveInGetNumDevs(), 'speakers', w.waveOutGetNumDevs()); print(sounddevice.query_devices())"
+      - run: python -m unittest -v
+      - name: Interrupting Nova, ten times over
+        if: ${{ !cancelled() && hashFiles('test_interruptible.py') != '' }}
+        shell: bash
+        run: |
+          failed=0
+          for i in 1 2 3 4 5 6 7 8 9 10; do python -m unittest -v test_interruptible || failed=1; done
+          exit $failed
       - name: The real wake word model
         if: ${{ !cancelled() }}
         shell: bash

@@ -49,12 +49,3 @@ for line in open(os.path.join(folder, "list.txt"), encoding="utf-8-sig").read().
         audio = np.frombuffer(w.readframes(w.getnframes()), np.int16) / 32768
     print(*(f"{best(audio, m):.3f}" for m in models), f" {text!r}, {voice}, speed {rate}")
 
-# The clips themselves, for scoring other models without Windows
-import base64, io, tarfile  # noqa: E401, E402
-packed = io.BytesIO()
-with tarfile.open(fileobj=packed, mode="w:xz") as tar:
-    tar.add(folder, "clips")
-text = base64.b64encode(packed.getvalue()).decode()
-print("CLIPS", len(text))
-for i in range(0, len(text), 4000):
-    print("CLIP:" + text[i:i + 4000])
