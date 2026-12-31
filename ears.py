@@ -380,13 +380,15 @@ def _is_speech(audio):
 
 
 class _Recording:
-    """What the microphone hears. just_heard: the sound of the wake word, when it was just said.
+    """What the microphone hears. just_heard: the sound of the wake word, when it was just said. Empty if you
+    interrupted Nova: that sound has Nova's own voice in it.
     heard_already: a part that was recorded before, but may be the start of your command."""
 
     def __init__(self, stream, just_heard=None, heard_already=None):
         self.stream = stream
         self.audio = np.zeros(0, dtype=np.float32) if just_heard is None else just_heard
         self.woke_up = self.seconds
+        self.after_wake_word = just_heard is not None       # its end can still be in the recording
         self.count_from = self.seconds + (0 if just_heard is None else END_OF_WAKE_WORD)
         self.talking = False
         self.started = None         # when you started talking, in seconds from the start of the recording
@@ -580,14 +582,14 @@ def listen(stream=None, wait_for_speech=None, on_recorded=None, early=None):
         started, language_before = time.time(), last_language
         whisper, stopped = _InBackground(_understand, recording.command()), len(recording.audio)
         goes_on = recording.goes_on(whisper.is_alive)
-        while (goes_on or recording.woke_up) and whisper.is_alive():     # the microphone only remembers a moment
+        while (goes_on or recording.after_wake_word) and whisper.is_alive():     # the microphone only remembers a moment
             recording.hear()
         text = whisper.result()
-        if recording.woke_up:
+        if recording.after_wake_word:
             text = _without_wake_word(text)
         if goes_on:
             print("(you went on talking, so Whisper listens to all of it again)")
-        elif recording.woke_up and not _clean(text):
+        elif recording.after_wake_word and not _clean(text):
             # Nova can wake up at the "Hey" already. Then "Nova" seemed to be your command, but you wait for the beep
             print("(that was only the wake word, or nothing: still listening)")
             recording = _Recording(stream, heard_already=recording.audio[stopped:])
