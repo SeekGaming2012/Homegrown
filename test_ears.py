@@ -201,6 +201,19 @@ class DuringTheBeep(HearingTest):
                 self.assertEqual(len(self.given), 2)
                 self.assertGreaterEqual(np.count_nonzero(self.given[1] == np.float32(0.3)), 16000)
 
+    def test_interrupting_at_the_hey(self):
+        """While Nova talks it doesn't keep the sound of the wake word, but the rest of it is still no command."""
+        nothing = np.zeros(0, dtype=np.float32)
+        self.whisper = lambda audio: "Nova." if len(self.given) == 1 else "open Steam"
+        self.assertEqual(self.hear(Mic((0.9, 0.5), (1.5, 0), (1, 0.3)), nothing), "open Steam")
+        self.assertEqual(len(self.given), 2)
+        self.given.clear()
+        self.whisper = lambda audio: "Nova."
+        mic = Mic((0.9, 0.5))
+        self.assertEqual(self.hear(mic, nothing), "")          # nothing after it: it gives up, once
+        self.assertEqual(len(self.given), 1)
+        self.assertLess(mic.seconds, 9)
+
     def test_only_the_wake_word(self):
         self.whisper = lambda audio: "Hey Nova."
         mic = Mic((0.8, 0.5))
