@@ -95,6 +95,13 @@ class SmallModelTest(test_requests.RequestTest):
                 ("cancel_alarm", "Cancel the timer and the reminder", {}, {}),
                 ("list_alarms", "Do I have any reminders?", {"kind": "reminder"}, {"kind": "reminder"}),
                 ("set_reminder", "Remind me to pay the bill", {"at": "14:05"}, {}),
+                ("set_reminder", "Remind me to call Andrei", {"minutes": 30}, {}),
+                ("set_reminder", "Give me a shout in twenty five minutes", {"minutes": 150}, {"minutes": 25}),
+                ("set_reminder", "Dans une heure et demie, rappelle-moi de sortir", {"at": "15:30"}, {"minutes": 90}),
+                ("set_reminder", "Peste două ore și zece minute, sună-mă", {"minutes": 20}, {"minutes": 130}),
+                ("set_reminder", "At five remind me that it starts in two hours", {"at": "17:00"}, {"at": "17:00"}),
+                ("set_reminder", "Remind me tomorrow", {"minutes": 1440}, {"minutes": 1440}),
+                ("set_reminder", "Remind me tonight to call", {"at": "20:00"}, {"at": "20:00"}),
                 ("set_reminder", "Remind me at three", {"at": "15:00"}, {"at": "15:00"})):
             with self.subTest(you=you):
                 smallmodel.fill_in(action, data, you, "14:05")
@@ -104,3 +111,12 @@ class SmallModelTest(test_requests.RequestTest):
         with mock.patch.object(brain, "_delete", return_value="Okay.") as delete:
             self.ask("Laisse tomber le minuteur, annule-le", '{"action": "cancel_alarm", "all": true}', lang="fr")
         self.assertEqual(delete.call_args.args[1], {"action": "cancel_alarm", "kind": "timer"})
+
+    def test_length_said(self):
+        for you, minutes in (("In an hour and a half", 90), ("in two and a half hours", 150), ("in half an hour", 30),
+                             ("in forty minutes", 40), ("in 45 minutes", 45), ("peste douăzeci și cinci de minute", 25),
+                             ("peste o jumătate de oră", 30), ("într-o oră", 60), ("dans vingt-cinq minutes", 25),
+                             ("dans un quart d'heure", 15), ("in an hour and three quarters", None), ("in the morning", None),
+                             ("in 10 minutes that it ends in 2 hours", None), ("tomorrow, in two hours", None)):
+            with self.subTest(you=you):
+                self.assertEqual(brain.commands.length_said(you), minutes)

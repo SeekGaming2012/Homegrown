@@ -5,6 +5,7 @@ that you didn't ask for. So it gets examples, and wrong() spots answers that can
 """
 import re
 
+import commands
 import language
 import personality
 
@@ -54,8 +55,15 @@ def fill_in(action, data, text, now):
         reminder_ = re.search(r"\b(remind|reminder|memento|aminti|reamint|rappel)", said)
         if bool(timer) != bool(reminder_):
             data["kind"] = "timer" if timer else "reminder"
-    if action == "set_reminder" and data.get("at") == now:      # you didn't say when: then Nova asks
-        data.pop("at")
+    if action == "set_reminder":
+        minutes = commands.length_said(text)     # it made 150 minutes of "in twenty five minutes"
+        if minutes:
+            data["minutes"] = minutes
+        if minutes or data.get("at") == now or commands.no_time_said(text):      # made up: then Nova asks when
+            data.pop("at", None)
+            data.pop("date", None)
+        if commands.no_time_said(text):
+            data.pop("minutes", None)
 
 
 def wrong(action, data, text, again=False):

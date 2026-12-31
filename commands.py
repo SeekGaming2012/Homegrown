@@ -350,6 +350,40 @@ _HOUR_AND = re.compile(rf"\b({_NUMBER}) (?:de )?(hours?|or[ae]|heures?) (?:and |
 _AT_A_TIME = re.compile(rf".*(minuteur|minuterie|chronometre|chrono|timer) a ({_NUMBER}) heures?( .*)?")
 
 
+_IN_LENGTH = re.compile(rf"\b(?:in|within|peste|dans|intr) {_LENGTH}\b")
+_ANY_TIME = re.compile(rf"\d|\b(?:{_NUMBER}|{_UNIT}|{_PART_OF_DAY}|noon|midnight|half|quarter|pranz\w*|amiaza|miezul|jumatate|sfert|midi"
+                       r"|minuit|demie?|quart|later|soon|mai tarziu|curand|bientot|plus tard|week|month|saptamana|luna|semaine|mois)\b")
+
+
+_ENGLISH = [(re.compile(rf"\b{pattern}\b"), same) for pattern, same in (      # Whisper usually writes "25", but not always
+    (r"(twenty|thirty|forty|fifty)(?: (one|two|three|four|five|six|seven|eight|nine))?",
+     lambda m: str({"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50}[m[1]] + (_NUMBERS[m[2]] if m[2] else 0))),
+    (r"half (?:an |a )?hour", "30 minutes"), (r"(?:a )?quarter of an hour", "15 minutes"),
+    (rf"({_NUMBER}) and a half hours", r"\1 hours 30 minutes"), (r"(hours?) and a half", r"\1 30 minutes"),
+    (r"(hours?) and a quarter", r"\1 15 minutes"))]
+
+
+def length_said(text):
+    """The minutes in "in twenty five minutes" or "peste o oră și jumătate". None if you didn't say it, or if in doubt."""
+    said = language.plain(text)
+    for pattern, same in _ENGLISH:
+        said = pattern.sub(same, said)
+    said = _with_numbers(said)
+    found = list(_IN_LENGTH.finditer(said))
+    if len(found) != 1 or _TIME.search(said) or _DAYS.search(said):
+        return None
+    if re.match(r" (?:and|si|et|jumate|\d)", said[found[0].end():]):       # "... and three quarters"
+        return None
+    n1, u1, n2, u2 = found[0].group("n1", "u1", "n2", "u2")
+    return _minutes(n1, u1) + (_minutes(n2, u2) if n2 else 0)
+
+
+def no_time_said(text):
+    """Did you say nothing at all about when?"""
+    said = _with_numbers(language.plain(text))
+    return not (_ANY_TIME.search(said) or _DAYS.search(said) or _NOT_THAT_DAY.search(said))
+
+
 def _in_minutes(said):
     """"The timer of 1 hour 30 minutes" -> "the timer of 90 minutes"."""
     return _HOUR_AND.sub(lambda m: f"{_minutes(m[1], m[2]) + int(m[3])} minutes", said)
