@@ -398,7 +398,7 @@ def handle_command(stream, just_heard=None):
         _listening_sound(80)         # short beep = you can say another command now
 
 
-def _command_failed():
+def _command_failed(error):
     """A command crashed: log the full error, say so, and go back to waiting."""
     traceback.print_exc()
     if brain.history[-1]["role"] == "user":   # never answered: don't let the model act on it later
@@ -406,7 +406,9 @@ def _command_failed():
     try:
         mouth.STOP.clear()
         tray.set_state("talking")
-        speak(brain.translate("Sorry, something went wrong.", ears.last_language), ears.last_language)
+        problem = ("Ollama isn't running. Open it from the Start menu, then ask me again." if gaming.ollama_is_off(error)
+                   else "Sorry, something went wrong.")
+        speak(brain.translate(problem, ears.last_language), ears.last_language)
     except Exception:                         # e.g. the voice itself is what's broken
         traceback.print_exc()
     timing.forget()
@@ -471,8 +473,8 @@ def run_forever():
                                     handle_command(stream, None if by_hotkey or waited else np.concatenate(just_heard))
                                 except sd.PortAudioError:
                                     raise            # mic problem: reconnect below
-                                except Exception:
-                                    _command_failed()
+                                except Exception as e:
+                                    _command_failed(e)
                             detector.reset()
                             just_heard.clear()
                             hits, best = 0, 0.0

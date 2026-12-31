@@ -299,7 +299,7 @@ For every answer there is a line in `homegrown.log`, from your last word to Nova
 
 ## Instant commands
 
-Clear, simple commands run without the AI model, so they are fast and also work when Ollama is off: pause, play, next, previous, volume, mute, the time, "open <app>", gaming mode, coding mode, setting a timer, and listing or cancelling timers and reminders. They work in English, Romanian and French, also as a question ("Poți să oprești muzica?", "Tu peux arrêter la musique ?").
+Clear, simple commands run without the AI model, so they are fast and also work when Ollama is off (for anything else, Nova then tells you to open Ollama): pause, play, next, previous, volume, mute, the time, "open <app>", gaming mode, coding mode, setting a timer, and listing or cancelling timers and reminders. They work in English, Romanian and French, also as a question ("Poți să oprești muzica?", "Tu peux arrêter la musique ?").
 
 The whole sentence has to be the command (a "please" is fine). "Pause the music" is instant, but "pause the music in ten minutes" goes to the AI model. "Open <app>" is instant when you say the app's exact Start menu name, one of the short names in `actions.py`, or a game from `GAMES`.
 

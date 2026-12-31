@@ -50,6 +50,12 @@ def _ollama(path, timeout=120, **body):
     return r.json()
 
 
+def ollama_is_off(error):
+    """Did this go wrong because Ollama isn't running? Not if another program or website couldn't be reached."""
+    url = getattr(getattr(error, "request", None), "url", None) or ""
+    return isinstance(error, requests.ConnectionError) and url.startswith(config.OLLAMA_URL.replace("/api/chat", "/"))
+
+
 def ask(prompt, timeout=120, **extra):
     """One question that isn't part of the conversation. Returns the whole answer, without emojis.
     Raises brain.Interrupted if you interrupt Nova."""

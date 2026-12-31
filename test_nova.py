@@ -9,6 +9,7 @@ import importlib.util
 import io
 import os
 import re
+import socket
 import sys
 import tempfile
 import threading
@@ -255,6 +256,27 @@ class Bug2OneErrorStopsNova(NovaTest):
         self.check_next_command_works("Hello", error="ollama is off")
         self.assertIn("Sorry, something went wrong.", self.said)
         self.assertNotIn("Hello", str(brain.history))    # or the model could still act on it later
+
+    def test_says_that_ollama_is_not_running(self):
+        """With the real error of a port where nothing listens."""
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            url = f"http://127.0.0.1:{s.getsockname()[1]}/api/chat"
+        with self.assertRaises(requests.ConnectionError) as off:
+            requests.request("post", url, json={}, timeout=5, proxies=brain.offline.DIRECT)
+        self.model["Hello"] = off.exception
+        for lang, said in (("en", "Ollama isn't running. Open it"), ("ro", "Ollama nu este pornit."),
+                           ("fr", "Ollama n'est pas lancé.")):
+            with self.subTest(lang=lang), mock.patch.object(brain.config, "OLLAMA_URL", url):
+                self.said.clear()
+                wake.ears.last_language = lang
+                self.nova_hears("Hello")
+                self.assertEqual(len(self.said), 1)
+                self.assertTrue(self.said[0].startswith(said), self.said)
+        self.said.clear()                            # the same error, but from another address
+        wake.ears.last_language = "en"
+        self.nova_hears("Hello")
+        self.assertEqual(self.said, ["Sorry, something went wrong."])
 
     def test_tray_is_waiting_right_after_an_error(self):
         self.model["Hello"] = requests.ConnectionError("ollama is off")
