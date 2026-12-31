@@ -114,7 +114,7 @@ _APP_NICKNAMES = {"vs code": "visual studio code", "vscode": "visual studio code
                   "setari": "settings", "setarile": "settings", "parametres": "settings", "reglages": "settings",
                   "fisiere": "file explorer", "fisierele": "file explorer", "fichiers": "file explorer",
                   "explorateur": "file explorer", "explorateur de fichiers": "file explorer",
-                  "calculatrice": "calculator"}
+                  "calculatrice": "calculator", "bloc notes": "notepad"}
 
 
 def _find_app(wanted, guess=True):

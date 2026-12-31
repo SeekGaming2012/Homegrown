@@ -135,6 +135,14 @@ class Matching(CommandTest):
                    "Ouvre Discord et mets de la musique", "N'annule pas le minuteur",
                    "Combien de temps reste-t-il dans le match ?")
 
+    def test_notepad_in_french(self):
+        with mock.patch.dict(actions._installed_apps, {"notepad": ("Notepad", "n")}, clear=True):
+            self.check("open_app", "Ouvre le bloc-notes")
+            self.assertEqual(actions._find_app("Bloc-notes"), ("Notepad", "n"))
+            self.assertEqual(actions.apps_named("Il me faudrait le bloc-notes, tu peux l'ouvrir ?"), ["Notepad"])
+        with mock.patch.dict(actions._installed_apps, {"bloc-notes": ("Bloc-notes", "b")}, clear=True):      # a French Windows
+            self.assertEqual(actions._find_app("Bloc-notes"), ("Bloc-notes", "b"))
+
     def test_two_apps_with_almost_the_same_name(self):
         self.check(None, "Open Notepad")          # Notepad or Notepad++? The model decides
 
