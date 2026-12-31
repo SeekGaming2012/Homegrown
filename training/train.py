@@ -1,12 +1,13 @@
-"""Train a new "Hey Nova" model on your own voice plus 900 computer voices.
+"""Teach the "Hey Nova" model that Nova uses now to recognise your voice.
 
     pip install torch onnx
     python training/train.py
 
-Needs the recordings from "python training/record.py train" (and also uses those of wake_tune.py). Everything runs on your PC (no graphics
-card needed). The first run downloads about 1.3 GB. The new model is saved as
-training/data/hey_nova_new.onnx, so nothing changes in Nova until you copy it to wakewords/.
-Compare it with the current one: python training/measure.py
+Needs the recordings from "python training/record.py train", and also uses those of wake_tune.py.
+It starts from wakewords/hey_nova.onnx, which already knows many computer voices, and adds yours.
+Everything runs on your PC, no graphics card needed. The first run downloads about 1.3 GB. The new
+model is saved as training/data/hey_nova_new.onnx, so nothing changes in Nova until you copy it to
+wakewords/. Compare it with the current one: python training/measure.py
 """
 import argparse
 import ast
@@ -17,7 +18,7 @@ import numpy as np
 import requests
 
 from audio import DATA, RATE, find_speech, load, recordings, tune_recordings
-from measure import CHECK, NEW, wake_ups
+from measure import CHECK, CURRENT, NEW, wake_ups
 
 VOICES = "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/libritts_r/medium/"
 VOICE = "en_US-libritts_r-medium.onnx"          # one file with 904 different speakers
@@ -25,8 +26,10 @@ FEATURES = "https://huggingface.co/datasets/davidscripka/openwakeword_features/r
 # 2000 hours of other people's speech, music and noise, as ready-made features. We only take a part.
 OTHERS = "openwakeword_features_ACAV100M_2000_hrs_16bit.npy"
 OTHERS_ROWS = 330_000                            # of 2 seconds each: about 180 hours, 1 GB
-OTHERS_AT_ONCE = 2048                            # pieces of it in every training step
-PENALTY = 300                                    # how much worse an accident is than a miss, at the end
+HARDEST = 40_000                                 # pieces of it that sound the most like Hey Nova
+LR = 3e-4
+ACCIDENT = 20                                    # how much worse waking up by accident is than missing you
+KEEP = 1.0                                       # how much the model must stay as it was for everything else
 
 CLIP = 2 * RATE                                  # the model looks at the last 2 seconds
 WAKE = ["Hey Nova.", "Hey Nova!", "Hey, Nova.", "Hey Nova?", "hey nova"]
@@ -34,7 +37,9 @@ NOT_WAKE = ["Hey Nora.", "Hey Noah.", "Hey Nola.", "Hey, no.", "Hey, now.", "Hey
             "Hey Google.", "Hey Jarvis.", "Hello Nova.", "Okay Nova.", "Supernova.", "Casanova.", "Bossa nova.",
             "They know her.", "Hey, no worries.", "Hey, know what?", "A new sofa.", "Hey Rover.", "Hey Nina.",
             "Hey mama.", "Hey, no way.", "Nova is my assistant.", "Hey, move over.", "Stay over.", "Say no more.",
-            "I moved to Nova Scotia.", "Hey November.", "Hey, not now.", "Heino.", "He never does that."]
+            "I moved to Nova Scotia.", "Hey November.", "Hey, not now.", "Heino.", "He never does that.",
+            "Hey Ava.", "Hey Rosa.", "Hey Norma.", "Hey Nolan.", "Hey Oliver.", "Hey Laura.", "Hey, never mind.",
+            "Hey, over here.", "Say Nora.", "Play Nova.", "Oh no.", "Innovation.", "Game over.", "Hangover.", "Novel."]
 TALK = ["Can you pass me the salt, please? I think it is on the other table.",
         "The weather was terrible yesterday, so we stayed home and watched a film.",
         "I will call you back in ten minutes, I am in the middle of a game.",
@@ -183,62 +188,93 @@ def features(examples):
     return maker.embed_clips(np.stack(examples), batch_size=256, ncpu=os.cpu_count()).astype(np.float32)
 
 
-def fit(yes, no, other, yes_check, other_check, steps, seed, penalty=PENALTY):
-    """Train the same small network as the current model. Returns the best version of it.
-
-    Accidents get a heavier penalty as the training goes on. The version that is kept catches the most
-    of yes_check, among those that rarely wake up on other_check."""
+def start_from(path):
+    """The model in an .onnx file, ready to be trained further."""
+    import onnx
     import torch
     from torch import nn
+    layers = [nn.Flatten()]
+    numbers = [torch.from_numpy(onnx.numpy_helper.to_array(i).copy()) for i in onnx.load(path).graph.initializer]
+    for weight, bias in zip(numbers[::2], numbers[1::2]):
+        if weight.dim() == 2:
+            layer = nn.Linear(weight.shape[1], weight.shape[0])
+        else:
+            layer = nn.LayerNorm(len(weight))
+        with torch.no_grad():
+            layer.weight.copy_(weight)
+            layer.bias.copy_(bias)
+        layers += [layer] if weight.dim() == 2 else [layer, nn.ReLU()]
+    return nn.Sequential(*layers)
+
+
+def fit(model, mine, yes, no, other, mine_check, other_check, steps, seed):
+    """Train the model further on your voice (mine). Returns the best version of it.
+
+    It must not forget what it knows: other voices (yes) may not score lower than they do now, and other
+    sounds (no, other) not higher. Then it goes back towards the model from the start, as far as that is
+    good for the balance between hearing you and waking up by accident."""
+    import copy
+    import torch
+    from torch.nn import functional
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    model = nn.Sequential(nn.Flatten(), nn.Linear(16 * 96, 128), nn.LayerNorm(128), nn.ReLU(), nn.Linear(128, 1))
-    optimizer = torch.optim.Adam(model.parameters(), lr=1e-3, weight_decay=1e-5)
-    schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, 1e-3, total_steps=steps)
-    yes, no, yes_check = (torch.from_numpy(a) for a in (yes, no, yes_check))
+    start = copy.deepcopy(model)
+    mine, yes, no, mine_check = (torch.from_numpy(a) for a in (mine, yes, no, mine_check))
+    no, no_check = no[len(no) // 10:], no[:len(no) // 10]
     # Nova listens every 80 ms, so look at every position in the stream, not only once per 2 seconds
     other = np.lib.stride_tricks.sliding_window_view(other.reshape(-1, 96), 16, axis=0)
     listen = np.lib.stride_tricks.sliding_window_view(other_check.reshape(-1, 96), 16, axis=0)
     hours = len(listen) * 0.08 / 3600
 
-    def accidents_per_hour():
-        p = np.concatenate([torch.sigmoid(model(windows(listen, slice(i, i + 8192)))).numpy().ravel()
-                            for i in range(0, len(listen), 8192)])
-        return wake_ups(p, 0.3) / hours
-
     def windows(source, which):
         return torch.from_numpy(source[which].transpose(0, 2, 1).astype(np.float32))
 
-    best, best_score = None, None
+    def scores(source, step=1):
+        with torch.no_grad():
+            parts = [model(windows(source, slice(i, i + 8192 * step, step)))
+                     for i in range(0, len(source), 8192 * step)]
+            return torch.sigmoid(torch.cat(parts)).numpy().ravel()
+
+    def check(name):
+        """How good the model is: 1 more accident per hour is as bad as missing you 10% more often."""
+        with torch.no_grad():
+            caught, similar = ((torch.sigmoid(model(x)) > 0.3).float().mean().item() for x in (mine_check, no_check))
+        accidents = wake_ups(scores(listen), 0.3) / hours
+        print(f"  {name}: catches {caught:.1%} of you, wakes up for {similar:.1%} of the other sounds and "
+              f"{accidents:.2f} times per hour", flush=True)
+        return caught - similar - 0.1 * accidents
+
+    best, best_score = start.state_dict(), check("now")
+    hard = np.sort(np.argsort(scores(other, 3))[-HARDEST:]) * 3
+    optimizer = torch.optim.AdamW(model.parameters(), lr=LR, weight_decay=1e-3)
+    schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, LR, total_steps=steps)
     for step in range(steps):
-        rows = np.sort(rng.integers(len(other), size=OTHERS_AT_ONCE))
-        x = torch.cat([yes[torch.randint(len(yes), (256,))], no[torch.randint(len(no), (256,))],
-                       windows(other, rows)])
+        x = torch.cat([mine[torch.randint(len(mine), (256,))], yes[torch.randint(len(yes), (256,))],
+                       no[torch.randint(len(no), (512,))], windows(other, rng.integers(len(other), size=1024)),
+                       windows(other, hard[rng.integers(len(hard), size=512)])])
         y = torch.zeros(len(x))
-        y[:256] = 1
+        y[:512] = 1
+        with torch.no_grad():
+            before = start(x).squeeze(1)
         out = model(x).squeeze(1)
-        loss = nn.functional.binary_cross_entropy_with_logits(out, y, reduction="none")
-        with torch.no_grad():                     # only learn from what is not perfect yet
-            p = torch.sigmoid(out)
-            weight = torch.where(y == 1, (p < 0.999).float(), (p > 0.001).float() * (1 + penalty * step / steps))
-        loss = (loss * weight).sum() / weight.sum().clamp(min=1)
+        wrong = functional.binary_cross_entropy_with_logits(out, y, reduction="none")
+        worse = functional.relu(torch.where(y == 1, before - out, out - before))
+        loss = wrong[:512].mean() + ACCIDENT * wrong[512:].mean() + KEEP * worse[256:].mean()
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
         schedule.step()
-        if step >= steps // 2 and step % 500 == 499 or step == steps - 1:
-            model.eval()
-            with torch.no_grad():
-                caught = (torch.sigmoid(model(yes_check)) > 0.3).float().mean().item()
-                accidents = accidents_per_hour()
-            model.train()
-            score = caught - 0.1 * max(0.0, accidents - 0.5)      # 1 more accident per hour = 10% fewer caught
-            if best_score is None or score >= best_score:
-                best_score = score
-                best = {k: v.clone() for k, v in model.state_dict().items()}
-            print(f"  step {step + 1}: catches {caught:.1%}, {accidents:.2f} accidents per hour", flush=True)
+        if step % 500 == 499:
+            print(f"  step {step + 1} of {steps}", flush=True)
+    old, new = start.state_dict(), copy.deepcopy(model.state_dict())
+    for part in (0.2, 0.4, 0.6, 0.8, 1.0):
+        mixed = {k: old[k] + part * (new[k] - old[k]) for k in old}
+        model.load_state_dict(mixed)
+        score = check(f"{part:.0%} new")
+        if score > best_score:
+            best, best_score = mixed, score
     model.load_state_dict(best)
-    return model.eval()
+    return model
 
 
 def export(model, path):
@@ -254,8 +290,8 @@ def main(args):
     rng = np.random.default_rng(args.seed)
     mine = [load(p) for p in recordings("train", "hey") + tune_recordings("wake_word")]
     mine = [trimmed(a) for a in mine if find_speech(a) is not None]
-    if not mine and not args.without_my_voice:
-        sys.exit("No recordings yet. Make them first: python training/record.py train")
+    if len(mine) < 5:
+        sys.exit("Not enough recordings yet. Make them first: python training/record.py train")
     talk = long_enough(recordings("train", "talk"))
     room = long_enough(recordings("train", "room") + tune_recordings("other"))
 
@@ -272,33 +308,28 @@ def main(args):
     chatter = speak_all("talk", TALK, 200, rng)
     pool = [a for a in room + chatter if len(a) >= CLIP]
 
-    # Every fifth clip is kept apart, to choose the best version of the model
-    def split(clips):
-        return [c for i, c in enumerate(clips) if i % 5], clips[::5]
-
-    (mine_train, mine_check), (wake_train, wake_check) = split(mine), split(wake)
-    yes = [vary(c, rng, pool) for c in wake_train for _ in range(2)]
-    if mine_train:                               # your voice counts as much as all computer voices together
-        yes += [vary(mine_train[i % len(mine_train)], rng, pool) for i in range(len(yes))]
-    yes_check = [vary(c, rng, pool) for c in (mine_check * 10 if mine else wake_check)]
+    # Every fifth recording is kept apart, to choose the best version of the model
+    mine_check = [vary(c, rng, pool) for c in mine[::5] for _ in range(20)]
+    mine = [c for i, c in enumerate(mine) if i % 5]
+    mine = [vary(mine[i % len(mine)], rng, pool) for i in range(args.voices * 2)]
+    yes = [vary(c, rng, pool) for c in wake]
     no = [vary(c, rng, pool) for c in not_wake for _ in range(2)]
     for source in talk + room:
         starts = rng.integers(len(source) - CLIP, size=len(source) // (RATE // 2))
         no += [vary(source[s:s + CLIP], rng, pool, whole=True) for s in starts]
-    print(f"  {len(yes)} times Hey Nova, {len(no)} times something else")
-    yes, no, yes_check = features(yes), features(no), features(yes_check)
+    print(f"  {len(mine) + len(yes)} times Hey Nova, {len(no)} times something else")
 
     print("Training")
     last = len(other) // 10                      # the last part is only for checking
-    model = fit(yes, no, other[:-last], yes_check, other[-last:], args.steps, args.seed)
+    model = fit(start_from(CURRENT), features(mine), features(yes), features(no), other[:-last],
+                features(mine_check), other[-last:], args.steps, args.seed)
     export(model, NEW)
     print(f"\nSaved {os.path.relpath(NEW)}\nNow compare it: python training/measure.py")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--without-my-voice", action="store_true", help="only use the computer voices")
-    parser.add_argument("--voices", type=int, default=4000, help="how many computer voice clips of each kind")
-    parser.add_argument("--steps", type=int, default=14000)
+    parser.add_argument("--voices", type=int, default=3000, help="how many computer voice clips of each kind")
+    parser.add_argument("--steps", type=int, default=2500)
     parser.add_argument("--seed", type=int, default=0)
     main(parser.parse_args())

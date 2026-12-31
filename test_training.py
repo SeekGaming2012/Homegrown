@@ -1,4 +1,4 @@
-"""Tests for the wake word training scripts. No microphone, downloads or torch needed."""
+"""Tests for the wake word training scripts. No microphone or downloads needed."""
 import contextlib
 import io
 import os
@@ -79,6 +79,20 @@ class TrainingTest(unittest.TestCase):
             voice.synthesize.reset_mock()
             self.assertEqual(len(train.speak_all("wake", ["hey nova"], 3, rng)), 3)       # from the file
             voice.synthesize.assert_not_called()
+
+    def test_training_starts_from_the_model_nova_uses(self):
+        try:
+            import onnx  # noqa: F401
+            import onnxruntime
+            import torch
+        except ImportError:
+            self.skipTest("needs torch, onnx and onnxruntime")
+        x = np.random.default_rng(0).normal(size=(8, 16, 96)).astype(np.float32)
+        session = onnxruntime.InferenceSession(train.CURRENT, providers=["CPUExecutionProvider"])
+        expected = session.run(None, {session.get_inputs()[0].name: x})[0]
+        with torch.no_grad():
+            found = torch.sigmoid(train.start_from(train.CURRENT)(torch.from_numpy(x))).numpy()
+        np.testing.assert_allclose(found, expected, atol=1e-4)
 
     def test_varied_clips_keep_the_end_of_the_wake_word(self):
         rng = np.random.default_rng(1)
