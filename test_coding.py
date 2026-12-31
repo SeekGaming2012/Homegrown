@@ -609,7 +609,10 @@ class Tray(CodingTest):
         before = set(threading.enumerate())
         toggle(None, None)
         for t in set(threading.enumerate()) - before:
-            t.join(10)
+            # That click may be starting coding mode's own thread right now: too early to join it.
+            # Once the click is done it has started, and wait() joins it.
+            if getattr(t, "_target", None) is not coding._start:
+                t.join(10)
         self.wait()
 
     def ticks(self):
