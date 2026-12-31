@@ -573,16 +573,16 @@ def listen(stream=None, wait_for_speech=None, on_recorded=None, early=None):
         started, language_before = time.time(), last_language
         whisper, stopped = _InBackground(_understand, recording.command()), len(recording.audio)
         goes_on = recording.goes_on(whisper.is_alive)
-        while (goes_on or recording.one_breath) and whisper.is_alive():     # the microphone only remembers a moment
+        while (goes_on or recording.woke_up) and whisper.is_alive():     # the microphone only remembers a moment
             recording.hear()
         text = whisper.result()
-        if recording.one_breath:
+        if recording.woke_up:
             text = _without_wake_word(text)
         if goes_on:
             print("(you went on talking, so Whisper listens to all of it again)")
-        elif recording.one_breath and not _clean(text):
+        elif recording.woke_up and not _clean(text):
             # Nova can wake up at the "Hey" already. Then "Nova" seemed to be your command, but you wait for the beep
-            print("(that was only the wake word: still listening)")
+            print("(that was only the wake word, or nothing: still listening)")
             recording = _Recording(stream, heard_already=recording.audio[stopped:])
         else:
             break
