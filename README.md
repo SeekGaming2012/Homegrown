@@ -326,7 +326,7 @@ To add another language: add it to `LANGUAGES` in `language.py`, download a Pipe
 
 ## Your own wake word
 
-Homegrown comes with "Hey Nova" (`wakewords/hey_nova.onnx`), trained on about 1,400 computer voices in many accents. In a test with 75 other computer voices it caught 91% of the wake words in a quiet room and 75% in echoing, noisy rooms. It woke up by accident 8 times in 5 hours of other people's speech, music and noise. No real person has tested it yet, and a real voice is harder. That is why "Hey Jarvis", which is built in, also works as a backup by default (`EXTRA_WAKE_WORDS`).
+Homegrown comes with "Hey Nova" (`wakewords/hey_nova.onnx`), trained on about 1,400 computer voices in many accents. In a test with 75 other computer voices it caught 89% of the wake words in a quiet room and 75% in echoing, noisy rooms. It woke up by accident 8 times in 5 hours of other people's speech, music and noise. No real person has tested it yet, and a real voice is harder. That is why "Hey Jarvis", which is built in, also works as a backup by default (`EXTRA_WAKE_WORDS`).
 
 The computer voices are the openly licensed [Piper voices](https://huggingface.co/rhasspy/piper-voices) (LibriTTS-R, MLS and others, CC BY 4.0, CC0, Apache 2.0 or public domain). The other sounds are from the [AMI meetings](https://huggingface.co/datasets/edinburghcstr/ami) (CC BY 4.0), [MUSAN](https://www.openslr.org/17/), the MIT room recordings and the openWakeWord features.
 
