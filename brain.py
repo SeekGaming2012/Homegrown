@@ -25,6 +25,7 @@ import offline
 import personality
 import phrases
 import screen
+import smallmodel
 
 SYSTEM_PROMPT = f"""You are {config.ASSISTANT_NAME}, a friendly voice assistant on the user's PC.
 Besides doing actions, you can chat, answer questions, explain things and tell stories or jokes.
@@ -202,7 +203,7 @@ def _old_code_removed(messages):
 
 def _messages(coming=0):
     """The instructions and the conversation, for the model. warm_up() needs exactly the same as your question."""
-    system = history[0]["content"] + (coding.CODE_PROMPT if gaming.coding else "") + _calendar()
+    system = history[0]["content"] + (coding.CODE_PROMPT if gaming.coding else smallmodel.HELP if gaming.on else "") + _calendar()
     return [{"role": "system", "content": system}] + _old_code_removed(history[_oldest(coming):])
 
 
@@ -432,6 +433,8 @@ def _handle(raw):
         clear = (wish == "yes" or _asked_which_before == action) and not (action == "delete_notes" and all_first)
         return _delete(action, data, _lang, None if was_instant else
                        lambda thing: not (clear and commands.names(said, thing)))
+    if action == "change_personality" and not data.get("query"):     # the small model often leaves out which one
+        data["query"] = personality.asked_for(history[-2]["content"].partition("] ")[2])
     if action == "set_reminder":
         _right_day(data, history[-2]["content"].partition("] ")[2])
     if action != "none":
@@ -524,13 +527,16 @@ _SENTENCE_END = re.compile(rf"[.!?](?:{emojis.EMOJIS})?\s")
 class _OnlySaidIt(Exception):
     """The model says that it does something, but it didn't choose an action."""
 
-    def __init__(self, sentence, spoken, style=None):
+    def __init__(self, sentence, spoken, style=None, wrong=None):
         super().__init__(sentence)
+        self.wrong = wrong                       # why the action that it chose can't be right (see smallmodel.py)
         self.style = style                       # the personality that you asked for
         self.spoken = spoken                     # what was already said before that
 
     def correction(self):
         already = f' You already said "{" ".join(self.spoken)}", so don\'t repeat that.' if self.spoken else ""
+        if self.wrong:
+            return f'You were about to answer {self}, but {self.wrong}, with "none" and a "reply".'
         if honest.cant_open(str(self)):
             return (f'You were about to answer "{self}", but open_app opens every program on this PC.{already} If the user '
                     'wants a program opened now, answer {"action": "open_app", "app": "<its name>"}. If not, use "none".')
@@ -595,6 +601,7 @@ def _answer(user_text, say, lang, only_said=None):
     apps = f"Installed on this PC: {', '.join(apps)}. Use open_app if the user wants it opened now." if apps else None
     style = None if gaming.coding else personality.asked_for(user_text)
     extra = "\n\n".join(filter(None, [_saved(), apps, gamehelp.notes_for(user_text),
+                                      smallmodel.reminder(lang) if gaming.on else None,
                                       only_said and only_said.correction()]))
     start = None                 # where the text of the "reply" starts in the answer
     text, said = "", 0           # that text so far, and how much of it was said
@@ -660,8 +667,18 @@ def _answer(user_text, say, lang, only_said=None):
         history.append({"role": "assistant",
                         "content": json.dumps({"action": "none", "reply": answer}, ensure_ascii=False)})
         return answer, bool(spoken)
+    if gaming.on and only_said is None and (why := _wrong_action(raw, user_text)):
+        raise _OnlySaidIt(raw.strip(), spoken, wrong=why)
     history.append({"role": "assistant", "content": raw})
     return _act(raw, lang), False
+
+
+def _wrong_action(raw, said):
+    try:
+        data = json.loads(raw)
+        return smallmodel.wrong(data.get("action"), data, said)
+    except (ValueError, AttributeError):         # no JSON, or not an object
+        return None
 
 if __name__ == "__main__":
     print(f"Type to {config.ASSISTANT_NAME} (Ctrl+C to quit)")
