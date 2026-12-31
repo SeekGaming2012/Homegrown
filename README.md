@@ -305,7 +305,7 @@ The whole sentence has to be the command (a "please" is fine). "Pause the music"
 
 The log shows how long each command took, counted from when you stopped talking: `(end of speech to action: 1.2s, instant)`. That includes the 0.7 seconds of silence Nova waits for to know that you're done. See also "How fast is Nova?".
 
-"Pause" and "play" press the same media key, just like "mute" and "unmute". So "pause" when nothing is playing can start the music.
+"Pause" and "stop the music" only pause what is playing, and never start the music. "Play" presses the play/pause key, so it pauses if something is already playing. "Mute" and "unmute" also share one key.
 
 If several timers or reminders match, Nova lists them and cancels nothing. If it isn't clear that you want to cancel one, it asks first, like with notes. "Cancel all timers" doesn't ask "are you sure?" and leaves your reminders alone.
 

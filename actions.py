@@ -202,14 +202,18 @@ def play_youtube(query=None):
     return f"Here are the YouTube results for {query}."
 
 
-# Asks Windows' media controls for Spotify and tells it to play. Prints True if that worked.
-_PLAY_SPOTIFY = r"""
+# Lets PowerShell use Windows' media controls: $M is their class, and Await waits for an answer
+_MEDIA_CONTROLS = r"""
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | ? { $_.Name -eq 'AsTask' -and
     $_.GetParameters().Count -eq 1 -and
     $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
 function Await($op, $type) { $asTask.MakeGenericMethod($type).Invoke($null, @($op)).Result }
 $M = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime]
+"""
+
+# Asks Windows' media controls for Spotify and tells it to play. Prints True if that worked.
+_PLAY_SPOTIFY = _MEDIA_CONTROLS + r"""
 $spotify = (Await ($M::RequestAsync()) $M).GetSessions() | ? { $_.SourceAppUserModelId -match 'spotify' } | select -First 1
 if ($spotify) { Await ($spotify.TryPlayAsync()) ([bool]) }
 """
@@ -223,6 +227,29 @@ def _play_spotify():
         return "True" in out
     except (OSError, subprocess.TimeoutExpired):
         return False
+
+
+# Pauses everything that is playing. Prints "paused", or "idle" if players are open but none is playing.
+_PAUSE_ALL = _MEDIA_CONTROLS + r"""
+$all = @((Await ($M::RequestAsync()) $M).GetSessions())
+$playing = @($all | ? { $_.GetPlaybackInfo().PlaybackStatus -eq 'Playing' })
+$paused = @($playing | ? { Await ($_.TryPauseAsync()) ([bool]) })
+if ($paused) { 'paused' } elseif ($all -and -not $playing) { 'idle' }
+"""
+
+
+def pause_music():
+    """Pause what is playing. Unlike the play/pause key, this never starts the music."""
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", _PAUSE_ALL],
+                             capture_output=True, text=True, timeout=10, creationflags=0x08000000).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        out = ""
+    if "idle" in out:
+        return "Nothing is playing."
+    if "paused" not in out:
+        _media_key(0xB2)   # the player isn't in Windows' media controls: the stop key can't start it either
+    return "Done."
 
 
 def resume_spotify():

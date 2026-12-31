@@ -401,6 +401,8 @@ def _handle(raw):
         action = "change_voice"
     if gaming.on and not was_instant and smallmodel.is_reminder(action, history[-2]["content"].partition("] ")[2]):
         action = "set_reminder"
+    if action == "play_pause" and commands.wants_pause(history[-2]["content"].partition("] ")[2]):
+        return actions.pause_music()         # the play/pause key would start the music if nothing is playing
     if action in actions.NEEDS_CONFIRM:
         pending_action = action
         game = action.replace("close_game_", "").replace("_", " ")

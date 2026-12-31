@@ -105,6 +105,8 @@ PHRASES = [
                                  "fr": "Je n'ai pas pu regarder l'écran."}),
     (r"Done\.",                 {"ro": "Gata.",
                                  "fr": "C'est fait."}),
+    (r"Nothing is playing\.",   {"ro": "Nu se aude nimic acum.",
+                                 "fr": "Rien n'est en cours de lecture."}),
     (r"Skipping\.",             {"ro": "Trec la următoarea.",
                                  "fr": "Je passe à la suivante."}),
     (r"Going back\.",           {"ro": "Mă întorc la cea de dinainte.",
