@@ -4,6 +4,7 @@ Run:  python -m unittest -v test_requests
 Uses the same fakes as test_nova.py. The real model isn't used: these are answers that it really gave, or could give.
 """
 import datetime
+import json
 import os
 from unittest import mock
 
@@ -255,6 +256,7 @@ class NoEmptyPromises(RequestTest):
             with self.subTest(promise=promise):
                 self.assertEqual(self.ask(self.none(promise), opens), ["Opening Discord."])
                 self.assertIn(promise, self.sent[1])
+                self.assertEqual("opens every program" in self.sent[1], "can't" in promise)
                 self.assertNotIn(promise, str(brain.history))
         self.assertEqual(self.ask(self.none("Of course. I'll open Discord."), opens), ["Of course.", "Opening Discord."])
         self.assertIn('already said "Of course."', self.sent[1])
@@ -318,14 +320,21 @@ class ChangeOfStyle(RequestTest):
                 "Butler": ("Be a butler for me", "Fii majordomul meu", "Parle comme un majordome"),
                 "Football commentator": ("Talk to me like a football commentator", "Poți să vorbești ca un comentator de fotbal?"),
                 "Short and direct": ("Keep your answers really short from now on", "Réponds plus court à partir de maintenant",
-                                     "Dă-mi răspunsuri mai scurte, te rog"),
+                                     "Dă-mi răspunsuri mai scurte, te rog", "Vorbești prea mult, răspunde scurt", "Be brief"),
                 "Normal": ("Stop talking like that, just be yourself again", "Revino la felul tău normal de a vorbi",
                            "That's enough of the pirate stuff, talk normally", "Redeviens normal, s'il te plaît",
-                           "Don't talk like a pirate", "Gata cu piratul, vorbește ca înainte"),
+                           "Okay, stop with the butler thing and be yourself again", "Don't talk like a pirate", "Gata cu piratul, vorbește ca înainte"),
                 None: ("Tell me a short story about a pirate", "Vorbește mai tare", "Is it normal that my cat talks to birds?",
                        "Colegul meu vorbește ca un pirat", "Mon frère parle comme un commentateur de foot", "Stop the timer",
                        "What does a butler do?", "Be brief: what is a black hole?", "Give me a short summary of the book",
-                       "Spune-mi o glumă scurtă cu un majordom", "Is it okay to be short with my boss?", "")}.items():
+                       "Spune-mi o glumă scurtă cu un majordom", "Is it okay to be short with my boss?", "",
+                       # something else to answer: a new style would swallow it
+                       "Why is the sky blue? Give me a short answer", "Tell me about Rome, please answer briefly",
+                       "Care e capitala Franței? Răspunde scurt", "Can you answer a short question?",
+                       "Talk like a pirate and tell me a joke", "Talk like a pirate, what is the capital of France?",
+                       "Give me short answers to these questions", "Can you talk about pirates?", "Parle-moi d'un pirate",
+                       "I want you to answer normal questions", "Don't talk to my butler", "Stop talking about pirates",
+                       "Don't talk so normally", "Why are your answers so short?", "Can you act as a translator?")}.items():
             for text in texts:
                 with self.subTest(text=text):
                     self.assertEqual(personality.asked_for(text), style)
@@ -340,6 +349,7 @@ class ChangeOfStyle(RequestTest):
     def test_changes_it_if_the_model_only_plays_along(self):
         arr = '{"action": "none", "reply": "Arr, matey! I am ready."}'
         self.assertEqual(self.answer("I want you to speak like a pirate please", arr), (["Okay, Pirate mode is on."], ["Pirate"]))
+        self.assertEqual([m["role"] for m in brain.history], ["system", "user", "assistant"])
         self.assertIn("change_personality", brain.history[-1]["content"])
         self.assertEqual(self.answer("My brother talks like a pirate", arr), (["Arr, matey!", "I am ready."], []))
 
@@ -353,7 +363,20 @@ class TheRightDay(RequestTest):
                           ("Demain à 8 heures", 13), ("Duminică dimineața", 17), ("Lundi à midi", 18), ("Tuesday at 6 PM", 12),
                           ("At 7 PM, to buy tickets for Friday", None), ("Peste două luni", None), ("At five", None),
                           ("Remind me tomorrow about the test on Friday", None), ("Diseară, bilete pentru vineri", None),
-                          ("Ce soir, mon sac pour vendredi", None)):
+                          ("Ce soir, mon sac pour vendredi", None), ("My exam is on Saturday at 9", 16), ("La trei joi", None),
+                          ("At 6:30 on Friday", 15), ("Sunday morning, call dad", 17),
+                          # the day belongs to what you want to be reminded of
+                          ("Remind me in 10 minutes that tomorrow is mom's birthday", None),
+                          ("Remind me at 23:58 that tomorrow is a holiday", None),
+                          ("Remind me tonight at nine to buy milk tomorrow", None),
+                          ("Remind me at 6 to pack, my flight is tomorrow", None),
+                          ("At six my bag, my flight is tomorrow at nine", None),
+                          ("Remind me today at 5 to check if Friday works", None),
+                          ("Amintește-mi diseară la nouă că mâine e ziua mamei", None),
+                          ("Peste o oră amintește-mi, joi la trei e meciul", None),
+                          ("Rappelle-moi à 18 heures que demain à 9 heures c'est férié", None),
+                          ("Tomorrow morning I have a test, remind me at eight", None),
+                          ("Tomorrow is mom's birthday, remind me at 8", None), ("Joi la service", None)):
             with self.subTest(text=text):
                 found = commands.day_said(text, self.TUESDAY)
                 self.assertEqual(found and found.day, day)
@@ -380,3 +403,19 @@ class TheRightDay(RequestTest):
             with self.subTest(you=you, model=model), mock.patch.object(brain.datetime, "datetime", Clock):
                 brain._right_day(model, you)
                 self.assertEqual(model, after)
+
+    def test_the_reminder_is_set_for_that_day(self):
+        """From what you say to what is set, so _handle really uses it."""
+        class Clock(datetime.datetime):
+            @classmethod
+            def now(cls):
+                return cls(2027, 1, 12, 14, 5)
+
+        def model(extra=None):
+            yield json.dumps({"action": "set_reminder", "at": "15:00", "text": "x"})
+        for you, date in (("Joi la trei am ședință, amintește-mi", "2027-01-14"),
+                          ("Remind me at three that tomorrow is a holiday", None)):
+            with self.subTest(you=you), mock.patch.object(brain.datetime, "datetime", Clock), \
+                 mock.patch.object(brain, "_ask_model", model), mock.patch.object(actions, "run", return_value="Okay.") as run:
+                brain.think_stream(you, lambda sentence: None)
+                self.assertEqual(run.call_args.args[3].get("date"), date)

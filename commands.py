@@ -277,21 +277,38 @@ _WEEKDAYS = {word: n % 7 for n, word in enumerate(
     "lundi mardi mercredi jeudi vendredi samedi dimanche".split())}
 _DAYS = re.compile(r"\b(?:(?P<two>(?:the )?day after tomorrow|poimaine|apres demain)|(?P<one>tomorrow|maine|demain)"
                    rf"|(?P<weekday>{'|'.join(_WEEKDAYS)}))\b")
-# "Buy tickets for Friday" doesn't say when to remind you, and "peste doua luni" is in two months
-_OTHER_DAY = re.compile(r"\b(for|about|of|by|until|till|before|after|since|every|each|last|pentru|despre|de|pana|inainte|dupa"
-                        r"|la|fiecare|pour|du|avant|jusqu a|depuis|chaque|sur|doua|trei|patru|cinci|sase|cateva|\d+)"
-                        r"( (the|next|this|pe|pentru|de|la|le))?$")
+_HOUR = (r"(?:\d{1,2}(?:h\d*)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight|unu|una|doua|trei"
+         r"|patru|cinci|sase|sapte|opt|noua|zece|unsprezece|doisprezece|douasprezece|pranz|amiaza|miezul|une|deux|trois|quatre|cinq"
+         r"|sept|huit|neuf|dix|onze|douze|midi|minuit)\b")
+_TIME = re.compile(rf"\b(?:at|la|a|around|vers) (?:ora |about )?{_HOUR}")
+_PART_OF_DAY = r"(?:morning|afternoon|evening|night|dimineata|dupa amiaza|dupa masa|seara|noaptea|matin|apres midi|soir)\b"
+_AFTER_DAY = re.compile(rf"^(?: {_PART_OF_DAY})?(?P<hour> (?:at|la|a|around|vers) (?:ora |about )?{_HOUR})|^ {_PART_OF_DAY}")
+_BEFORE_DAY = re.compile(rf"(?:{_TIME.pattern}(?: \d\d)?(?: (?:am|pm|a m|p m|o clock|heures?))? (?:on|pe)"
+                         r"|\b(?:remind me|wake me(?: up)?|(?:re)?aminteste mi|trezeste ma|rappelle moi|reveille moi)(?: on| pe)?)$")
+# With one of these the day may belong to something else: "remind me at six that tomorrow is a holiday"
+_NOT_THAT_DAY = re.compile(
+    r"\b(?:today|tonight|this (?:morning|afternoon|evening)|azi|astazi|diseara|deseara|(?:seara|dimineata|dupa amiaza) asta"
+    r"|aujourd hui|ce (?:soir|matin|midi)|cet(?:te)? (?:apres midi|nuit)"
+    r"|(?:in|within|peste|intr|dans) (?:\w+ ){1,5}?(?:sec\w*|min\w*|hours?|ora|ore|heures?))\b")
+_ABOUT_IT = re.compile(r"\b(?:that|to|if|because|before|after|until|till|about|for|ca|sa|daca|inainte|dupa|pana|despre|pentru"
+                       r"|que|qu|de|d|si|avant|apres|jusqu|pour)\b")
 
 
 def day_said(text, now):
-    """The one day in what you said ("joi", "tomorrow"), as a date. None if there is no day, or if it isn't clear."""
-    said, days = language.plain(text), set()
-    for found in _DAYS.finditer(said):
-        if _OTHER_DAY.search(said[:found.start()].strip()):
-            continue
-        ahead = 2 if found["two"] else 1 if found["one"] else (_WEEKDAYS[found["weekday"]] - now.weekday()) % 7
-        days.add(ahead)
-    return now.date() + datetime.timedelta(days=days.pop()) if len(days) == 1 else None
+    """The day for a reminder if you said it clearly ("joi la trei", "remind me tomorrow"), as a date. None if in doubt:
+    the model's own answer is then left alone."""
+    said = language.plain(text)
+    days = list(_DAYS.finditer(said))
+    if len(days) != 1 or _NOT_THAT_DAY.search(said) or len(_TIME.findall(said)) > 1:
+        return None
+    found, before = days[0], said[:days[0].start()].strip()
+    after = _AFTER_DAY.search(said[found.end():])
+    # "Tomorrow morning I have a test, remind me at eight": at eight today, or tomorrow?
+    loose = after and not after["hour"] and _TIME.search(said)
+    if _ABOUT_IT.search(before) or not (after and not loose or _BEFORE_DAY.search(before)):
+        return None
+    ahead = 2 if found["two"] else 1 if found["one"] else (_WEEKDAYS[found["weekday"]] - now.weekday()) % 7
+    return now.date() + datetime.timedelta(days=ahead)
 
 
 _NOT_A_NAME = set("""please that this them last first from about with note list one only just want need could would
