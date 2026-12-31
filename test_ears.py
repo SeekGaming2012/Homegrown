@@ -332,6 +332,11 @@ class WithoutTheWakeWord(unittest.TestCase):
         for said, command in {"Hey Nova, open Steam.": "open Steam.", "Hei, Nova. Cât e ceasul?": "Cât e ceasul?",
                               "Et Nova active le mode jeu": "active le mode jeu", "Nova open Steam": "open Steam",
                               "Hey Jarvis, stop": "stop", "Hey Nova.": "",
+                              "Hé Nova, stop": "stop", "Hi Nova. Stop, Nova.": "Stop, Nova.",
+                              # your command, with the name after it
+                              "Stop, Nova.": "Stop, Nova.", "Taci, Nova": "Taci, Nova", "Oui, Nova": "Oui, Nova",
+                              "Da, Nova.": "Da, Nova.", "Open Nova settings": "Open Nova settings",
+                              "Stop, Jarvis": "Stop, Jarvis",
                               # not the wake word
                               "Open Novak's page": "Open Novak's page", "Open the Nova app": "Open the Nova app",
                               "Is Nova's voice new?": "Is Nova's voice new?"}.items():

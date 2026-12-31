@@ -491,7 +491,9 @@ def _without_wake_word(text):
     """For "Hey Nova, open Steam" in one breath. Whisper also writes it as "Hei Nova" or "Et Nova"."""
     names = "|".join(re.escape(str(phrase).replace("_", " ").split()[-1])
                      for phrase in (getattr(config, "WAKE_PHRASE", "Hey Jarvis"), "Hey Jarvis"))
-    return re.sub(rf"\A\W*(\w{{1,5}}\W+)?({names})(?![\w'’])\W*", "", text, flags=re.IGNORECASE)
+    # Only what "Hey" can sound like, so that "Stop, Nova" and "Open Nova settings" stay whole
+    hey = r"[hk]?[aeiyàâéèêëîï]{1,3}[thdj]?"
+    return re.sub(rf"\A\W*({hey}\W+)?({names})(?![\w'’])\W*", "", text, flags=re.IGNORECASE)
 
 
 def _clean(text):
