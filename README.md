@@ -398,7 +398,7 @@ If the file is missing or can't be loaded, Homegrown falls back to "Hey Jarvis" 
 
 ### Make "Hey Nova" recognise your voice
 
-The included model was trained on computer voices only, so it has never heard you. The `training` folder trains a new one on your own voice plus 900 computer voices. Everything runs on your PC, without Colab, and your recordings never leave it.
+The included model was trained on computer voices only, so it has never heard you. The `training` folder teaches it your own voice, while it keeps what it learned from the computer voices. Everything runs on your PC, without Colab, and your recordings never leave it.
 
 1. Quit Nova (right-click the tray icon, Quit) and install two extra libraries: `python -m pip install torch onnx`
 2. `python training/record.py train` (about 20 minutes). You say "Hey Nova" 80 times: normally, from far away, quietly, quickly and lazily. Then you talk about other things for 8 minutes, and let a game or music play for 5.
