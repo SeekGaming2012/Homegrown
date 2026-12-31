@@ -326,7 +326,9 @@ To add another language: add it to `LANGUAGES` in `language.py`, download a Pipe
 
 ## Your own wake word
 
-Homegrown comes with "Hey Nova" (`wakewords/hey_nova.onnx`), trained with the notebook below. In tests it caught about 6 out of 10 wake words. On 11 hours of other people's speech, music and noise it woke up by accident 59 times. That is why "Hey Jarvis", which is built in and more reliable, also works as a backup by default (`EXTRA_WAKE_WORDS`).
+Homegrown comes with "Hey Nova" (`wakewords/hey_nova.onnx`), trained on about 1,400 computer voices in many accents. In a test with 75 other computer voices it caught 91% of the wake words in a quiet room and 75% in echoing, noisy rooms. It woke up by accident 8 times in 5 hours of other people's speech, music and noise. No real person has tested it yet, and a real voice is harder. That is why "Hey Jarvis", which is built in, also works as a backup by default (`EXTRA_WAKE_WORDS`).
+
+The computer voices are the openly licensed [Piper voices](https://huggingface.co/rhasspy/piper-voices) (LibriTTS-R, MLS and others, CC BY 4.0, CC0, Apache 2.0 or public domain). The other sounds are from the [AMI meetings](https://huggingface.co/datasets/edinburghcstr/ami) (CC BY 4.0), [MUSAN](https://www.openslr.org/17/), the MIT room recordings and the openWakeWord features.
 
 To train your own, for example "Hey Atlas":
 
@@ -388,7 +390,7 @@ The more you record, the better the suggestion: new recordings are added to the 
 
 ## Known limits
 
-- "Hey Nova" misses more often than "Hey Jarvis". "Hey Jarvis" and F9 always work as a backup.
+- "Hey Nova" can still miss you, mostly in noise. "Hey Jarvis" and F9 always work as a backup.
 - Without Spotify Premium it cannot start a specific song by itself. It opens the search results and you click play.
 - Reminders can be set up to a year ahead, timers up to 10 hours.
 - Timers and reminders are saved in `alarms.json` and survive a restart. If one went off while Nova was closed (less than 12 hours ago), it is said right after starting. If one goes off while the PC sleeps, it is said when the PC wakes up. If one goes off while you're talking to Nova, it comes right after the answer.
