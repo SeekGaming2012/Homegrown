@@ -158,3 +158,17 @@ class SmallModelTest(test_requests.RequestTest):
                 if run.called:                   # some are instant commands
                     self.assertEqual(run.call_args.args[0], "change_voice" if other else "list_voices")
                 self.assertEqual(brain.commands.wants_other_voice(you), other)
+
+    def test_note_becomes_a_reminder(self):
+        note = '{"action": "add_note", "text": "charge the headset"}'
+        with mock.patch.object(actions, "run", return_value="When?") as run:
+            self.ask("Don't let me forget to charge my headset", note, note)
+        self.assertEqual((run.call_args.args[0], run.call_args.args[3]["text"]), ("set_reminder", "charge the headset"))
+        self.assertFalse(smallmodel.is_reminder("add_note", "Write down that I must not forget the keys"))
+        self.assertFalse(smallmodel.is_reminder("add_note", "Make a note, don't let me forget the keys"))
+
+    def test_starts_a_game_that_it_chose_twice(self):
+        for you, starts in (("On se fait un FC 27 ?", True), ("Ieri am jucat FC 27 toată ziua", False)):
+            with self.subTest(you=you), mock.patch.object(actions, "run", return_value="Okay.") as run:
+                self.ask(you, *['{"action": "open_game_fc_27"}'] * 2)
+                self.assertEqual(run.called, starts)

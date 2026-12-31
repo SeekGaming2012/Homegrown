@@ -85,6 +85,13 @@ def fill_in(action, data, text, now):
             data.pop("minutes", None)
 
 
+def is_reminder(action, text):
+    """Did it write a note for "don't let me forget to call"?"""
+    said = language.plain(text)
+    return bool(action == "add_note" and _MISSED[0][0].search(said)
+                and not re.search(r"\b(notes?|writ\w+|lists?|notez|noteaza|notita|scrie|lista|ecri\w+|liste)\b", said))
+
+
 def missed(text):
     """What you probably want done, for the model, when it only wants to talk. Or None. It still decides itself."""
     said = language.plain(text)
@@ -102,6 +109,10 @@ def wrong(action, data, text, again=False):
     """Why this action can't be what you want, for the model, or None. again: it chose it a second time. Then
     "Discord, please" can be right after all, but a question still isn't a command."""
     said = _PAST.sub(" ", language.plain(text))
+    if again and is_reminder(action, text):
+        return None                              # brain.py makes a reminder of it
+    if again and str(action).startswith("open_game_") and not (_PAST.search(language.plain(text)) or _QUESTION.search(said)):
+        return None
     if action == "open_app" and _CANT.search(said) and not _OPEN.search(said):
         return "you can't close, restart, send or call anything. If the user wants that, say so" + _TALK
     if again and action == "open_app" and not _QUESTION.search(said):
@@ -111,7 +122,7 @@ def wrong(action, data, text, again=False):
     if action in ("open_app", "open_steam") and not _OPEN.search(said) or action == "open_app" and not (
             data.get("app") or data.get("query")):
         return "the user only talks about an app and didn't ask you to open it. Answer what they said" + _TALK
-    if action == "add_note" and (_MISSED[0][0].search(said) or not _NOTE.search(said)):
+    if is_reminder(action, text) or action == "add_note" and not _NOTE.search(said):
         return missed(text) or "the user didn't ask you to write anything down. Answer what they said" + _TALK
     if action == "tell_time" and re.search(r"\b(timer|cronometru\w*|temporizator\w*|minuteur|minuterie)\b", said):
         return 'the user asks about a timer. Use the action "list_alarms"'

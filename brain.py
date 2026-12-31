@@ -399,6 +399,8 @@ def _handle(raw):
         raise Interrupted
     if action == "list_voices" and commands.wants_other_voice(history[-2]["content"].partition("] ")[2]):
         action = "change_voice"
+    if gaming.on and not was_instant and smallmodel.is_reminder(action, history[-2]["content"].partition("] ")[2]):
+        action = "set_reminder"
     if action in actions.NEEDS_CONFIRM:
         pending_action = action
         game = action.replace("close_game_", "").replace("_", " ")
