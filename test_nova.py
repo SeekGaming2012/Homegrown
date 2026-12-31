@@ -44,6 +44,11 @@ class FakeStream:
         return np.full((n, 1), 0.5, dtype=np.float32), False
 
 
+def hears_speech(audio):
+    """Instead of the real speech detector: everything loud is speech."""
+    return (np.abs(audio).reshape(-1, 512).max(axis=1) > 0.1).astype(np.float32)[:, None]
+
+
 def _fake(name, **attrs):
     module = types.ModuleType(name)
     module.__dict__.update(attrs)
@@ -63,7 +68,8 @@ def _load_wake():
     _fake("openwakeword.model", Model=mock.Mock())
     _fake("onnxruntime", disable_telemetry_events=mock.Mock())
     _fake("faster_whisper", WhisperModel=mock.MagicMock())
-    _fake("faster_whisper.vad", get_speech_timestamps=mock.Mock(return_value=[]), collect_chunks=mock.Mock())
+    _fake("faster_whisper.vad", get_speech_timestamps=mock.Mock(return_value=[]), collect_chunks=mock.Mock(),
+          get_vad_model=lambda: hears_speech)
     _fake("mouth", STOP=threading.Event(), speak=mock.Mock(), prepare=mock.Mock(), hush=mock.Mock(),
           saying_wake_word=lambda: False)
     _fake("sounds", beep=mock.Mock())
@@ -153,7 +159,7 @@ class NovaTest(unittest.TestCase):
             raise KeyboardInterrupt
         return {"hey_nova": 1.0}
 
-    def listen(self, stream, wait_for_speech=None, on_recorded=None):
+    def listen(self, stream, wait_for_speech=None, on_recorded=None, early=None):
         reply = self.replies.pop(0)
         if isinstance(reply, BaseException):
             raise reply
@@ -855,7 +861,7 @@ class AuditFixes(NovaTest):
             self.speak(text, lang)
 
         for too_early, replies in ((True, ["What time is it?"]), (False, ["What time is it?", "stop"])):
-            def listen(stream, wait_for_speech=None, on_recorded=None):
+            def listen(stream, wait_for_speech=None, on_recorded=None, early=None):
                 if too_early:
                     wake.hotkey.pressed.set()
                 on_recorded()

@@ -12,6 +12,7 @@ from unittest import mock
 import requests
 
 import test_coding
+import test_nova
 from test_coding import QWEN
 
 post, sleep = requests.post, time.sleep       # the other tests replace these by fakes
@@ -102,7 +103,7 @@ class HangingUp(test_coding.CodingTest):
         threading.Thread(target=hey_nova, daemon=True).start()
         self.replies = [command, "stop"]
         with gaming.lock:
-            wake.handle_command(None)
+            wake.handle_command(test_nova.FakeStream())
         self.assertLess(time.monotonic() - interrupted[0], 2)
         self.assertEqual(self.replies, [])
         self.assertTrue(self.server.hung_up.wait(2), "the model is still thinking")
@@ -157,7 +158,7 @@ class HangingUp(test_coding.CodingTest):
             self.replies = ["Tell a story", "stop"]
             started = time.monotonic()
             with gaming.lock:
-                wake.handle_command(None)
+                wake.handle_command(test_nova.FakeStream())
             self.assertLess(time.monotonic() - started, 2)
             hangs.set()                                    # now it is too late to ask the question
             sleep(0.3)
