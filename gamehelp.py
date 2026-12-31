@@ -79,7 +79,10 @@ def notes_for(user_text):
         return None
     print(f"(game helper: using {FOLDER}/{game}.md)")
     names, text = games[game]
-    return (f"Notes about the game {names[0]} that the user is playing. Use them to answer "
+    import actions
+    start = f"open_game_{game}"
+    to_play = f"If the user wants to play or start it, use {start} instead. " if start in actions.ACTIONS else ""
+    return (f"Notes about the game {names[0]}, for questions about it. {to_play}Use them to answer "
             "game questions. If they don't cover the question, answer from what you know but "
             "say you're not sure it's right for the current version of the game. Never read "
             "out the whole notes, only what answers the question.\n\n" + text)

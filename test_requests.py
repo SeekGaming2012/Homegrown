@@ -3,17 +3,20 @@ Run:  python -m unittest -v test_requests
 
 Uses the same fakes as test_nova.py. The real model isn't used: these are answers that it really gave, or could give.
 """
+import datetime
+import json
 import os
 from unittest import mock
 
+import personality
 import test_commands
 
 
 def setUpModule():
-    global wake, actions, brain, commands, phrases
+    global wake, actions, brain, commands, honest, phrases
     test_commands.setUpModule()
     wake = test_commands.wake
-    import actions, brain, commands, phrases  # noqa: E401
+    import actions, brain, commands, honest, phrases  # noqa: E401
 
 
 NOTE, ALARM = '{"action": "delete_notes", "query": "all"}', '{"action": "cancel_alarm", "kind": "timer"}'
@@ -160,6 +163,20 @@ class DeleteOnlyIfYouSaySo(RequestTest):
                 self.model[you] = NOTE
                 self.assertEqual(brain.think_stream(you, None)[0], "All notes deleted.")
 
+    def test_asks_before_all_if_you_said_more(self):
+        for you, every in (("Delete all of my notes, I don't need any of them", True),
+                           ("Șterge toate notițele, nu mai am nevoie de ele", True),
+                           ("Supprime toutes mes notes, elles sont vieilles", True),
+                           ("Delete all my notes, except the milk one", False),
+                           ("Șterge toate notițele, în afară de lapte", False),
+                           ("I read all my notes, delete the milk one", False)):
+            with self.subTest(you=you):
+                actions._save_list("notes.json", ["buy milk", "call mom"])
+                self.model[you] = NOTE
+                answer = brain.think_stream(you, None)[0]
+                self.assertEqual(answer.startswith("Should I delete all"), every, answer)
+                self.assertEqual(self.saved()[0], ["buy milk", "call mom"])
+
     def test_asks_before_all(self):
         self.add(minutes=20)
         actions._save_list("notes.json", ["buy milk", "call mom"])
@@ -213,3 +230,192 @@ class WhatTheModelGets(RequestTest):
 
     def test_time_in_other_cities(self):
         self.assertRegex(self.asked("What time is it in Tokyo?")[0], r"The user's clock is UTC[+-]\d\d:\d\d\.")
+
+
+class NoEmptyPromises(RequestTest):
+    """The model says that it does something, but chooses no action."""
+
+    def ask(self, *answers, you="Get Discord going, I need it", lang="en"):
+        """What Nova says while the model gives these answers, and the questions that the model got."""
+        said, answers, self.sent = [], list(answers), []
+
+        def model(extra=None):
+            self.sent.append(extra or "")
+            yield from answers.pop(0)            # letter by letter, like the real one
+        with mock.patch.object(brain, "_ask_model", model):
+            answer, spoken = brain.think_stream(you, said.append, lang)
+        self.assertEqual(answers, [])
+        return said + ([] if spoken else [answer])
+
+    def none(self, reply):
+        return '{"action": "none", "reply": "%s"}' % reply
+
+    def test_asks_again_and_does_it(self):
+        opens = '{"action": "open_app", "app": "Discord"}'
+        for promise in ("I'll open Discord for you now.", "Opening Discord for you now.", "I can't open Discord."):
+            with self.subTest(promise=promise):
+                self.assertEqual(self.ask(self.none(promise), opens), ["Opening Discord."])
+                self.assertIn(promise, self.sent[1])
+                self.assertEqual("opens every program" in self.sent[1], "can't" in promise)
+                self.assertNotIn(promise, str(brain.history))
+        self.assertEqual(self.ask(self.none("Of course. I'll open Discord."), opens), ["Of course.", "Opening Discord."])
+        self.assertIn('already said "Of course."', self.sent[1])
+
+    def test_asks_again_and_changes_style(self):
+        for promise, lang in (("I'll keep it short from now on.", "en"), ("De acum înainte voi răspunde mai scurt.", "ro"),
+                              ("Je vais être plus bref à partir de maintenant.", "fr")):
+            with self.subTest(promise=promise), mock.patch.object(personality, "set_style") as style:
+                self.ask(self.none(promise), '{"action": "change_personality", "query": "Short and direct"}',
+                         you="Your answers are too long for me", lang=lang)
+                style.assert_called_once_with("Short and direct")
+                self.assertIn("change_personality", self.sent[1])
+
+    def test_asks_again_and_is_honest(self):
+        cant = "I can't close apps."
+        self.assertEqual(self.ask(self.none("I have closed Spotify for you."), self.none(cant), you="Close Spotify, please do"),
+                         [cant])
+        self.assertEqual([m["role"] for m in brain.history], ["system", "user", "assistant"])
+
+    def test_asks_only_once(self):
+        """Then it's better to say something than nothing."""
+        self.assertEqual(self.ask(self.none("I'll open it."), self.none("I'll open it now.")), ["I'll open it now."])
+
+    def test_true_or_no_promise(self):
+        for reply in ("The timer is on.", "Would you like me to open it?", "I'll set a timer if you tell me how long.",
+                      "I won't delete anything.", "I can't close apps, but I can open Discord."):
+            with self.subTest(reply=reply):
+                self.assertEqual(" ".join(self.ask(self.none(reply))), reply)
+        brain.history.append({"role": "assistant", "content": '{"action": "set_timer", "result": "Timer set."}'})
+        self.assertEqual(self.ask(self.none("Yes, I have set the timer."), you="Did you do it?"), ["Yes, I have set the timer."])
+        self.assertEqual(self.ask(self.none("I'll remind you."), you="Thanks, that's great"), ["I'll remind you."])     # there is a timer
+
+    def test_what_is_a_promise(self):
+        for promise, sentences in {
+                True: ("I'll open Obsidian for you now.", "I have closed Spotify for you.", "Sure! Turning it down now.",
+                       "From this moment on, I'll talk like a pirate!", "I'm back to my normal self.",
+                       "Sigur, închid Chrome acum.", "Am închis aplicația pentru tine.", "Îți deschid Obsidian imediat.",
+                       "O să-ți deschid Discord.", "De acum încolo vorbesc ca un pirat.", "D'accord, je ferme Discord.",
+                       "Je t'ouvre Paint tout de suite.", "Je vais lancer Chrome.", "J'ai fermé Chrome."),
+                False: ("I'm sorry, but I do not have the ability to close Discord.", "Nu pot să deschid jocul.",
+                        "Nu voi șterge nimic.", "Sigur că nu le voi șterge.", "Vrei să deschid Spotify?",
+                        "Pot să-ți deschid Steam.", "Je ne supprime rien.", "Tu veux que je lance Steam ?",
+                        "Once upon a time a boy opened a mysterious door.", "To close a window, click the X.",
+                        "You can set a timer by voice.")}.items():
+            for text in sentences:
+                with self.subTest(text=text):
+                    self.assertEqual(honest.only_says_it(text), promise)
+
+    def test_installed_apps_are_named(self):
+        for you, names in (("My discord is acting up", "Discord"), ("I need VS Code for homework", "Visual Studio Code"),
+                           ("Hello there", None), ("What is a door?", "Door Kickers")):
+            with self.subTest(you=you):
+                self.ask(self.none("Okay."), you=you)
+                self.assertEqual(f"Installed on this PC: {names}." in self.sent[0], bool(names), self.sent[0])
+
+
+class ChangeOfStyle(RequestTest):
+    def test_what_you_ask_for(self):
+        for style, texts in {
+                "Pirate": ("Can you talk like a pirate?", "Vorbește ca un pirat", "Tu peux parler comme un pirate ?"),
+                "Butler": ("Be a butler for me", "Fii majordomul meu", "Parle comme un majordome"),
+                "Football commentator": ("Talk to me like a football commentator", "Poți să vorbești ca un comentator de fotbal?"),
+                "Short and direct": ("Keep your answers really short from now on", "Réponds plus court à partir de maintenant",
+                                     "Dă-mi răspunsuri mai scurte, te rog", "Vorbești prea mult, răspunde scurt", "Be brief"),
+                "Normal": ("Stop talking like that, just be yourself again", "Revino la felul tău normal de a vorbi",
+                           "That's enough of the pirate stuff, talk normally", "Redeviens normal, s'il te plaît",
+                           "Okay, stop with the butler thing and be yourself again", "Don't talk like a pirate", "Gata cu piratul, vorbește ca înainte"),
+                None: ("Tell me a short story about a pirate", "Vorbește mai tare", "Is it normal that my cat talks to birds?",
+                       "Colegul meu vorbește ca un pirat", "Mon frère parle comme un commentateur de foot", "Stop the timer",
+                       "What does a butler do?", "Be brief: what is a black hole?", "Give me a short summary of the book",
+                       "Spune-mi o glumă scurtă cu un majordom", "Is it okay to be short with my boss?", "",
+                       # something else to answer: a new style would swallow it
+                       "Why is the sky blue? Give me a short answer", "Tell me about Rome, please answer briefly",
+                       "Care e capitala Franței? Răspunde scurt", "Can you answer a short question?",
+                       "Talk like a pirate and tell me a joke", "Talk like a pirate, what is the capital of France?",
+                       "Give me short answers to these questions", "Can you talk about pirates?", "Parle-moi d'un pirate",
+                       "I want you to answer normal questions", "Don't talk to my butler", "Stop talking about pirates",
+                       "Don't talk so normally", "Why are your answers so short?", "Can you act as a translator?")}.items():
+            for text in texts:
+                with self.subTest(text=text):
+                    self.assertEqual(personality.asked_for(text), style)
+
+    def answer(self, you, reply):
+        with mock.patch.object(brain, "_ask_model", lambda extra=None: (part for part in [reply])), \
+             mock.patch.object(personality, "set_style") as style:
+            said = []
+            answer, spoken = brain.think_stream(you, said.append)
+        return said if spoken else said + [answer], [call.args[0] for call in style.call_args_list]
+
+    def test_changes_it_if_the_model_only_plays_along(self):
+        arr = '{"action": "none", "reply": "Arr, matey! I am ready."}'
+        self.assertEqual(self.answer("I want you to speak like a pirate please", arr), (["Okay, Pirate mode is on."], ["Pirate"]))
+        self.assertEqual([m["role"] for m in brain.history], ["system", "user", "assistant"])
+        self.assertIn("change_personality", brain.history[-1]["content"])
+        self.assertEqual(self.answer("My brother talks like a pirate", arr), (["Arr, matey!", "I am ready."], []))
+
+
+class TheRightDay(RequestTest):
+    TUESDAY = datetime.datetime(2027, 1, 12, 14, 5)
+
+    def test_day_that_you_said(self):
+        for text, day in (("Joi la trei trebuie să duc mașina la service, amintește-mi", 14), ("Remind me tomorrow", 13),
+                          ("The day after tomorrow at nine", 14), ("Poimâine la 10", 14), ("Après-demain à 14h30", 14),
+                          ("Demain à 8 heures", 13), ("Duminică dimineața", 17), ("Lundi à midi", 18), ("Tuesday at 6 PM", 12),
+                          ("At 7 PM, to buy tickets for Friday", None), ("Peste două luni", None), ("At five", None),
+                          ("Remind me tomorrow about the test on Friday", None), ("Diseară, bilete pentru vineri", None),
+                          ("Ce soir, mon sac pour vendredi", None), ("My exam is on Saturday at 9", 16), ("La trei joi", None),
+                          ("At 6:30 on Friday", 15), ("Sunday morning, call dad", 17),
+                          # the day belongs to what you want to be reminded of
+                          ("Remind me in 10 minutes that tomorrow is mom's birthday", None),
+                          ("Remind me at 23:58 that tomorrow is a holiday", None),
+                          ("Remind me tonight at nine to buy milk tomorrow", None),
+                          ("Remind me at 6 to pack, my flight is tomorrow", None),
+                          ("At six my bag, my flight is tomorrow at nine", None),
+                          ("Remind me today at 5 to check if Friday works", None),
+                          ("Amintește-mi diseară la nouă că mâine e ziua mamei", None),
+                          ("Peste o oră amintește-mi, joi la trei e meciul", None),
+                          ("Rappelle-moi à 18 heures que demain à 9 heures c'est férié", None),
+                          ("Tomorrow morning I have a test, remind me at eight", None),
+                          ("Tomorrow is mom's birthday, remind me at 8", None), ("Joi la service", None)):
+            with self.subTest(text=text):
+                found = commands.day_said(text, self.TUESDAY)
+                self.assertEqual(found and found.day, day)
+
+    def test_model_left_the_day_out(self):
+        class Clock(datetime.datetime):
+            @classmethod
+            def now(cls):
+                return cls(2027, 1, 12, 14, 5)
+
+        joi, today = "Joi la trei am ședință, amintește-mi", "2027-01-12"
+        for you, model, after in ((joi, {"at": "15:00"}, {"at": "15:00", "date": "2027-01-14"}),
+                                  (joi, {"at": "15:00", "date": today}, {"at": "15:00", "date": "2027-01-14"}),
+                                  (joi, {"at": "15:00", "date": "2027-01-21"}, {"at": "15:00", "date": "2027-01-21"}),
+                                  # Friday isn't "joi", but the 15th is
+                                  (joi, {"at": "15:00", "date": "2027-01-15"}, {"at": "15:00", "date": "2027-01-14"}),
+                                  ("Joi, pe 15, la trei", {"at": "15:00", "date": "2027-01-15"},
+                                   {"at": "15:00", "date": "2027-01-15"}),
+                                  (joi, {"at": "15:00", "date": "joi"}, {"at": "15:00", "date": "joi"}),
+                                  (joi, {"minutes": 105}, {}),                       # then Nova asks when
+                                  (joi, {"minutes": 2935}, {"minutes": 2935}),
+                                  ("At 7 PM: tickets for Friday", {"at": "19:00"}, {"at": "19:00"}),
+                                  ("In ten minutes", {"minutes": 10}, {"minutes": 10})):
+            with self.subTest(you=you, model=model), mock.patch.object(brain.datetime, "datetime", Clock):
+                brain._right_day(model, you)
+                self.assertEqual(model, after)
+
+    def test_the_reminder_is_set_for_that_day(self):
+        """From what you say to what is set, so _handle really uses it."""
+        class Clock(datetime.datetime):
+            @classmethod
+            def now(cls):
+                return cls(2027, 1, 12, 14, 5)
+
+        def model(extra=None):
+            yield json.dumps({"action": "set_reminder", "at": "15:00", "text": "x"})
+        for you, date in (("Joi la trei am ședință, amintește-mi", "2027-01-14"),
+                          ("Remind me at three that tomorrow is a holiday", None)):
+            with self.subTest(you=you), mock.patch.object(brain.datetime, "datetime", Clock), \
+                 mock.patch.object(brain, "_ask_model", model), mock.patch.object(actions, "run", return_value="Okay.") as run:
+                brain.think_stream(you, lambda sentence: None)
+                self.assertEqual(run.call_args.args[3].get("date"), date)

@@ -138,6 +138,26 @@ def _find_app(wanted, guess=True):
     return _installed_apps[close[0]] if close else None
 
 
+# Words that are in the names of many apps, or that you say about other things
+_NO_APP_NAME = set("""app apps microsoft windows google adobe studio file files the and for your new center centre tool tools
+                   manager player viewer editor assistant support desktop launcher game games setup code pro free""".split())
+
+
+def apps_named(text):
+    """The names of installed apps that are in what you said, at most 3: "my OBS doesn't work" -> ["OBS Studio"]."""
+    said = language.plain(text)
+    for nickname, name in _APP_NICKNAMES.items():
+        if nickname != name and nickname not in ("code", "cloud", "clod"):
+            said = re.sub(rf"\b{nickname}\b", name, said)
+    words, found = set(said.split()), []
+    for name, _ in list(_installed_apps.values()):
+        parts = language.plain(name).split()
+        hits = [p for p in parts if p in words and len(p) > 2 and p not in _NO_APP_NAME]
+        if hits:
+            found.append((-len(hits), len(parts), name))
+    return [name for *_, name in sorted(found)[:3]]
+
+
 def open_app(name=None):
     """Open any app from the Start menu by name, e.g. "Claude" or "Discord"."""
     if not name or not str(name).strip():

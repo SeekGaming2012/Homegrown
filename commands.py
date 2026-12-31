@@ -4,6 +4,7 @@ match() returns the same kind of data as the model's JSON answer, or None. The W
 to fit: anything extra ("what time is it in Tokyo") goes to the model, which understands it better.
 All patterns are written without accents and punctuation, because language.plain() removes them.
 """
+import datetime
 import re
 
 import actions
@@ -232,7 +233,7 @@ def says_all_notes(text):
 
 # Notes, timers and reminders are only deleted when you say so. The model sometimes picks a delete action for
 # "forget it" or "how do I delete a file". Not "deleted" or "sters": those tell what happened.
-_DELETE_VERB = (r"cancel|delete|remove|clear|stop|erase|drop|dismiss|anulea?z[ai]|anula|sterge|stergi|opreste|opresti|elimina"
+_DELETE_VERB = (r"cancel|delete|remove|clear|wipe|goleste|stop|erase|drop|dismiss|anulea?z[ai]|anula|sterge|stergi|opreste|opresti|elimina"
                 r"|annuler?|annulez|supprimer?|supprimez|effacer?|effacez|enlever?|enlevez|retirer?|arreter?")
 _DELETE = re.compile(rf"\b({_DELETE_VERB}|get rid|turn off|take (it |that |this |them )?(off|out)|scoate( l| o| le)?"
                      r"|(don t|no longer|not) (need|want|remind)|no need|forget( about)? (the|my|that|remind\w*)|renunta"
@@ -257,6 +258,57 @@ def delete_wish(text):
     clear = (_DELETE.search(said) and _SAVED_THING.search(said)
              and not _ABOUT_DELETING.match(said) and not _NOT_NOW.search(said))
     return "yes" if clear else "ask"
+
+
+_EXCEPT = re.compile(r"\b(except|but|besides|apart|other than|without|only|just|in afara|cu exceptia|mai putin|fara|doar|numai"
+                     r"|sauf|excepte|a part|hormis|seulement)\b")
+
+
+def says_all_notes_first(text):
+    """ "Delete all my notes, I don't need them": probably all, but Nova asks first, because more was said."""
+    parts = re.split(r"[,.;:!?]\s", text)
+    return (len(parts) > 1 and not _EXCEPT.search(language.plain(text))
+            and any(says_all_notes(part) and _DELETE.search(_plain(part)) for part in parts))
+
+
+# ---- The day of a reminder: the model sometimes leaves it out, and then it would ring today ----
+_WEEKDAYS = {word: n % 7 for n, word in enumerate(
+    "monday tuesday wednesday thursday friday saturday sunday luni marti miercuri joi vineri sambata duminica "
+    "lundi mardi mercredi jeudi vendredi samedi dimanche".split())}
+_DAYS = re.compile(r"\b(?:(?P<two>(?:the )?day after tomorrow|poimaine|apres demain)|(?P<one>tomorrow|maine|demain)"
+                   rf"|(?P<weekday>{'|'.join(_WEEKDAYS)}))\b")
+_HOUR = (r"(?:\d{1,2}(?:h\d*)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight|unu|una|doua|trei"
+         r"|patru|cinci|sase|sapte|opt|noua|zece|unsprezece|doisprezece|douasprezece|pranz|amiaza|miezul|une|deux|trois|quatre|cinq"
+         r"|sept|huit|neuf|dix|onze|douze|midi|minuit)\b")
+_TIME = re.compile(rf"\b(?:at|la|a|around|vers) (?:ora |about )?{_HOUR}")
+_PART_OF_DAY = r"(?:morning|afternoon|evening|night|dimineata|dupa amiaza|dupa masa|seara|noaptea|matin|apres midi|soir)\b"
+_AFTER_DAY = re.compile(rf"^(?: {_PART_OF_DAY})?(?P<hour> (?:at|la|a|around|vers) (?:ora |about )?{_HOUR})|^ {_PART_OF_DAY}")
+_BEFORE_DAY = re.compile(rf"(?:{_TIME.pattern}(?: \d\d)?(?: (?:am|pm|a m|p m|o clock|heures?))? (?:on|pe)"
+                         r"|\b(?:remind me|wake me(?: up)?|(?:re)?aminteste mi|trezeste ma|rappelle moi|reveille moi)(?: on| pe)?)$")
+# With one of these the day may belong to something else: "remind me at six that tomorrow is a holiday"
+_NOT_THAT_DAY = re.compile(
+    r"\b(?:today|tonight|this (?:morning|afternoon|evening)|azi|astazi|diseara|deseara|(?:seara|dimineata|dupa amiaza) asta"
+    r"|aujourd hui|ce (?:soir|matin|midi)|cet(?:te)? (?:apres midi|nuit)"
+    r"|(?:in|within|peste|intr|dans) (?:\w+ ){1,5}?(?:sec\w*|min\w*|hours?|ora|ore|heures?))\b")
+_ABOUT_IT = re.compile(r"\b(?:that|to|if|because|before|after|until|till|about|for|ca|sa|daca|inainte|dupa|pana|despre|pentru"
+                       r"|que|qu|de|d|si|avant|apres|jusqu|pour)\b")
+
+
+def day_said(text, now):
+    """The day for a reminder if you said it clearly ("joi la trei", "remind me tomorrow"), as a date. None if in doubt:
+    the model's own answer is then left alone."""
+    said = language.plain(text)
+    days = list(_DAYS.finditer(said))
+    if len(days) != 1 or _NOT_THAT_DAY.search(said) or len(_TIME.findall(said)) > 1:
+        return None
+    found, before = days[0], said[:days[0].start()].strip()
+    after = _AFTER_DAY.search(said[found.end():])
+    # "Tomorrow morning I have a test, remind me at eight": at eight today, or tomorrow?
+    loose = after and not after["hour"] and _TIME.search(said)
+    if _ABOUT_IT.search(before) or not (after and not loose or _BEFORE_DAY.search(before)):
+        return None
+    ahead = 2 if found["two"] else 1 if found["one"] else (_WEEKDAYS[found["weekday"]] - now.weekday()) % 7
+    return now.date() + datetime.timedelta(days=ahead)
 
 
 _NOT_A_NAME = set("""please that this them last first from about with note list one only just want need could would
