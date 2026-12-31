@@ -726,6 +726,38 @@ class CodeAnswers(CodingTest):
             with self.subTest(answer=answer):
                 self.check_code(f"{answer}\n```\n{self.CODE}\n```", said=self.COPIED.strip())
 
+    def test_no_explanation_is_not_remembered_as_one(self):
+        """The model copies its own answers: "The code is on your clipboard." became its answer to everything."""
+        self.ask(f"```\n{self.CODE}\n```")
+        self.ask(self.json("Hello."))
+        self.assertIn("This is the code.", self.lm.chats[-1]["messages"][-2]["content"])
+        self.assertNotIn("clipboard", self.lm.chats[-1]["messages"][-2]["content"])
+
+    def test_the_model_says_itself_that_it_is_on_the_clipboard(self):
+        """It's said once, and only when it's true."""
+        for lang, own, end in (
+                ("en", "The code is now on your clipboard.", "The code is on your clipboard."),
+                ("en", "The code has been copied to your clipboard!", "The code is on your clipboard."),
+                ("en", "I've copied it to your clipboard.", "The code is on your clipboard."),
+                ("ro", "Am pus codul pe clipboard.", "Codul este în clipboard."),
+                ("fr", "J'ai mis le code dans le presse-papiers.", "Le code est dans le presse-papiers."),
+                ("ro", "Codul este acum în clipboard.", "Codul este în clipboard."),
+                ("fr", "Le code est maintenant dans votre presse-papiers.", "Le code est dans le presse-papiers.")):
+            with self.subTest(own):
+                self.assertEqual(self.ask(self.json(f"Bun. {own}") + "\n```\nx\n```", lang), f"Bun. {end}")
+                self.assertEqual(self.ask(self.json(f"Bun. {own}"), lang), "Bun.")
+        self.assertEqual(self.ask(self.json("The code is on your clipboard.")), "Hmm, I'm not sure.")
+        for reply in ("Press Control C to put the code on your clipboard.", "It reads your clipboard. Then it stops."):
+            self.assertEqual(self.ask(self.json(reply)), reply)
+
+    def test_reminder_is_only_with_the_newest_question(self):
+        for lang, name in (("en", "English"), ("ro", "Romanian"), ("fr", "French")):
+            self.ask(self.json(), lang)
+            *old, newest = self.lm.chats[-1]["messages"]
+            self.assertTrue(newest["content"].endswith(coding.REMINDER.format(language=name)))
+            self.assertNotIn("Write the JSON first, with", str(old))
+        self.assertNotIn("Write the JSON first, with", str(brain.history))
+
     def test_speaks_before_the_code_is_written(self):
         said, before = [], []
         answer = self.json() + "\n```\nx = 1"
@@ -816,6 +848,23 @@ class CodeAnswers(CodingTest):
         for text in ("return 1", "I fixed return", "older = 1"):
             self.assertNotIn(text, messages)
 
+    def test_explaining_copied_code_keeps_it_on_the_clipboard(self):
+        """Or "now make it shorter" would work on the explanation."""
+        self.lm.answer = self.REPLY
+        for text in (self.CODE, "for (const x of list) {\n  send(x);\n}", "SELECT city\nFROM users\nWHERE active = 1\nORDER BY city",
+                     "<ul>\n  <li>One</li>\n</ul>", "#include <stdio.h>\nint main() {\n  return 0;\n}"):
+            with self.subTest(text):
+                self.on_clipboard = text
+                self.assertEqual(clipboard.ask("explain it"), self.REPLY)
+                self.assertEqual(self.copied, [])
+        for text in ("The meeting is on Friday (at ten).\nBring the papers; and a pen.", "Milk, eggs = 5 lei",
+                     "Dear team:\n\nif you have time, please return the keys.\nThanks!"):
+            with self.subTest(text):
+                self.on_clipboard = text
+                self.copied.clear()
+                self.assertEqual(clipboard.ask("translate it"), self.REPLY)
+                self.assertEqual(self.copied, [self.REPLY])
+
     def test_copied_code_that_is_itself_json(self):
         self.on_clipboard, self.lm.answer = "action x", 'Done.\n```json\n{"action": "x"}\n```'
         self.assertEqual(clipboard.ask("make it JSON"), "Done." + self.COPIED)
@@ -850,15 +899,16 @@ class CodeAnswers(CodingTest):
 
     def test_wake_word_stops_long_code(self):
         """After the explanation nothing is said for a while, but "Hey Nova" still has to work."""
-        answer = f"{self.json()}\n```\n{self.CODE}\n```"
+        answer, explained = f"{self.json()}\n```\n{self.CODE}\n```", threading.Event()
 
         def pieces():
             yield answer[:-10]
+            explained.wait(5)
             wake.mouth.STOP.set()
             yield answer[-10:]
 
         self.lm.answer = pieces()
-        with mock.patch.object(wake, "speak"):
+        with mock.patch.object(wake, "speak", side_effect=lambda *a, **k: explained.set() or True):
             self.assertEqual(wake._think_and_talk("Write a function"), ("(interrupted)", True))
         self.assertEqual(self.copied, [])
         self.assertTrue(self.lm.closed_early)

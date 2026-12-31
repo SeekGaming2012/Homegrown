@@ -314,9 +314,10 @@ def ask(prompt, timeout=120, images=()):
 # ---- Code in the answer ----
 # Added to Nova's normal instructions while coding mode is on
 CODE_PROMPT = """
-Coding mode is on. When the user asks you to write, change or fix code, or for a command, never put the code in
-"reply". Always write the JSON first, in every language, and after it the complete code in ONE block. This is the
-only answer with something after the JSON:
+Coding mode is on. "Write a script that opens Spotify" asks for code, so that is never an action from the list.
+When the user asks you to write, change or fix code, or for a command, never put the code in "reply". Always
+write the JSON first, in every language, and after it the complete code in ONE block. This is the only answer with
+something after the JSON:
 {"action": "none", "reply": "<one or two spoken sentences in the user's language: what the code does>"}
 ```
 <the code>
@@ -325,8 +326,21 @@ Nova puts the code on the user's clipboard and says so itself, so never mention 
 You can't run code or change files, so never say you did.
 Do the same to change code from earlier in the conversation. If the user means code they copied, use use_clipboard.
 If the code has ``` in it, like a Markdown file, put ```` around it instead of ```.
-If the answer doesn't need code, write only the JSON and explain it in plain words.
+If the user asks what something is, how it works, why, or which to use, write only the JSON and explain it in
+plain words, without an example in code.
 Never put emojis in code. If the code needs one, write its escape code, like "\\U0001F600"."""
+# Added to your newest question only: without it, Qwen often forgets the JSON and starts with the code
+REMINDER = """
+(Write the JSON first, with "reply" in {language}. If I want code or a command, the action is "none", and the code
+comes after the JSON in a ``` block. Otherwise don't write a ``` block.)"""
+# The model says it too, now and then. Nova only wants to say it once, and only when it's true
+SAYS_COPIED = re.compile(
+    r"\s*(?:(?:the |your )?(?:\w+ )?(?:code|script|command) (?:is|has been)\b.*\bclipboard"
+    r"|i(?:'ve| have)? (?:put|copied|placed) (?:it|the code|the script|the command)\b.*\bclipboard"
+    r"|(?:codul|scriptul|comanda) (?:este|e|a fost)\b.*\bclipboard"
+    r"|(?:am pus|am copiat|l-am pus|l-am copiat)\b.*\bclipboard"
+    r"|(?:le |votre |ton )(?:code|script) (?:est|a été)\b.*\bpresse-papiers"
+    r"|(?:j'ai|je l'ai) (?:mis|copié|placé)\b.*\bpresse-papiers)", re.I)
 COPIED = "The code is on your clipboard."
 CUT_OFF = "The code isn't complete. What I have is on your clipboard."
 NOT_COPIED = "I couldn't put the code on your clipboard."
