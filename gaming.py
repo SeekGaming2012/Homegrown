@@ -195,5 +195,7 @@ def mode_command(text, mode, is_on, extra_words):
     words = set(rest.split())
     if not found or not words <= _OFF_WORDS | _OTHER_WORDS | extra_words:
         return None
+    if re.search(rf"\bleave (the )?{mode} on\b|\bleave on (the )?{mode}", plain):      # not "leave gaming mode"
+        return "on" if is_on else None
     misheard_off = is_on and plain.split()[-1] in _SOUNDS_LIKE_OFF     # it's already on, so not "on"
     return "off" if words & _OFF_WORDS or misheard_off else "on"

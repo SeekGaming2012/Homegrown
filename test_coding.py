@@ -1172,6 +1172,14 @@ class Words(CodingTest):
                 if wanted:
                     self.assertEqual(commands.match(text), {"action": f"coding_mode_{wanted}"})
 
+    def test_leave_it_on(self):
+        for text in ("Leave coding mode on.", "Please leave the coding mode on", "Leave on coding mode"):
+            self.assertIsNone(coding.command(text), text)
+            with mock.patch.object(gaming, "coding", True):
+                self.assertEqual(coding.command(text), "on", text)
+        with mock.patch.object(gaming, "coding", True):
+            self.assertEqual(coding.command("Leave coding mode"), "off")
+
     def test_misheard_off(self):
         for text in ("Coding mode open", "I said coding mode up", "Coding mode of."):
             self.assertEqual(coding.command(text), "on", text)       # it's off: this can only mean "on"
