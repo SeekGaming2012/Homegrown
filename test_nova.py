@@ -436,6 +436,18 @@ class SavedFiles(NovaTest):
         self.assertEqual((actions._alarms, actions._load_list("alarms.json")), ([good], [good]))
         self.assertEqual(actions._load_list("alarms.json.bad"), damaged)
 
+    def test_every_damaged_copy_is_kept(self):
+        for text in ("[1", "[2", "[3"):
+            with open("notes.json", "w", encoding="utf-8") as f:
+                f.write(text)
+            self.assertEqual(actions._load_list("notes.json"), [])
+        self.assertEqual([self.read("notes.json" + end) for end in (".bad", ".bad2", ".bad3")], ["[1", "[2", "[3"])
+        actions._save_list("alarms.json.bad", ["older"])
+        actions._save_list("alarms.json", [{"id": "1"}])
+        actions.load_saved_alarms()
+        self.assertEqual(actions._load_list("alarms.json.bad"), ["older"])
+        self.assertEqual(actions._load_list("alarms.json.bad2"), [{"id": "1"}])
+
     def test_file_without_access_is_not_overwritten(self):
         actions.add_note("milk")
         with mock.patch("builtins.open", side_effect=PermissionError), self.assertRaises(PermissionError):
