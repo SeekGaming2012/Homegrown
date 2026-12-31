@@ -155,14 +155,16 @@ def _ask_coding_model(task, language_name):
     prompt = (f"The user copied this text:\n<<<\n{text[:limit]}\n>>>\n"
               + ("(The text was too long and has been cut off here.)\n" if cut else "")
               + f"Task: {task or 'Summarise this.'}\n"
-              "Never use emojis.\n"
+              f"Answer in {language_name}, unless the task asks for another language. Never use emojis.\n"
               "If the task is to write, change or fix code: say in one or two sentences what you did, and then "
               "give the complete code in one ``` block. The code is not read out loud, everything else is, so use "
               "words there and not signs like <=.\n"
               "For any other task, like explaining code: no code, no markdown and no bullet points. "
-              "Keep it short (at most 5 sentences) unless the task is a translation; then give the full translation and nothing else.\n"
-              # At the end: the task is often in English, and then the model forgot this
-              f"The user speaks {language_name}, so answer in {language_name}, unless the task asks for another one.")
+              "Keep it short (at most 5 sentences) unless the task is a translation; then give only the full translation, without "
+              "the original text.\n"
+              # Again at the end: the task is often in English, and then the model forgot this
+              + (f"Don't forget to answer in {language_name}, unless the task asks for another language."
+                 if language_name != "English" else ""))
     try:       # in pieces, because long code takes longer than one request may wait
         answer = "".join(coding.stream([{"role": "user", "content": prompt}]))
     except Exception as e:
