@@ -34,6 +34,10 @@ WAKE_PHRASE = "Hey Nova"
 # Use [] to only listen for WAKE_WORD.
 EXTRA_WAKE_WORDS = ["hey_jarvis"]
 
+# How sure Nova must be that it heard the wake word, 0 to 1. Lower it if Nova misses you, raise it if
+# Nova wakes up by accident. "python wake_tune.py" finds a good number from your own recordings.
+WAKE_THRESHOLD = 0.3
+
 # Keyboard shortcut that works like the wake word (F1 to F12). None = off.
 HOTKEY = "F9"
 
