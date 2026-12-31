@@ -48,6 +48,7 @@ Wake word (openWakeWord) -> Ears (Whisper) -> Brain (local LLM via Ollama) -> Ac
 | `wake.py` | The main program. Waits for "Hey Nova", then handles your command |
 | `wakescore.py` | Boosts a quiet mic and scores how much the sound is like the wake word |
 | `wake_tune.py` | Finds a good `WAKE_THRESHOLD` from recordings of your own voice |
+| `training/` | Trains and measures a "Hey Nova" model on your own voice |
 | `ears.py` | Records your mic until you stop talking and turns speech into text |
 | `brain.py` | Sends the text to the local model, which answers or picks an action |
 | `commands.py` | Recognises simple commands, so they run instantly without the AI model |
@@ -325,7 +326,9 @@ To add another language: add it to `LANGUAGES` in `language.py`, download a Pipe
 
 ## Your own wake word
 
-Homegrown comes with "Hey Nova" (`wakewords/hey_nova.onnx`), trained with the notebook below. In tests it caught about 6 out of 10 wake words and almost never woke up by accident. That is why "Hey Jarvis", which is built in and more reliable, also works as a backup by default (`EXTRA_WAKE_WORDS`).
+Homegrown comes with "Hey Nova" (`wakewords/hey_nova.onnx`), trained on about 1,400 computer voices in many accents. In a test with 75 other computer voices it caught 89% of the wake words in a quiet room and 75% in echoing, noisy rooms. It woke up by accident 8 times in 5 hours of other people's speech, music and noise. No real person has tested it yet, and a real voice is harder. That is why "Hey Jarvis", which is built in, also works as a backup by default (`EXTRA_WAKE_WORDS`).
+
+The computer voices are the openly licensed [Piper voices](https://huggingface.co/rhasspy/piper-voices) (LibriTTS-R, MLS and others, CC BY 4.0, CC0, Apache 2.0 or public domain). The other sounds are from the [AMI meetings](https://huggingface.co/datasets/edinburghcstr/ami) (CC BY 4.0), [MUSAN](https://www.openslr.org/17/), the MIT room recordings and the openWakeWord features.
 
 To train your own, for example "Hey Atlas":
 
@@ -347,6 +350,23 @@ The notebook needed four fixes in December 2026, because Colab's software had mo
 - Add a cell `!pip install -q "torchcodec==0.8.*"` before cell 13.
 
 If the file is missing or can't be loaded, Homegrown falls back to "Hey Jarvis" and writes why in `homegrown.log`.
+
+### Make "Hey Nova" recognise your voice
+
+The included model was trained on computer voices only, so it has never heard you. The `training` folder teaches it your own voice, while it keeps what it learned from the computer voices. Everything runs on your PC, without Colab, and your recordings never leave it.
+
+1. Quit Nova (right-click the tray icon, Quit) and install two extra libraries: `pip install torch onnx`
+2. `python training/record.py train` (about 20 minutes). You say "Hey Nova" 80 times: normally, from far away, quietly, quickly and lazily. Then you talk about other things for 8 minutes, and let a game or music play for 5.
+3. `python training/record.py test` (about 15 minutes), on another day. That is 40 times "Hey Nova" and 12 minutes of other sound. Training never uses these, so they show how good the model really is.
+4. `python training/train.py`. The first time it downloads about 1.3 GB.
+5. `python training/measure.py` shows the current and the new model side by side: how many it catches, and how often it wakes up by accident on your recordings and on 11 hours of other people's sound.
+6. Only if the new one is better: copy `training/data/hey_nova_new.onnx` to the `models` folder, set `WAKE_WORD = "models/hey_nova_new.onnx"` in `config.py` and restart Nova.
+
+Don't put it in the `wakewords` folder. That folder is part of the project on GitHub, so a model made from your voice would go online with your next upload. The `models` folder is never uploaded.
+
+The new model is made for you: it can be worse for other people's voices. The training itself takes about 20 to 30 minutes.
+
+You can stop recording with Ctrl+C. The same command continues where you were. Recordings from `wake_tune.py` are used for training too.
 
 ## Tuning the wake word
 
@@ -372,7 +392,7 @@ The more you record, the better the suggestion: new recordings are added to the 
 
 ## Known limits
 
-- "Hey Nova" misses more often than "Hey Jarvis". "Hey Jarvis" and F9 always work as a backup.
+- "Hey Nova" can still miss you, mostly in noise. "Hey Jarvis" and F9 always work as a backup.
 - Without Spotify Premium it cannot start a specific song by itself. It opens the search results and you click play.
 - Reminders can be set up to a year ahead, timers up to 10 hours.
 - Timers and reminders are saved in `alarms.json` and survive a restart. If one went off while Nova was closed (less than 12 hours ago), it is said right after starting. If one goes off while the PC sleeps, it is said when the PC wakes up. If one goes off while you're talking to Nova, it comes right after the answer.
