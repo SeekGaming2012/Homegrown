@@ -5,6 +5,7 @@ Nothing appears on the screen, and it doesn't matter whether Smooth is running.
 """
 import ctypes
 import math
+import os
 import time
 import tkinter
 import unittest
@@ -155,6 +156,88 @@ class Flight(unittest.TestCase):
         self.assertEqual(len(shift), left + 1 - came)             # straight on
         self.assertEqual(shift, sorted(shift, reverse=True))      # and never back
         self.assertGreater(len(set(shift)), 5)                    # and not in one jump
+
+
+class Fullscreen(unittest.TestCase):
+    """With real windows, on a made-up monitor far away from the real ones. They're only there for a moment."""
+    SCREEN = (20000, 0, 21920, 1080)
+    TOPMOST, POPUP, VISIBLE = 0x8, 0x80000000, 0x10000000
+
+    def full(self, left, top, right, bottom, style=0):
+        """Does the dot hide for a window with this place and extended style?"""
+        user32 = ctypes.windll.user32
+        window = user32.CreateWindowExW(self.TOPMOST | 0x8000000 | style, "STATIC", None, self.POPUP | self.VISIBLE,
+                                        left, top, right - left, bottom - top, None, None, None, None)
+        self.addCleanup(user32.DestroyWindow, window)
+        self.assertEqual(taskbar_dot._rect(window), (left, top, right, bottom))
+        with mock.patch("os.getpid", return_value=0):           # as if it's from another program
+            return taskbar_dot._fullscreen_on(self.SCREEN)
+
+    def test_a_game(self):
+        self.assertTrue(self.full(*self.SCREEN))
+
+    def test_a_game_with_a_border_outside_the_screen(self):
+        self.assertTrue(self.full(19992, -31, 21928, 1088))
+        self.assertTrue(self.full(20000, 0, 21920, 1081))
+
+    def test_a_normal_window(self):
+        self.assertFalse(self.full(20000, 0, 21920, 1032))
+        self.assertFalse(self.full(19992, -8, 21928, 1040))      # maximised: a bit bigger than its place
+
+    def test_a_window_over_all_monitors(self):        # like the desktop itself
+        self.assertFalse(self.full(18080, 0, 21920, 1080))
+
+    def test_an_overlay_you_see_through(self):        # NVIDIA's is always there
+        LAYERED, CLICK_THROUGH = 0x80000, 0x20
+        self.assertFalse(self.full(*self.SCREEN, LAYERED | CLICK_THROUGH))
+
+
+class OnTheTaskbar(unittest.TestCase):
+    """The real dot and its real windows, on a made-up monitor with a taskbar of 48 pixels."""
+    SCREEN = (0, 0, 800, 600)
+
+    def run_dot(self, *steps):
+        """Do each step a moment after the one before, with the dot's (window for clicks, picture)."""
+        user32, steps, results = ctypes.windll.user32, list(steps), []
+
+        def windows():
+            found = {}
+
+            def visit(window, _):
+                name = ctypes.create_unicode_buffer(32)
+                user32.GetClassNameW(window, name, 32)
+                if user32.IsWindowVisible(window) and taskbar_dot._process(window) == os.getpid():
+                    found.setdefault(name.value, window)      # from the top down
+                return True
+
+            user32.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(visit), 0)
+            return found["TkTopLevel"], found["Static"]
+
+        def spots():                                  # the dot asks this once a second
+            root = tkinter._default_root
+            root.after(500, lambda: results.append(steps.pop(0)(*windows())) if steps else root.quit())
+            return {self.SCREEN: (600, 560, 32, None, None)}
+
+        with mock.patch.multiple(taskbar_dot, _smooth_spots=lambda: None, _spots=spots,
+                                 _windows=lambda *_: []):
+            taskbar_dot._run()
+        tkinter._default_root.destroy()
+        return results
+
+    def test_a_click_does_not_take_the_focus_from_a_game(self):
+        NOACTIVATE = 0x8000000
+        styles = self.run_dot(lambda clicks, picture: ctypes.windll.user32.GetWindowLongW(clicks, -20))
+        self.assertTrue(styles[0] & NOACTIVATE)
+
+    def test_goes_back_if_windows_moves_it(self):     # like when the monitor was off for a moment
+        NO_SIZE, NO_ORDER, NO_FOCUS = 1, 4, 16
+
+        def move(clicks, picture):
+            ctypes.windll.user32.SetWindowPos(picture, None, 100, 100, 0, 0, NO_SIZE | NO_ORDER | NO_FOCUS)
+            return taskbar_dot._rect(picture)
+
+        places = self.run_dot(move, lambda clicks, picture: taskbar_dot._rect(picture))
+        self.assertEqual(places, [(100, 100, 132, 132), (600, 560, 632, 592)])
 
 
 class Picture(unittest.TestCase):
