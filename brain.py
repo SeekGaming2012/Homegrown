@@ -559,12 +559,12 @@ def _answer(user_text, say, lang, only_said=None):
 
     def say_part(part):
         sentence = " ".join(emojis.strip(part).split())
-        # Only in the first sentences: that is where it says so, and a story may be about anything
-        if (only_said is None and len(spoken) < 3 and not gaming.coding
-                and (honest.only_says_it(sentence, did_something, bool(actions.find_alarms({})))
-                     or honest.cant_open(sentence))):
-            raise _OnlySaidIt(sentence, spoken)
         if sentence:                             # not if it was only an emoji
+            # Only the first sentences: that is where it promises something, and a story may be about anything
+            if (only_said is None and len(spoken) < 3 and not gaming.coding
+                    and (honest.only_says_it(sentence, did_something, bool(actions.find_alarms({})))
+                         or honest.cant_open(sentence))):
+                raise _OnlySaidIt(sentence, spoken)
             spoken.append(sentence)
             say(sentence)
 
