@@ -500,7 +500,13 @@ def match(text):
     """The command as data, like {"action": "open_app", "app": "Discord"}, or None: ask the model."""
     mode = gaming.command(text)
     if mode:
-        return {"action": f"gaming_mode_{mode}"}
+        data = {"action": f"gaming_mode_{mode}"}
+        _, start, stop = gaming.games_said(text)
+        if start and mode == "off":              # gaming_mode_on finds the game to start by itself
+            data["start"] = start[0]
+        if stop:
+            data["stop"] = stop[0]
+        return data
     mode = coding.command(text)
     if mode:
         return {"action": f"coding_mode_{mode}"}

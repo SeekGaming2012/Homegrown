@@ -388,7 +388,7 @@ def handle_command(stream, just_heard=None):
             with ears.EarlyWords(stream, np.zeros(0, dtype=np.float32)) as early:
                 _listening_sound(150)
             continue
-        if brain.pending_action:           # it asked "are you sure?"
+        while brain.pending_action and not mouth.STOP.is_set():    # it asked "are you sure?", maybe twice
             confirm_pending(stream)
         if not FOLLOW_UP_SECONDS:          # no follow-ups: wait for the wake word again
             _done_sound()
