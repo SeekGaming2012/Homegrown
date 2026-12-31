@@ -23,6 +23,27 @@ def has_wake_word(text):
     return bool(_WAKE_WORD.search(text))
 
 
+def load_wake_words(Model, main, extra):
+    """The detector, and the backup wake words in it. A wrong backup is only left out, but a wrong main one is an error."""
+    def load(*words):
+        return Model(wakeword_models=list(words), inference_framework="onnx")
+
+    try:
+        return load(main, *extra), extra
+    except Exception:
+        if not extra:
+            raise
+    load(main)                           # this is the error if the main one is wrong
+    good = []
+    for word in extra:
+        try:
+            load(word)
+            good.append(word)
+        except Exception as e:           # e.g. a name that isn't a built-in wake word
+            print(f"(Backup wake word '{word}' could not be loaded: {e} - continuing without it)")
+    return load(main, *good), good
+
+
 class Scorer:
     """Scores the mic audio chunk by chunk. Quiet mics are boosted first."""
 

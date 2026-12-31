@@ -93,7 +93,7 @@ from ears import _input_device, listen
 import mouth
 from mouth import speak
 import timing
-from wakescore import FRAME, Scorer
+from wakescore import FRAME, Scorer, load_wake_words
 
 offline.no_reports()
 THRESHOLD = getattr(config, "WAKE_THRESHOLD", 0.3)
@@ -112,7 +112,7 @@ if WAKE_WORD.endswith(".onnx") and not os.path.exists(WAKE_WORD):
 # for when the main one misses you.
 EXTRA = [w for w in getattr(config, "EXTRA_WAKE_WORDS", ["hey_jarvis"]) if w != WAKE_WORD]
 try:
-    detector = Model(wakeword_models=[WAKE_WORD] + EXTRA, inference_framework="onnx")
+    detector, EXTRA = load_wake_words(Model, WAKE_WORD, EXTRA)     # a wrong backup is left out
     if EXTRA:
         WAKE_PHRASE += " (or " + ", ".join(w.replace("_", " ").title() for w in EXTRA) + ")"
 except Exception as e:   # e.g. a name that isn't a built-in wake word
