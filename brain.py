@@ -355,7 +355,7 @@ interrupted = lambda: False     # noqa: E731 - wake.py replaces it: did you inte
 
 
 def _right_day(data, said):
-    """Fill in the day of a reminder if you said one ("joi la trei") and the model left it out."""
+    """Correct the day of a reminder if you said one ("joi la trei") and the model left it out or miscounted."""
     now = datetime.datetime.now()
     day = commands.day_said(said, now)
     if day is None or day == now.date():
@@ -367,8 +367,14 @@ def _right_day(data, said):
             return
         if due.date() < day:
             data.pop("minutes")                   # so Nova asks when
-    elif "T" not in str(data["at"]) and data.get("date") in (None, "", now.date().isoformat()):
-        data["date"] = day.isoformat()
+    elif "T" not in str(data["at"]):
+        try:
+            chosen = datetime.date.fromisoformat(str(data.get("date") or now.date().isoformat()))
+        except ValueError:
+            return
+        # Another weekday than you said is wrong, unless you said the number too ("the 15th"). A week later can be right
+        if chosen.weekday() != day.weekday() and not re.search(rf"\b{chosen.day}(st|nd|rd|th)?\b", said):
+            data["date"] = day.isoformat()
 
 
 def _handle(raw):
@@ -515,8 +521,9 @@ _SENTENCE_END = re.compile(rf"[.!?](?:{emojis.EMOJIS})?\s")
 class _OnlySaidIt(Exception):
     """The model says that it does something, but it didn't choose an action."""
 
-    def __init__(self, sentence, spoken):
+    def __init__(self, sentence, spoken, style=None):
         super().__init__(sentence)
+        self.style = style                       # the personality that you asked for
         self.spoken = spoken                     # what was already said before that
 
     def correction(self):
@@ -553,6 +560,10 @@ def think_stream(user_text, say, lang="en"):
     try:
         return _answer(user_text, say, lang)
     except _OnlySaidIt as only_said:
+        if only_said.style:                      # you asked for it clearly, and the model only played along
+            raw = json.dumps({"action": "change_personality", "query": only_said.style})
+            history.append({"role": "assistant", "content": raw})
+            return _act(raw, lang), False
         print(f"(the model only said it, asking again: {only_said})")
         return _answer(user_text, say, lang, only_said)
 
@@ -565,6 +576,8 @@ def _answer(user_text, say, lang, only_said=None):
     def say_part(part):
         sentence = " ".join(emojis.strip(part).split())
         if sentence:                             # not if it was only an emoji
+            if style and not spoken:
+                raise _OnlySaidIt(sentence, spoken, style)
             # Only the first sentences: that is where it promises something, and a story may be about anything
             if (only_said is None and len(spoken) < 3 and not gaming.coding
                     and (honest.only_says_it(sentence, did_something, bool(actions.find_alarms({})))
@@ -575,6 +588,7 @@ def _answer(user_text, say, lang, only_said=None):
 
     apps = actions.apps_named(user_text)
     apps = f"Installed on this PC: {', '.join(apps)}. Use open_app if the user wants it opened now." if apps else None
+    style = None if gaming.coding else personality.asked_for(user_text)
     extra = "\n\n".join(filter(None, [_saved(), apps, gamehelp.notes_for(user_text),
                                       only_said and only_said.correction()]))
     start = None                 # where the text of the "reply" starts in the answer

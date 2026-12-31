@@ -311,6 +311,39 @@ class NoEmptyPromises(RequestTest):
                 self.assertEqual(f"Installed on this PC: {names}." in self.sent[0], bool(names), self.sent[0])
 
 
+class ChangeOfStyle(RequestTest):
+    def test_what_you_ask_for(self):
+        for style, texts in {
+                "Pirate": ("Can you talk like a pirate?", "Vorbește ca un pirat", "Tu peux parler comme un pirate ?"),
+                "Butler": ("Be a butler for me", "Fii majordomul meu", "Parle comme un majordome"),
+                "Football commentator": ("Talk to me like a football commentator", "Poți să vorbești ca un comentator de fotbal?"),
+                "Short and direct": ("Keep your answers really short from now on", "Réponds plus court à partir de maintenant",
+                                     "Dă-mi răspunsuri mai scurte, te rog"),
+                "Normal": ("Stop talking like that, just be yourself again", "Revino la felul tău normal de a vorbi",
+                           "That's enough of the pirate stuff, talk normally", "Redeviens normal, s'il te plaît",
+                           "Don't talk like a pirate", "Gata cu piratul, vorbește ca înainte"),
+                None: ("Tell me a short story about a pirate", "Vorbește mai tare", "Is it normal that my cat talks to birds?",
+                       "Colegul meu vorbește ca un pirat", "Mon frère parle comme un commentateur de foot", "Stop the timer",
+                       "What does a butler do?", "Be brief: what is a black hole?", "Give me a short summary of the book",
+                       "Spune-mi o glumă scurtă cu un majordom", "Is it okay to be short with my boss?", "")}.items():
+            for text in texts:
+                with self.subTest(text=text):
+                    self.assertEqual(personality.asked_for(text), style)
+
+    def answer(self, you, reply):
+        with mock.patch.object(brain, "_ask_model", lambda extra=None: (part for part in [reply])), \
+             mock.patch.object(personality, "set_style") as style:
+            said = []
+            answer, spoken = brain.think_stream(you, said.append)
+        return said if spoken else said + [answer], [call.args[0] for call in style.call_args_list]
+
+    def test_changes_it_if_the_model_only_plays_along(self):
+        arr = '{"action": "none", "reply": "Arr, matey! I am ready."}'
+        self.assertEqual(self.answer("I want you to speak like a pirate please", arr), (["Okay, Pirate mode is on."], ["Pirate"]))
+        self.assertIn("change_personality", brain.history[-1]["content"])
+        self.assertEqual(self.answer("My brother talks like a pirate", arr), (["Arr, matey!", "I am ready."], []))
+
+
 class TheRightDay(RequestTest):
     TUESDAY = datetime.datetime(2027, 1, 12, 14, 5)
 
@@ -335,6 +368,11 @@ class TheRightDay(RequestTest):
         for you, model, after in ((joi, {"at": "15:00"}, {"at": "15:00", "date": "2027-01-14"}),
                                   (joi, {"at": "15:00", "date": today}, {"at": "15:00", "date": "2027-01-14"}),
                                   (joi, {"at": "15:00", "date": "2027-01-21"}, {"at": "15:00", "date": "2027-01-21"}),
+                                  # Friday isn't "joi", but the 15th is
+                                  (joi, {"at": "15:00", "date": "2027-01-15"}, {"at": "15:00", "date": "2027-01-14"}),
+                                  ("Joi, pe 15, la trei", {"at": "15:00", "date": "2027-01-15"},
+                                   {"at": "15:00", "date": "2027-01-15"}),
+                                  (joi, {"at": "15:00", "date": "joi"}, {"at": "15:00", "date": "joi"}),
                                   (joi, {"minutes": 105}, {}),                       # then Nova asks when
                                   (joi, {"minutes": 2935}, {"minutes": 2935}),
                                   ("At 7 PM: tickets for Friday", {"at": "19:00"}, {"at": "19:00"}),
