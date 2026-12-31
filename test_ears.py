@@ -188,6 +188,23 @@ class DuringTheBeep(HearingTest):
             self.assertEqual(self.hear(Mic((voice_goes_on, 0.5)), self.NOVA), "")
         self.assertEqual(self.given, [])
 
+    def test_nova_wakes_up_at_the_hey(self):
+        """The rest of "Hey Nova" is no command, and what you say after the beep still is."""
+        for pause in (1.2, 3):              # you start while Whisper is busy with "Nova", or later
+            self.given.clear()
+            self.whisper = lambda audio: "Hey Nova." if len(self.given) == 1 else "open Steam"
+            with self.subTest(pause=pause):
+                self.assertEqual(self.hear(Mic((0.8, 0.5), (pause, 0), (1, 0.3)), self.NOVA), "open Steam")
+                self.assertEqual(len(self.given), 2)
+                self.assertGreaterEqual(np.count_nonzero(self.given[1] == np.float32(0.3)), 16000)
+
+    def test_only_the_wake_word(self):
+        self.whisper = lambda audio: "Hey Nova."
+        mic = Mic((0.8, 0.5))
+        self.assertEqual(self.hear(mic, self.NOVA), "")
+        self.assertEqual(len(self.given), 1)
+        self.assertLess(mic.seconds, 9)
+
     def test_waiting_for_the_beep_still_works(self):
         mic = Mic((3, 0), (1, 0.5))
         self.hear(mic, self.NOVA)
