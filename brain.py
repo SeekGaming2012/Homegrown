@@ -397,6 +397,8 @@ def _handle(raw):
         data, action = {"reply": action.get("none")}, "none"
     if action != "none" and interrupted():       # you may have said "Hey Nova, stop" while the model was thinking
         raise Interrupted
+    if action == "list_voices" and commands.wants_other_voice(history[-2]["content"].partition("] ")[2]):
+        action = "change_voice"
     if action in actions.NEEDS_CONFIRM:
         pending_action = action
         game = action.replace("close_game_", "").replace("_", " ")
@@ -536,7 +538,7 @@ class _OnlySaidIt(Exception):
     def correction(self):
         already = f' You already said "{" ".join(self.spoken)}", so don\'t repeat that.' if self.spoken else ""
         if self.wrong:
-            return f'You were about to answer {self}, but {self.wrong}, with "none" and a "reply".'
+            return f'You were about to answer {self}, but {self.wrong}.'
         if honest.cant_open(str(self)):
             return (f'You were about to answer "{self}", but open_app opens every program on this PC.{already} If the user '
                     'wants a program opened now, answer {"action": "open_app", "app": "<its name>"}. If not, use "none".')
@@ -587,6 +589,8 @@ def _answer(user_text, say, lang, only_said=None):
         if gaming.coding and coding.SAYS_COPIED.fullmatch(sentence):
             return
         if sentence:                             # not if it was only an emoji
+            if gaming.on and only_said is None and not spoken and (why := smallmodel.missed(user_text)):
+                raise _OnlySaidIt(raw.strip(), spoken, wrong=why)
             if style and not spoken:
                 raise _OnlySaidIt(sentence, spoken, style)
             # Only the first sentences: that is where it promises something, and a story may be about anything

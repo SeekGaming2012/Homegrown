@@ -120,3 +120,41 @@ class SmallModelTest(test_requests.RequestTest):
                              ("in 10 minutes that it ends in 2 hours", None), ("tomorrow, in two hours", None)):
             with self.subTest(you=you):
                 self.assertEqual(brain.commands.length_said(you), minutes)
+
+    def test_asks_again_if_it_only_talks(self):
+        for you, lang, action, what in (("Nu se aude aproape nimic", "ro", "volume_up", "volume_up"),
+                                        ("The music is drowning out my friends", "en", "volume_down", "volume_down"),
+                                        ("Altă piesă, te rog, asta e plictisitoare", "ro", "next_song", "next_song"),
+                                        ("Să-mi aduci aminte de lapte", "ro", "set_reminder", "set_reminder")):
+            with self.subTest(you=you), mock.patch.object(actions, "run", return_value="Okay.") as run:
+                self.ask(you, '{"action": "none", "reply": "What do you mean? Tell me."}', '{"action": "%s"}' % action, lang=lang)
+                self.assertIn(f'"{what}"', self.sent[1])
+                self.assertEqual(run.call_args.args[0], action)
+        self.assertEqual(self.ask("I can barely hear my neighbours", *['{"action": "none", "reply": "Lucky you."}'] * 2), "Lucky you.")
+        for you in ("How are you?", "What is music theory?", "Tell me about the last war"):
+            self.assertIsNone(smallmodel.missed(you), you)
+
+    def test_past_is_no_command(self):
+        for you, action, data in (("I opened Steam but there was nothing to play", "open_steam", {}),
+                                  ("Am deschis Discord ieri", "open_app", {"app": "Discord"}),
+                                  ("Hier j'ai lancé Phasmophobia", "open_game_phasmophobia", {}),
+                                  ("Repornește calculatorul", "open_app", {"app": "Calculator"}),
+                                  ("Send Paul a message", "open_app", {"app": "Discord"}),
+                                  ("Mai e mult până sună cronometrul?", "tell_time", {})):
+            with self.subTest(you=you):
+                self.assertIsNotNone(smallmodel.wrong(action, data, you))
+        for you, action, data in (("Hai să intrăm în Phasmophobia, mă plictisesc", "open_game_phasmophobia", {}),
+                                  ("Get Steam open for me", "open_steam", {}), ("Lance Steam", "open_steam", {}),
+                                  ("Open Discord so I can send a message", "open_app", {"app": "Discord"})):
+            with self.subTest(you=you):
+                self.assertIsNone(smallmodel.wrong(action, data, you))
+
+    def test_another_voice(self):
+        for you, other in (("Tu peux prendre une autre voix ?", True), ("Schimbă-ți vocea, te rog", True),
+                           ("Change your voice", True), ("Which other voices do you have?", False), ("Ce voci ai?", False),
+                           ("Quelles autres voix tu as ?", False), ("What voices are there?", False)):
+            with self.subTest(you=you), mock.patch.object(actions, "run", return_value="Okay.") as run:
+                self.ask(you, '{"action": "list_voices"}')
+                if run.called:                   # some are instant commands
+                    self.assertEqual(run.call_args.args[0], "change_voice" if other else "list_voices")
+                self.assertEqual(brain.commands.wants_other_voice(you), other)

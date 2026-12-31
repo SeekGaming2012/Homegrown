@@ -350,6 +350,17 @@ _HOUR_AND = re.compile(rf"\b({_NUMBER}) (?:de )?(hours?|or[ae]|heures?) (?:and |
 _AT_A_TIME = re.compile(rf".*(minuteur|minuterie|chronometre|chrono|timer) a ({_NUMBER}) heures?( .*)?")
 
 
+_OTHER_VOICE = re.compile(r"\b(another|other|different|new|change|switch|alta|schimba|schimbi|schimbati|autre|changer?)\b.*"
+                          r"\b(voice|voce|vocea|voix)\b|\bchange\w* de voix\b")
+
+
+def wants_other_voice(text):
+    """ "Can you take another voice?" The model sometimes lists the voices then."""
+    said = language.plain(text)
+    return bool(_OTHER_VOICE.search(said)
+                and not re.search(r"\b(which|what|list|voices|ce|care|voci|vocile|quelles?|liste)\b", said))
+
+
 _IN_LENGTH = re.compile(rf"\b(?:in|within|peste|dans|intr) {_LENGTH}\b")
 _ANY_TIME = re.compile(rf"\d|\b(?:{_NUMBER}|{_UNIT}|{_PART_OF_DAY}|noon|midnight|half|quarter|pranz\w*|amiaza|miezul|jumatate|sfert|midi"
                        r"|minuit|demie?|quart|later|soon|mai tarziu|curand|bientot|plus tard|week|month|saptamana|luna|semaine|mois)\b")
