@@ -400,6 +400,7 @@ def _command_failed():
         speak(brain.translate("Sorry, something went wrong.", ears.last_language), ears.last_language)
     except Exception:                         # e.g. the voice itself is what's broken
         traceback.print_exc()
+    timing.forget()
     tray.set_state("waiting")
 
 
@@ -469,6 +470,7 @@ def run_forever():
             if str(e) != last_problem:   # only once, or a night without a microphone fills the log
                 print(f"(mic problem: {e} - retrying)")
                 last_problem = str(e)
+            timing.forget()
             tray.set_state("waiting")
             last_device = None
             time.sleep(2)
