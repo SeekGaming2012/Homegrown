@@ -390,6 +390,15 @@ class Alarms(ActionTest):
         self.restart()
         self.assertEqual(self.after(1), [])                  # you heard it already
 
+    def test_missed_while_nova_was_closed_for_days(self):
+        self.remind("take the pills", 30)
+        self.remind("call mom", 60)
+        actions.run("set_timer", minutes=10)
+        self.restart(minutes_closed=5 * 24 * 60)
+        self.restart(minutes_closed=1)                       # closed again before Nova could say them
+        self.assertEqual(self.after(1), ["beep", "Missed reminder: take the pills", "beep", "Missed reminder: call mom"])
+        self.assertEqual(self.saved(), [])
+
     def test_another_program_has_the_file_open_for_a_moment(self):
         """Like a virus scanner. Or a reminder you heard stays in the file, and rings again after a restart."""
         self.remind("take the pills", 20)
