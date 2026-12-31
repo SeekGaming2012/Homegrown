@@ -121,6 +121,18 @@ class GoingOn(HearingTest):
         self.assertEqual(self.times, 2)
         self.assertEqual(ears.last_language, "ro")
 
+    def test_microphone_is_read_until_whisper_is_done(self):
+        """A slow Whisper can need seconds. The microphone only remembers a moment."""
+        mic = Mic((1, 0.5), (0.9, 0), (4, 0.5))
+        read_until = []
+
+        def wait(thread, result=ears._InBackground.result):
+            read_until.append(mic.seconds)
+            return result(thread)
+        with mock.patch.object(ears._InBackground, "result", wait):
+            self.listen(mic, busy=3)
+        self.assertGreater(read_until[0], 1.7 + 2.9)
+
     def test_no_pause_costs_nothing(self):
         mic = Mic((1, 0.5))
         self.listen(mic, busy=0)
@@ -253,6 +265,15 @@ class ChoosingTheLanguage(unittest.TestCase):
     def test_sure(self):
         self.assertEqual(self.understand({"ro": 0.6, "it": 0.3}, {"ro": ("Mai tare.", -0.5)}), ("Mai tare.", "ro"))
         self.assertEqual(self.tried, ["ro"])
+
+    def test_long_command_fits_in_whisper(self):
+        """The hints and the first part of the text can be 227 word pieces, and Whisper takes 448 in all."""
+        for seconds, limit in ((2, 40), (20.5, 200), (30, 200)):
+            model = mock.Mock()
+            model.transcribe.return_value = [], None
+            with mock.patch.object(ears, "_model", model):
+                ears._write_down(np.zeros(int(seconds * 16000), dtype=np.float32), "ro")
+            self.assertEqual(model.transcribe.call_args.kwargs["max_new_tokens"], limit)
 
     def test_not_sure(self):
         written = {"en": ("The skin is Spotify", -0.79), "ro": ("Deschide Spotify.", -0.41),

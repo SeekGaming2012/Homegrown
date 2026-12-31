@@ -159,12 +159,13 @@ def _write_down(audio, lang):
     hints = language.HINTS.get(lang)
     # With sounds it can't make out, Whisper can go on inventing words for many seconds, so there is a limit
     # on how often it tries again and how much it writes (you say about 4 of these word pieces per second).
+    # Never more than 200: with the hints and what it already wrote, its limit is 448, and then it stops with an error.
     segments, _ = _model.transcribe(audio, language=lang, initial_prompt=hints, temperature=[0.0, 0.2, 0.4],
-                                    max_new_tokens=20 + 10 * len(audio) // SAMPLE_RATE)
+                                    max_new_tokens=min(200, 20 + 10 * len(audio) // SAMPLE_RATE))
     segments = list(segments)
     text = " ".join(s.text for s in segments).strip()
     fit = float(np.mean([s.avg_logprob for s in segments])) if text else NOTHING
-    if _is_echo(text, hints) or fit < DOUBT_HINTS and _is_hint(text, hints):
+    if text and (_is_echo(text, hints) or fit < DOUBT_HINTS and _is_hint(text, hints)):
         print(f"(Whisper repeated its hint words: {text!r}, fits {fit:.2f} - ignored)")
         return "", NOTHING
     if text and (fit < DOUBT or _is_loop(text)):
@@ -569,6 +570,8 @@ def listen(stream=None, wait_for_speech=None, on_recorded=None, early=None):
         started, language_before = time.time(), last_language
         whisper = _InBackground(_understand, recording.command())
         goes_on = recording.goes_on(whisper.is_alive)
+        while goes_on and whisper.is_alive():       # don't let the microphone wait, or it forgets words
+            recording.hear()
         text = whisper.result()
         if not goes_on:
             break
