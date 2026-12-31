@@ -219,6 +219,13 @@ class DuringTheBeep(HearingTest):
         self.hear(mic, self.NOVA)
         self.assertGreaterEqual(mic.seconds, 6)
 
+    def test_microphone_fails_during_the_beep(self):
+        mic = mock.Mock(read_available=0)
+        mic.read.side_effect = test_nova.PortAudioError("headset off")
+        with self.assertRaises(test_nova.PortAudioError):              # run_forever reconnects then
+            with ears.EarlyWords(mic):
+                pass
+
     def answer(self, mic, says, beep=1.0):
         """Nova asks "are you sure?", beeps for a second, and gets this answer. What does it do?"""
         def listening_sound(ms):
@@ -261,13 +268,6 @@ class DuringTheBeep(HearingTest):
         self.assertFalse(self.answer(mic, "Yes."))
         self.assertEqual(self.given, [])
         self.assertGreaterEqual(mic.seconds, 6)                        # five seconds from the beep
-
-    def test_microphone_fails_during_the_beep(self):
-        mic = mock.Mock(read_available=0)
-        mic.read.side_effect = test_nova.PortAudioError("headset off")
-        with self.assertRaises(test_nova.PortAudioError):              # run_forever reconnects then
-            with ears.EarlyWords(mic):
-                pass
 
     def woken_up(self, reminder=0.0):
         """What Nova already heard when it starts to record. reminder: seconds until Nova is done saying it."""
