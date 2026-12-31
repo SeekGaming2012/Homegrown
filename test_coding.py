@@ -39,6 +39,8 @@ class FakeLmStudio:
         self.open = self.window = self.serving = False
         self.opening = 0                    # how many more times lms can't reach it yet
         self.opens_slowly = 2
+        self.appears_slowly = 0             # how many looks at the running programs it takes to show up
+        self.appearing = 0
         self.serves_by_itself = True        # a setting in LM Studio
         self.started_hidden = False         # lms had to start it, so there is no window
         self.calls, self.closing = [], []
@@ -83,9 +85,19 @@ class FakeLmStudio:
         return response
 
     def exes(self):
+        if self.appearing:
+            self.appearing -= 1
+            if not self.appearing:
+                self._opened()
         return {"lm studio.exe", "explorer.exe", "code.exe"} if self.open else {"explorer.exe", "code.exe"}
 
     def open_window(self):
+        if self.appears_slowly and not self.open:
+            self.appearing = self.appears_slowly
+        else:
+            self._opened()
+
+    def _opened(self):
         if not self.open:
             self.opening, self.serving = self.opens_slowly, self.serves_by_itself
         self.open = self.window = True
@@ -157,6 +169,7 @@ class CodingTest(test_gaming.GamingTest):
         self.lm = FakeLmStudio()
         self.said = []
         gaming.coding, coding._job, coding._server = False, None, None
+        coding._launched = coding.NEVER
         brain.pending_action = None
         for patch in (
                 mock.patch.multiple(config, CODING_MODEL=QWEN, CODING_CONTEXT=1000, CODING_GPU=0.4,
@@ -344,6 +357,42 @@ class Switching(CodingTest):
         self.wait()
         self.assertEqual(self.said, [])
         self.check_normal()
+
+    def test_off_before_lm_studio_has_appeared(self):
+        """Windows was asked to open it, but it isn't one of the running programs yet."""
+        self.lm.appears_slowly = 5
+        self.say("Coding mode on")
+        for _ in range(500):
+            if "LM Studio" in self.opened:
+                break
+            threading.Event().wait(0.01)
+        self.assertFalse(self.lm.open)
+        self.assertEqual(self.say("Coding mode off"), "Coding mode is off.")
+        self.wait()
+        self.lm.exes()
+        self.assertEqual(self.lm.appearing, 0)              # it isn't still on its way
+        self.assertEqual(self.said, [])
+        self.check_normal()
+
+    def test_off_when_lm_studio_never_appears(self):
+        self.lm.appears_slowly = 10 ** 9
+        with mock.patch.object(coding, "APPEAR_TIMEOUT", 0.05):
+            self.say("Coding mode on")
+            for _ in range(500):
+                if "LM Studio" in self.opened:
+                    break
+                threading.Event().wait(0.01)
+            self.assertEqual(self.say("Coding mode off"), "Coding mode is off.")
+        self.wait()
+        self.assertEqual(self.lm.closing, [])
+        self.assertNotIn("unload --all", self.lm.calls)     # lms would start LM Studio
+
+    def test_off_right_before_lm_studio_is_opened(self):
+        job = threading.Event()
+        with mock.patch.object(gaming, "_switch_whisper", lambda small: job.set()):
+            coding._start(job, self.said.append)
+        self.assertEqual(self.opened, [])
+        self.assertEqual(self.said, [])
 
     def test_other_apps_from_the_settings(self):
         config.CODING_APPS = ["Editor", "Shell"]
@@ -1017,6 +1066,12 @@ class Failures(CodingTest):
     def test_no_lms(self):
         self.lm.no_lms = True
         self.fails("I couldn't find the lms program from LM Studio.")
+
+    def test_no_lms_and_lm_studio_appears_later(self):
+        self.lm.no_lms, self.lm.appears_slowly = True, 5
+        self.fails("I couldn't find the lms program from LM Studio.")
+        self.lm.exes()
+        self.assertEqual((self.lm.appearing, self.lm.open), (0, False))
 
     def test_lm_studio_does_not_open(self):
         self.lm.opens_slowly = 10 ** 9

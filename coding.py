@@ -28,10 +28,13 @@ import offline
 
 OPEN_TIMEOUT = 90              # seconds
 LOAD_TIMEOUT = 600             # seconds. Loading 22 GB from a slow disk takes minutes
+APPEAR_TIMEOUT = 10            # seconds for Windows to start LM Studio, after Nova opened it
 TRY_AGAIN = 1                  # seconds between looks, while LM Studio is opening
 
 _job = None                    # set while coding mode is starting: job.set() cancels it
 _work = threading.Lock()       # held while something is done with LM Studio
+NEVER = float("-inf")
+_launched = NEVER              # when Nova opened LM Studio, until lms can reach it
 _server = None                 # the address of LM Studio's server, once it is known
 CHECK_IS_GOOD_FOR = 30         # seconds
 _checking = threading.Lock()   # held while warm_up() looks if the model is loaded
@@ -94,6 +97,18 @@ def _is_open():
     return "lm studio.exe" in actions._running_exes()
 
 
+def _has_appeared():
+    """Is LM Studio running? If Nova has only just opened it, wait for it: Windows takes a moment to start it,
+    and LM Studio would stay open if you turn coding mode off in that moment."""
+    global _launched
+    while not _is_open():
+        if time.monotonic() > _launched + APPEAR_TIMEOUT:
+            return False
+        time.sleep(0.2)
+    _launched = NEVER
+    return True
+
+
 def _close():
     """Close LM Studio. Everything it had loaded is gone then too."""
     for force in ([], ["/F", "/T"]):       # after a polite close it usually hides in the tray
@@ -138,12 +153,17 @@ def busy():
 def _open(job, notes):
     """Open LM Studio's window (it may already run hidden) and wait until lms can reach it.
     Any other lms command would start LM Studio too, but without a window."""
+    global _launched
+    if job.is_set():
+        raise _Cancelled           # switch_off() may be done already, so nothing would close it
     if gaming._try(notes, "I couldn't open LM Studio.", gaming._open_app, "LM Studio"):
+        _launched = time.monotonic()
         end = time.time() + OPEN_TIMEOUT
         while _json("daemon", "status", job=job)["status"] != "running":
             if time.time() > end:
                 raise RuntimeError("LM Studio takes too long to open")
             job.wait(TRY_AGAIN)
+        _launched = NEVER
 
 
 def _is_wanted(model):
@@ -193,7 +213,8 @@ def _start_lm_studio(job, notes):
 
 def _undo(was_open, was_loaded, was_serving):
     if not was_open:
-        _close()
+        if _has_appeared():
+            _close()
     elif was_loaded is not None:
         for model in _json("ps"):
             if model["identifier"] not in was_loaded:
@@ -564,7 +585,7 @@ def switch_off(whisper=True):
             _job.set()
             _job = None
         with _work:
-            if _is_ours():
+            if _has_appeared() and _is_ours():
                 _try_lms("unload", "--all")
                 _try_lms("server", "stop")
                 gaming._try(problems, "I couldn't close LM Studio.", _close)
