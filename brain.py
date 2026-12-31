@@ -524,6 +524,11 @@ class _OnlySaidIt(Exception):
         if honest.cant_open(str(self)):
             return (f'You were about to answer "{self}", but open_app opens every program on this PC.{already} If the user '
                     'wants a program opened now, answer {"action": "open_app", "app": "<its name>"}. If not, use "none".')
+        if honest.new_style(str(self)):
+            return (f'You were about to answer "{self}", but that alone changes nothing: you would forget it.{already} If '
+                    'the user wants you to talk differently, shorter or normally again, answer {"action": '
+                    f'"change_personality", "query": "<one of: {", ".join(personality.STYLES)}>"}}. For shorter answers '
+                    'that is "Short and direct". If not, use "none".')
         return (f'You were about to answer "{self}" with the action "none", but then nothing happens.{already} If the '
                 'user wants that now and the list has an action for it, answer with that action. If not, use "none" '
                 "and say honestly that you can't do it, or only answer without promising anything.")

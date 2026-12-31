@@ -33,14 +33,15 @@ _SMALL_RO, _SMALL_FR = r"((iti|ti|il|l|o|le|ii|i|acum|imediat) )*", r"((te|t|vou
 _DOING = re.compile(
     rf"\bi( ll| will){_NOW} ({_EN})\b|\bi( m| am){_NOW} ({_EN_DOING})\b"
     rf"|^((okay|ok|sure|sure thing|alright|got it|of course|no problem|great) )*({_EN_DOING}) (\w+ ){{0,4}}(now|for you|right away)$"
-    # talking in another way: only change_personality can do that
-    r"|\bi( ll| will){0,1} (talk|speak|sound|keep my answers|keep it (short|brief))\b|\bfrom (now|this moment|here) on\b"
-    r"|\bback to (my )?(normal|usual|regular)\b|\bmy (normal|usual|regular) self\b"
     # Romanian. "Să deschid?" and "nu deschid" are something else
     rf"|(?<!\bsa )(?<!\bnu )(?<!\bpot )(?<!\bcand )(?<!\bdaca )\b{_SMALL_RO}({_RO})\b|(?<!\bnu )\b(voi|o sa) {_SMALL_RO}({_RO_WILL}|{_RO})\b"
-    r"|\bde acum (incolo|inainte)\b|\b(revin|am revenit) la (normal|felul|modul|stilul)\b|\bvoi vorbi\b"
     # French
-    rf"|(?<!\bsi )(?<!\bque )(?<!\bquand )\bje {_SMALL_FR}({_FR})\b|\bje vais {_SMALL_FR}({_FR_WILL})\b"
+    rf"|(?<!\bsi )(?<!\bque )(?<!\bquand )\bje {_SMALL_FR}({_FR})\b|\bje vais {_SMALL_FR}({_FR_WILL})\b")
+# Talking in another way: only change_personality can do that
+_STYLE = re.compile(
+    r"\bi( ll| will){0,1} (talk|speak|sound|keep my answers|keep it (short|brief)|be (brief|briefer|short|concise))\b"
+    r"|\bfrom (now|this moment|here) on\b|\bback to (my )?(normal|usual|regular)\b|\bmy (normal|usual|regular) self\b"
+    r"|\bde acum (incolo|inainte)\b|\b(revin|am revenit) la (normal|felul|modul|stilul)\b|\bvoi (vorbi|raspunde)\b"
     r"|\b(desormais|a partir de maintenant|dorenavant)\b|\b(redeviens|suis redevenue?|reviens a) (la |mon )?normale?\b"
     r"|\bje vais (parler|repondre)\b")
 _DID = re.compile(rf"\bi( ve| have){_NOW} ({_EN_DONE})\b|\bi (just )?({_EN_DONE.replace('|set|', '|')}) (it|that|the|your)\b"
@@ -67,6 +68,11 @@ def cant_open(sentence):
     return any(_CANT_OPEN.search(language.plain(part)) for part in parts)
 
 
+def new_style(sentence):
+    """Does Nova say here that it talks in another way from now on?"""
+    return bool(_STYLE.search(language.plain(sentence)))
+
+
 def only_says_it(sentence, did_something=False, has_alarms=False):
     """Does Nova say here that it does something? did_something: it really did, a moment ago, so "I have set your
     timer" can be true. has_alarms: the same for "I'll remind you"."""
@@ -77,4 +83,4 @@ def only_says_it(sentence, did_something=False, has_alarms=False):
     said = _RO_SA.sub(" ", re.sub(r"\bnu (\w{1,4} )?(voi|am) \w+", " ", said))
     if has_alarms and _REMIND.search(said):
         return False
-    return bool(_DOING.search(said) or not did_something and _DID.search(said))
+    return bool(_DOING.search(said) or _STYLE.search(said) or not did_something and _DID.search(said))

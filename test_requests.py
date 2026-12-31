@@ -7,6 +7,7 @@ import datetime
 import os
 from unittest import mock
 
+import personality
 import test_commands
 
 
@@ -257,6 +258,15 @@ class NoEmptyPromises(RequestTest):
                 self.assertNotIn(promise, str(brain.history))
         self.assertEqual(self.ask(self.none("Of course. I'll open Discord."), opens), ["Of course.", "Opening Discord."])
         self.assertIn('already said "Of course."', self.sent[1])
+
+    def test_asks_again_and_changes_style(self):
+        for promise, lang in (("I'll keep it short from now on.", "en"), ("De acum înainte voi răspunde mai scurt.", "ro"),
+                              ("Je vais être plus bref à partir de maintenant.", "fr")):
+            with self.subTest(promise=promise), mock.patch.object(personality, "set_style") as style:
+                self.ask(self.none(promise), '{"action": "change_personality", "query": "Short and direct"}',
+                         you="Your answers are too long for me", lang=lang)
+                style.assert_called_once_with("Short and direct")
+                self.assertIn("change_personality", self.sent[1])
 
     def test_asks_again_and_is_honest(self):
         cant = "I can't close apps."
