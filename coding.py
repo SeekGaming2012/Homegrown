@@ -109,9 +109,24 @@ def is_starting():
     return _job is not None
 
 
+def _is_ours():
+    """Is LM Studio open for coding mode? If Nova was restarted, coding mode can look off while its
+    model is still loaded. With anything else in it, LM Studio is yours and stays open."""
+    if gaming.coding or not _is_open():
+        return _is_open()
+    try:
+        if _json("daemon", "status", timeout=10)["status"] != "running":
+            return False
+        loaded = _json("ps", timeout=15)
+        return bool(loaded) and all(map(_is_wanted, loaded))
+    except Exception as e:
+        print(f"(coding mode: can't see what LM Studio has loaded, so it stays open: {e})")
+        return False
+
+
 def busy():
-    """Is a model in LM Studio working on an answer right now?"""
-    if _job or not _is_open():
+    """Is the model that "coding mode off" would stop working on an answer right now?"""
+    if _job or not _is_ours():
         return False
     try:
         return any(m.get("status", "idle") != "idle" or m.get("queued") for m in _json("ps"))
@@ -549,7 +564,7 @@ def switch_off(whisper=True):
             _job.set()
             _job = None
         with _work:
-            if _is_open():
+            if _is_ours():
                 _try_lms("unload", "--all")
                 _try_lms("server", "stop")
                 gaming._try(problems, "I couldn't close LM Studio.", _close)
