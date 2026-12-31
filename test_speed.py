@@ -260,6 +260,20 @@ class WholeCommand(test_nova.NovaTest):
         self.assertEqual(at_that_moment, [(True, True)])
         self.assertTrue(wait_for(lambda: self.prepared == ["en", "ro"]), self.prepared)
 
+    def test_no_time_after_an_answer_that_failed(self):
+        """A reminder later on would get the time of that answer."""
+        for problem in (test_nova.PortAudioError("speaker gone"), OSError("no voice")):
+            with self.subTest(problem=problem), \
+                    mock.patch.object(wake, "speak", side_effect=problem), \
+                    mock.patch.object(wake, "listen", self.listen_and_start_the_clock):
+                self.nova_hears("Next song")
+                timing.answered()
+                self.assertNotIn("(answered", self.log.getvalue())
+
+    def listen_and_start_the_clock(self, *args, **kwargs):
+        timing.start(1.0)
+        return self.listen(*args, **kwargs)
+
     def test_no_time_after_a_command_without_an_answer(self):
         timing.start(1.0)
         self.nova_hears("Stop")
