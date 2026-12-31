@@ -270,6 +270,30 @@ class Switching(CodingTest):
         self.assertEqual(self.lm.calls, [])                 # lms would start LM Studio
         self.check_normal()
 
+    def test_off_when_it_is_not_on_keeps_your_own_model(self):
+        self.ollama.loaded.clear()
+        for loaded in (["other/model"], [QWEN, "other/model"], []):
+            for status in ("idle", "generating"):
+                with self.subTest(loaded=loaded, status=status):
+                    self.lm.open = self.lm.serving = True
+                    self.lm.loaded, self.lm.status = list(loaded), status
+                    self.assertEqual(self.say("Coding mode off"), "Coding mode is off.")    # no question
+                    self.assertEqual(self.lm.loaded, loaded)
+                    self.assertTrue(self.lm.open and self.lm.serving)
+                    self.assertEqual(self.lm.closing, [])
+
+    def test_off_when_it_is_not_on_and_lms_does_not_answer(self):
+        self.ollama.loaded.clear()
+        self.lm.open, self.lm.loaded = True, ["other/model"]
+        self.lm.errors["ps"] = "no connection"
+        self.assertEqual(self.say("Coding mode off"), "Coding mode is off.")
+        self.assertEqual((self.lm.loaded, self.lm.closing), (["other/model"], []))
+
+    def test_off_after_a_restart_while_qwen_works(self):
+        self.lm.open, self.lm.loaded, self.lm.status = True, [QWEN], "generating"
+        self.assertEqual(self.say("Coding mode off"), "Qwen is still working. Are you sure?")
+        self.assertTrue(self.lm.open)
+
     def test_off_while_loading(self):
         self.lm.finish.clear()
         self.say("Coding mode on")
