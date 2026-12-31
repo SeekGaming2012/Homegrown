@@ -6,6 +6,7 @@ Uses the same fakes as test_nova.py, so it needs none of those devices.
 import contextlib
 import ctypes
 import io
+import itertools
 import types
 import unittest
 from unittest import mock
@@ -177,8 +178,8 @@ class Whisper(DeviceTest):
 
     def test_what_was_heard_before_the_beep_is_thrown_away(self):
         """Or the end of "Hey Nova" is part of your command."""
-        blocks = [np.full((800, 1), 0.5, np.float32)] + [np.zeros((1600, 1), np.float32)] * 60
-        stream = mock.Mock(read_available=800, read=mock.Mock(side_effect=[(b, False) for b in blocks]))
+        blocks = itertools.chain([np.full((800, 1), 0.5, np.float32)], itertools.repeat(np.zeros((1600, 1), np.float32)))
+        stream = mock.Mock(read_available=800, read=lambda n: (next(blocks), False))
         with ears.EarlyWords(stream) as early:
             pass
         self.assertEqual(np.abs(early.recording.audio).max(initial=0), 0)

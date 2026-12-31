@@ -164,13 +164,16 @@ class DuringTheBeep(HearingTest):
     NOVA = np.full(19200, 0.4, dtype=np.float32)      # 1.2 seconds with "Hey Nova" in it
 
     def hear(self, mic, just_heard=None, beep=1.0):
-        """Beep for a second, then listen."""
+        """Beep for a second, then listen. Whisper needs 0.4 seconds of sound."""
+        def recorded():
+            self.stopped = mic.seconds
         mic.beep_until = beep
         with ears.EarlyWords(mic, just_heard) as early:
             while mic.seconds < beep:
                 time.sleep(0.001)
             mic.beep_until = None
-        return ears.listen(mic, early=early)
+        with mock.patch.object(ears._InBackground, "is_alive", lambda thread: mic.seconds - self.stopped < 0.4):
+            return ears.listen(mic, on_recorded=recorded, early=early)
 
     def test_in_one_breath(self):
         """"Hey Nova, open Steam", without waiting for the beep."""
@@ -187,6 +190,23 @@ class DuringTheBeep(HearingTest):
         for voice_goes_on in (0, 0.1, 0.2):
             self.assertEqual(self.hear(Mic((voice_goes_on, 0.5)), self.NOVA), "")
         self.assertEqual(self.given, [])
+
+    def test_nova_wakes_up_at_the_hey(self):
+        """The rest of "Hey Nova" is no command, and what you say after the beep still is."""
+        for before, pause in ((0, 1.0), (0, 3), (0.6, 3)):      # sometimes even before the "Hey"
+            self.given.clear()
+            self.whisper = lambda audio: "Hey Nova." if len(self.given) == 1 else "open Steam"
+            with self.subTest(before=before, pause=pause):
+                self.assertEqual(self.hear(Mic((before, 0), (0.8, 0.5), (pause, 0), (1, 0.3)), self.NOVA), "open Steam")
+                self.assertEqual(len(self.given), 2)
+                self.assertGreaterEqual(np.count_nonzero(self.given[1] == np.float32(0.3)), 16000)
+
+    def test_only_the_wake_word(self):
+        self.whisper = lambda audio: "Hey Nova."
+        mic = Mic((0.8, 0.5))
+        self.assertEqual(self.hear(mic, self.NOVA), "")
+        self.assertEqual(len(self.given), 1)
+        self.assertLess(mic.seconds, 9)
 
     def test_waiting_for_the_beep_still_works(self):
         mic = Mic((3, 0), (1, 0.5))

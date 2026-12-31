@@ -305,7 +305,7 @@ class EveryStep(Quietly):
         mouth._voice_for = lambda lang: mock.Mock(synthesize_wav=synthesize)
         mouth.sounds = mock.Mock(play=lambda audio, rate, stop: timing.answered())
         with mock.patch.multiple(ears, _model=object(), speech_ended=time.time() - 0.8, _transcribe=lambda audio: "Hi",
-                                 _Recording=mock.Mock(return_value=mock.Mock(one_breath=False, goes_on=lambda busy: False))):
+                                 _Recording=mock.Mock(return_value=mock.Mock(audio=[], woke_up=0, goes_on=lambda busy: False))):
             ears.listen(mock.Mock(read_available=0))
         mouth.speak("Hello.")
         self.assertRegex(self.log.getvalue(), r"\(answered 0\.8s after you stopped talking: silence 0\.8, "
