@@ -371,6 +371,25 @@ class ChoosingTheLanguage(unittest.TestCase):
         for last in ("en", "ro", "fr"):
             self.assertEqual(self.understand({"ru": 0.9}, written, last)[1], last)
 
+    def test_english_with_an_accent(self):
+        """From the log on a real PC: both became Romanian, because that fitted the sound a little better."""
+        written = {"en": ("Timer.", -0.72), "ro": ("Timer.", -0.60), "fr": ("Timer.", -0.80)}
+        self.assertEqual(self.understand({"en": 0.19, "ro": 0.11, "fr": 0.05}, written), ("Timer.", "en"))
+        written = {"en": ("Set a timer.", -0.57), "ro": ("Set a timer.", -0.51), "fr": ("Set a timer.", -0.59)}
+        for last in ("en", "ro"):
+            self.assertEqual(self.understand({"en": 0.02, "ro": 0.01, "fr": 0.0}, written, last)[1], "en")
+
+    def test_another_language_after_english(self):
+        """What Whisper really wrote for a Romanian and a French voice."""
+        for probs, written, lang in (
+                ({"en": 0.03, "ro": 0.042, "fr": 0.016}, {"en": ("What are you doing?", -0.67),
+                 "ro": ("Ce mai faci?", -0.38), "fr": ("Que mai faç ?", -0.76)}, "ro"),
+                ({"en": 0.154, "ro": 0.006, "fr": 0.338}, {"en": ("Love.", -0.79), "ro": ("Da.", -0.52),
+                 "fr": ("Deux.", -0.86)}, "ro"),
+                ({"en": 0.053, "ro": 0.001, "fr": 0.024}, {"en": ("Alright.", -0.9), "ro": ("Arrête.", -0.62),
+                 "fr": ("Arrête.", -0.38)}, "fr")):
+            self.assertEqual(self.understand(probs, written), (written[lang][0], lang))
+
     def test_invented_commands(self):
         for text, fit, command in (("Coding mode on.", -0.97, ""), ("Coding mode on.", -0.3, "Coding mode on."),
                                    ("Open WhatsApp.", -0.8, "Open WhatsApp."), ("Cough. Cough.", -1.02, ""),

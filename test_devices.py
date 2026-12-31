@@ -161,6 +161,7 @@ class Whisper(DeviceTest):
 
     def test_language(self):
         ears.load_best()
+        self.text = "Spotify"          # "Open Spotify" would show that it was English
         for probabilities, last, lang in (
                 ([("ro", 0.8), ("en", 0.1)], "en", "ro"),
                 ([("it", 0.4), ("ro", 0.55), ("en", 0.05)], "en", "ro"),       # Nova speaks no Italian

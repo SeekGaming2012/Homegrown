@@ -138,7 +138,10 @@ NOTHING = -9.0
 DOUBT = -1.0            # text that fits the sound worse than this is invented
 DOUBT_HINTS = -0.6      # stricter for a command from the hint words: a cough was once "Coding mode on."
 SURE = 0.5              # below this, Whisper is only guessing which language you speak
-SAME_LANGUAGE = 0.1     # head start for the language you used last, when Nova has to compare them
+# When Nova has to compare the languages (see _best_language), next to how well the text fits the sound:
+SAME_LANGUAGE = 0.15    # head start for the language you used last
+SOUNDS_LIKE = 0.05      # how much Whisper's own guess counts
+OTHER_WORDS = 0.4       # for text with the words of another language, like "Set a timer" as Romanian
 
 
 def _is_hint(text, hints):
@@ -182,6 +185,16 @@ def _transcribe(audio):
         return _in_your_language(np.concatenate(collect_chunks(audio, parts)[0]))     # skip silent parts
 
 
+def _best_language(probs, tried):
+    """The language you most likely spoke. probs: Whisper's guess, tried: what it wrote down in each language.
+    How well the text fits isn't enough: in English with an accent, Romanian often fits just as well."""
+    def score(code):
+        text, fit = tried[code]
+        return (fit + SOUNDS_LIKE * np.log(max(probs[code], 0.02)) + (SAME_LANGUAGE if code == last_language else 0)
+                - (OTHER_WORDS if language.not_in(text, code) else 0))
+    return max(tried, key=score) if any(text for text, _ in tried.values()) else last_language
+
+
 def _in_your_language(audio):
     """Find out which language you speak, and write down what you said."""
     global last_language
@@ -199,11 +212,10 @@ def _in_your_language(audio):
     if ours[lang] >= SURE:
         text = _write_down(audio, lang)[0]
     else:
-        # A short command like "mai tare" says little about the language. Write it down in each one, and take
-        # the one that fits the sound best. The slowest part of Whisper's work is not done again for this.
+        # A short command like "mai tare" says little about the language. Write it down in each one, and
+        # compare them. The slowest part of Whisper's work is not done again for this.
         tried = {code: _write_down(audio, code) for code in ours}
-        fits = {code: fit + (SAME_LANGUAGE if code == last_language else 0) for code, (_, fit) in tried.items()}
-        lang = max(fits, key=fits.get) if any(text for text, _ in tried.values()) else last_language
+        lang = _best_language(ours, tried)
         text = tried[lang][0]
         found += "; how well it fits: " + ", ".join(f"{c} {fit:.2f}" for c, (_, fit) in tried.items())
     last_language = lang

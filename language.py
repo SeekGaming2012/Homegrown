@@ -27,6 +27,17 @@ HINTS = {"en": f"{_WAKE}. Open Spotify. Open Claude. Launch FC 27. Close Phasmop
                "Active le mode code. Quels sont mes rappels ? Discord, Steam, Obsidian, Chrome, LM Studio."}
 
 
+# Words that are only used in one of the languages. Told that you speak Romanian, Whisper still writes
+# "Set a timer" when it hears that, so the words show that it was English after all: see not_in().
+_ONLY_IN = {"en": "the is it what how you your my and for of to on off up down open close set turn stop start this that i "
+                  "can please with one ten minutes hours today",
+            "ro": "si e ce cum cat imi mi o la cu din nu sa peste deschide inchide porneste opreste pune seteaza ore "
+                  "azi mai tare incet",
+            "fr": "le les une des du et est il elle je tu vous mon mes que quel quelle dans pour sur ouvre ferme mets lance "
+                  "arrete active plus heure heures rappelle moi musique"}
+_ONLY_IN = {code: set(words.split()) for code, words in _ONLY_IN.items()}
+
+
 def plain(text):
     """Only lowercase words without accents: "Oprește, te rog!" -> "opreste te rog"."""
     text = unicodedata.normalize("NFD", text.lower())
@@ -95,6 +106,13 @@ def command(text):
             said, first = said[small.end():], after
     said = _VERBS.get(first, first) + said[len(first):]
     return re.sub(rf"^({'|'.join(sorted(set(_VERBS.values())))}) (mi|moi)(?= )", r"\1", said)     # "pune-MI", "mets-MOI"
+
+
+def not_in(text, code):
+    """Does this text have more words from another language than from this one?"""
+    said = plain(text).split()
+    count = {c: sum(word in words for word in said) for c, words in _ONLY_IN.items()}
+    return max(count.values()) > count[code]
 
 
 def setting():
