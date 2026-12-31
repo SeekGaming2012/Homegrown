@@ -122,6 +122,11 @@ def _try(problems, problem, func, *args):
         return False
 
 
+def _start_game(game, problems):
+    if game and _try(problems, "I couldn't start the game.", actions.ACTIONS[f"open_game_{game}"]):
+        problems.append("Starting the game.")
+
+
 def switch_on(said=""):
     """Turn gaming mode on. Returns the sentences to say."""
     problems = []
@@ -142,15 +147,12 @@ def switch_on(said=""):
                 _try(problems, "I couldn't open Discord.", _open_app, "Discord")
             if config.GAMING_VOLUME is not None:
                 _try(problems, "I couldn't set the volume.", _set_volume, config.GAMING_VOLUME)
-        game = _game_in(said)
-        if game and _try(problems, "I couldn't start the game.",
-                         actions.ACTIONS[f"open_game_{game}"]):
-            problems.append("Starting the game.")
+        _start_game(_game_in(games_said(said)[0]), problems)      # not a game that you want to stop
         return [f"Gaming mode is {'on' if on else 'off'}."] + problems
 
 
-def switch_off():
-    """Back to the normal model and Whisper. Returns the sentences to say."""
+def switch_off(game=None):
+    """Back to the normal model and Whisper. game: start this one after that. Returns the sentences to say."""
     problems = []
     with lock:
         with loading:
@@ -160,6 +162,7 @@ def switch_off():
         if not on and not coding:
             _try(problems, "I couldn't switch Whisper, so I'm keeping the one I had.",
                  _switch_whisper, False)
+        _start_game(game, problems)
         return [f"Gaming mode is {'on' if on else 'off'}."] + problems
 
 
@@ -178,14 +181,56 @@ _OTHER_WORDS = set("open up of i said on turn start enable activate switch to pl
                    "vreau treci deschide da drumul pe lanseaza "
                    "active activer lance mets passe demarre en le la du pour avec s il te plait "
                    "allume ouvre toi je veux voudrais "
-                   "maintenant et".split())
+                   "maintenant et then also apoi puis".split())
+
+# "Stop Phasmophobia and turn on gaming mode": these are about the game, and not about the mode
+_STOP = (r"(?:stop|close|quit|exit|end|kill|shut down|turn off|switch off|opreste|inchide|iesi|scoate|stinge"
+         r"|arreter?|quitter?|fermer?|couper?|stopper?|sors|eteins|enleve)")
+_START = (r"(?:open|start|launch|play|turn on|switch on|porneste|deschide|lanseaza|activeaza|intra|pune|da drumul"
+          r"|ouvre|lancer?|demarrer?|allumer?|active|mets|joue)")
+_AND = r"(?:and|si|et)"
+_THE = r"(?:(?:up|the|game|la|in|pe|din|jocul|le|les|jeu|de|du|a) )*"
+
+
+def _game_names():
+    """The games from GAMES, as a pattern."""
+    names = [re.escape(g).replace("_", " ?") for g, app_id in actions.GAMES.items() if app_id]
+    return rf"\b(?:{'|'.join(names) or '(?!)'})\b"
+
+
+def games_said(text):
+    """The games that have their own verb: "stop Phasmophobia", "open FC 27".
+    Returns (the rest of the text, the games to start, the games to stop). The rest still names those to start."""
+    name = _game_names()
+    some = rf"{_THE}{name}(?: (?:{_AND} )?{_THE}{name})*"
+    start, stop = [], []
+
+    def take(games, keep):
+        def without(found):
+            names = re.findall(name, found[0])
+            games.extend(map(_game_in, names))
+            return " ".join(names) if keep else ""
+        return without
+
+    rest = language.command(text)
+    rest = re.sub(rf"\b(?:{_STOP} {some}|(?:turn|switch|shut) {some} (?:off|down))\b", take(stop, False), rest)
+    rest = re.sub(rf"\b(?:{_START} {some}|(?:turn|switch) {some} on)\b", take(start, True), rest)
+    return " ".join(rest.split()), start, stop
 
 
 def command(text):
     """ "on" or "off" for a clear "gaming mode" command (English, Romanian, French), or
-    None for anything else: then the AI model decides, like for any other sentence."""
+    None for anything else: then the AI model decides, like for any other sentence.
+    It can also start or stop a game in the same sentence: see games_said()."""
+    rest, _, stop = games_said(text)
+    if len(stop) > 1 or re.search(rf"\bleave {_THE}{_game_names()}", rest):
+        return None                                     # Nova can only ask about closing one game
+    if stop and re.fullmatch(_MODE, rest):
+        return None                                     # "Stop Phasmophobia, gaming mode": on or off?
+    if stop and re.fullmatch(rf"{_AND} (?:the )?{_MODE}", rest):
+        return "off"                                    # "stop Phasmophobia and gaming mode"
     games = {w for g in actions.GAMES for w in g.split("_") + [g.replace("_", "")]}
-    return mode_command(text, _MODE, on, games)
+    return mode_command(rest, _MODE, on, games)
 
 
 def mode_command(text, mode, is_on, extra_words):

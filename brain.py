@@ -110,6 +110,7 @@ def apply_personality():
 # An action waiting for "yes" (e.g. closing a game). wake.py asks and runs it with confirmed().
 pending_action = None
 _pending_said = ""     # what you said, if that is needed again after the "yes"
+_pending_stop = None   # the game to ask about after that
 _pending_data = {}     # which note, timer or reminder to delete after the "yes"
 _asked_which_before = None      # the same, from the question before this one
 _asked_which = None    # the delete action that found more than one, so your next answer can be "the milk one"
@@ -292,22 +293,31 @@ def _mode_switched(sentences, lang):
     return _Ready(" ".join(translate(s, lang) for s in sentences))
 
 
-def _ask_first(action, said=""):
-    global pending_action, _pending_said
-    pending_action, _pending_said = action, said
+def _ask_first(action, said="", stop=None):
+    global pending_action, _pending_said, _pending_stop
+    pending_action, _pending_said, _pending_stop = action, said, stop
     return "Qwen is still working. Are you sure?"
 
 
-def gaming_mode(turn_on, said, lang, sure=False):
+def _ask_to_close(action):
+    global pending_action
+    pending_action = action
+    game = action.replace("close_game_", "").replace("_", " ")
+    return f"Are you sure you want to close {game}? Anything not saved will be lost. Say yes or no."
+
+
+def gaming_mode(turn_on, said, lang, sure=False, start=None, stop=None):
     """Switch gaming mode and return what to say. said: may name a game to start.
-    sure: don't ask if coding mode may be turned off while its model is working."""
+    sure: don't ask if coding mode may be turned off while its model is working.
+    start: the game to start when it's off. stop: the game that you want to close too."""
     problems = []
     if turn_on and gaming.coding:          # only one of the two modes can be on
         if not sure and coding.busy():
-            return _ask_first("gaming_mode_on", said)
+            return _ask_first("gaming_mode_on", said, stop)
         problems = coding.switch_off(whisper=False)[1:]
-    sentences = gaming.switch_on(said) if turn_on else gaming.switch_off()
-    return _mode_switched(sentences + problems, lang)
+    sentences = gaming.switch_on(said) if turn_on else gaming.switch_off(start)
+    question = [_ask_to_close(f"close_game_{stop}")] if stop else []
+    return _mode_switched(sentences + problems + question, lang)
 
 
 def coding_mode(turn_on, lang, sure=False):
@@ -327,7 +337,7 @@ def coding_mode(turn_on, lang, sure=False):
 def confirmed(action, lang):
     """You said yes: do the action that was waiting, and return what to say."""
     if action == "gaming_mode_on":
-        return gaming_mode(True, _pending_said, lang, sure=True)
+        return gaming_mode(True, _pending_said, lang, sure=True, stop=_pending_stop)
     if action == "coding_mode_off":
         return coding_mode(False, lang, sure=True)
     if action in _DELETES:
@@ -391,7 +401,7 @@ def _handle(raw):
     if not isinstance(data, dict):
         data = {}  # valid JSON but not an object, like []: treat it as no answer
 
-    global pending_action, was_private
+    global was_private
     action = data.get("action", "none")
     if isinstance(action, dict):  # {"action": {"none": "It's Tuesday."}}, sometimes when you ask the date
         data, action = {"reply": action.get("none")}, "none"
@@ -404,9 +414,7 @@ def _handle(raw):
     if action == "play_pause" and commands.wants_pause(history[-2]["content"].partition("] ")[2]):
         return actions.pause_music()         # the play/pause key would start the music if nothing is playing
     if action in actions.NEEDS_CONFIRM:
-        pending_action = action
-        game = action.replace("close_game_", "").replace("_", " ")
-        return f"Are you sure you want to close {game}? Anything not saved will be lost. Say yes or no."
+        return _ask_to_close(action)
     was_private = action in ("use_clipboard", "look_at_screen")
     if action == "use_clipboard":
         print("(reading the clipboard)")
@@ -414,7 +422,8 @@ def _handle(raw):
     if action in ("gaming_mode_on", "gaming_mode_off"):
         # history[-2] is what the user said: the small model sometimes leaves out the game
         said = f'{data.get("query")} {history[-2]["content"]}'
-        return gaming_mode(action == "gaming_mode_on", said, _lang)
+        games = {key: data.get(key) for key in ("start", "stop")} if was_instant else {}    # see commands.py
+        return gaming_mode(action == "gaming_mode_on", said, _lang, **games)
     if action in ("coding_mode_on", "coding_mode_off"):
         return coding_mode(action == "coding_mode_on", _lang)
     if action == "look_at_screen":

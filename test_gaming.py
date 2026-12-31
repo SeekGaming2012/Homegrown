@@ -133,6 +133,24 @@ class Switching(GamingTest):
         self.check(on=True)
         self.assertEqual(self.opened, ["Discord", "phasmophobia"])
 
+    def test_on_and_stop_a_game(self):
+        self.addCleanup(setattr, brain, "pending_action", None)
+        self.assertEqual(self.say("Stop Phasmophobia and turn on gaming mode"),
+                         "Gaming mode is on. Are you sure you want to close phasmophobia? "
+                         "Anything not saved will be lost. Say yes or no.")
+        self.check(on=True)
+        self.assertEqual(self.opened, ["Discord"])              # it doesn't start the game that you stop
+        self.assertEqual(brain.pending_action, "close_game_phasmophobia")
+
+    def test_off_and_start_a_game(self):
+        self.say("Gaming mode")
+        self.opened.clear()
+        self.assertEqual(self.say("Turn off gaming mode and open FC 27"), "Gaming mode is off. Starting the game.")
+        self.check(on=False)
+        self.assertEqual(self.opened, ["fc_27"])
+        self.assertEqual(self.say("Oprește modul gaming și deschide FC 27", "ro"),
+                         f"{phrases.lookup('Gaming mode is off.', 'ro')} Pornesc jocul.")
+
     def test_game_names_as_whisper_writes_them(self):
         for text in ("gaming mode for FC 27", "Gaming mode for FC27.", "mode jeu pour FC-27"):
             with self.subTest(text=text):
@@ -292,6 +310,35 @@ class Words(GamingTest):
                 self.assertEqual(gaming.command(text), "on", text)
         with mock.patch.object(gaming, "on", True):
             self.assertEqual(gaming.command("Leave gaming mode"), "off")
+
+    def test_with_a_command_for_a_game(self):
+        for text, wanted in {
+                "Stop Phasmophobia and turn on gaming mode": ("on", [], ["phasmophobia"]),
+                "Turn Phasmophobia off, then gaming mode on.": ("on", [], ["phasmophobia"]),
+                "Gaming mode on and close FC 27": ("on", [], ["fc_27"]),
+                "Gaming mode and close FC 27": ("on", [], ["fc_27"]),
+                "Stop Phasmophobia and turn off gaming mode": ("off", [], ["phasmophobia"]),
+                "Stop Phasmophobia and gaming mode": ("off", [], ["phasmophobia"]),
+                "Close Phasmophobia, open FC27 and turn on gaming mode": ("on", ["fc_27"], ["phasmophobia"]),
+                "Turn off gaming mode and open FC 27": ("off", ["fc_27"], []),
+                "Launch FC 27 and turn off gaming mode": ("off", ["fc_27"], []),
+                "Închide Phasmophobia și pornește modul gaming": ("on", [], ["phasmophobia"]),
+                "Oprește modul gaming și deschide FC 27": ("off", ["fc_27"], []),
+                "Ferme Phasmophobia et active le mode jeu": ("on", [], ["phasmophobia"]),
+                "Arrête le mode jeu et lance FC 27": ("off", ["fc_27"], []),
+                "Turn off gaming mode for Phasmophobia": ("off", [], []),
+                # not clear, or more than Nova can do at once: the model decides
+                "Stop Phasmophobia, gaming mode": (None, [], ["phasmophobia"]),
+                "Stop Phasmophobia and FC 27 and turn on gaming mode": (None, [], ["phasmophobia", "fc_27"]),
+                "Leave Phasmophobia on and turn on gaming mode": (None, [], []),
+                "Don't stop Phasmophobia and turn on gaming mode": (None, [], ["phasmophobia"])}.items():
+            with self.subTest(text=text):
+                self.assertEqual((gaming.command(text), *gaming.games_said(text)[1:]), wanted)
+
+    def test_no_games(self):
+        with mock.patch.object(actions, "GAMES", {"new_game": None}):
+            self.assertEqual(gaming.command("Turn off gaming mode"), "off")
+            self.assertEqual(gaming.games_said("Open FC 27 now"), ("open fc 27", [], []))
 
     def test_misheard_off(self):
         heard = ("Gaming Mode Open", "I said gaming mode up", "Gaming mode of.")

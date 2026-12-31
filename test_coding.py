@@ -1216,6 +1216,16 @@ class QwenIsWorking(CodingTest):
         self.assertFalse(self.lm.open)
         self.check(on=True)
 
+    def test_gaming_mode_and_stop_a_game(self):
+        closed = mock.Mock(return_value="Game closed.")
+        with mock.patch.dict(actions.ACTIONS, close_game_phasmophobia=closed):
+            self.hear("Stop Phasmophobia and turn on gaming mode", "Yes", "Yes")
+        self.assertEqual(self.said, [
+            self.QUESTION, "Closing.", "Gaming mode is on. Are you sure you want to close phasmophobia? Anything not "
+            "saved will be lost. Say yes or no.", "Closing.", "Game closed."])
+        closed.assert_called_once_with()
+        self.check(on=True)
+
     def test_gaming_mode_no(self):
         self.hear("Gaming mode", "No")
         self.assertEqual(self.said, [self.QUESTION, "Okay, coding mode stays on."])

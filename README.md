@@ -311,7 +311,7 @@ If several timers or reminders match, Nova lists them and cancels nothing. If it
 
 ## Gaming mode
 
-Say "gaming mode" and Nova moves to the processor, so the graphics card is free for your game. It uses a small AI model and a small Whisper, unloads the big ones, and opens Discord. "Gaming mode for Phasmophobia" also starts the game, if it is in `GAMES` in `actions.py`. Say "gaming mode off" or "stop gaming mode" to go back. That does not close the game or Discord.
+Say "gaming mode" and Nova moves to the processor, so the graphics card is free for your game. It uses a small AI model and a small Whisper, unloads the big ones, and opens Discord. "Gaming mode for Phasmophobia" also starts the game, if it is in `GAMES` in `actions.py`. Say "gaming mode off" or "stop gaming mode" to go back. That does not close the game or Discord. You can add a game with its own verb: "stop Phasmophobia and turn on gaming mode" (Nova asks before it closes the game) or "turn off gaming mode and open FC 27".
 
 It also works in Romanian ("modul gaming", "oprește modul gaming") and French ("mode jeu", "arrête le mode jeu"), and in the tray menu, where a tick shows that it is on. After a restart it is always off.
 
