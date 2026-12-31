@@ -235,6 +235,15 @@ class Tray(SettingsTest):
         self.assertIsNone(self.tray._icon)
 
 
+def broken(wrong):
+    """openWakeWord, which loads nothing at all if one of the wake words is wrong."""
+    def load_model(wakeword_models, **_):
+        if wrong in wakeword_models:
+            raise ValueError(f"no model for {wrong}")
+        return mock.DEFAULT
+    return mock.Mock(side_effect=load_model)
+
+
 class Starting(SettingsTest):
     """wake.py from the first line until it listens. The fake microphone presses Ctrl+C then."""
 
@@ -266,10 +275,22 @@ class Starting(SettingsTest):
             self.assertEqual(self.start()[1], ["hey_jarvis"])          # the file is gone: still reachable
             open(name, "w").close()
             self.assertEqual(self.start()[1], [name, "hey_jarvis"])
-            damaged = mock.Mock(side_effect=[ValueError("damaged"), mock.Mock()])
-            self.assertEqual(self.start(damaged), (KeyboardInterrupt, ["hey_jarvis"]))
+            self.assertEqual(self.start(broken(name)), (KeyboardInterrupt, ["hey_jarvis"]))
             config.EXTRA_WAKE_WORDS = []
             self.assertEqual(self.start()[1], [name])
+
+    def test_wrong_backup_wake_word(self):
+        """Only the wrong one is left out: "Hey Nova" and the other backups keep working."""
+        os.mkdir("wakewords")
+        name = "wakewords/hey_nova.onnx"
+        open(name, "w").close()
+        for extra, left in ((["hey_jarvs"], []), (["hey_jarvs", "hey_jarvis"], ["hey_jarvis"])):
+            with mock.patch.multiple(config, WAKE_WORD=name, EXTRA_WAKE_WORDS=extra), \
+                    contextlib.redirect_stdout(io.StringIO()) as log:
+                self.assertEqual(self.start(broken("hey_jarvs")), (KeyboardInterrupt, [name] + left))
+            self.assertIn("Backup wake word 'hey_jarvs' could not be loaded", log.getvalue())
+            self.assertNotIn("using Hey Jarvis", log.getvalue())
+            self.assertIn("Say 'Hey Nova" + (" (or Hey Jarvis)'" if left else "'"), log.getvalue())
 
 
 if __name__ == "__main__":

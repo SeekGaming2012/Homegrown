@@ -311,16 +311,21 @@ def check_wake_word(config):
             "Nova also downloads them by itself the first time it starts, if there is internet then.")
         offers.append(("Download the wake word files? (about 20 MB)", get_wake_files))
         return
+    extra = [w for w in config.EXTRA_WAKE_WORDS if w != own]
     try:
+        from wakescore import load_wake_words
         with quiet():
-            Model(wakeword_models=[own] + [w for w in config.EXTRA_WAKE_WORDS if w != own],
-                  inference_framework="onnx")
+            _, good = load_wake_words(Model, own, extra)
     except Exception as e:
         say(MISSING, f"The wake word can't be loaded: {short(e)}",
             f"If WAKE_WORD in config.py is right, delete this folder and run this check again:\n"
             f"{os.path.dirname(next(iter(files)))}")
         return
     say(READY, f"Wake word: {config.WAKE_PHRASE if own == config.WAKE_WORD else 'Hey Jarvis'}")
+    for word in extra:
+        if word not in good:
+            say(NOTE, f"The backup wake word \"{word}\" can't be loaded, so Nova works without it.",
+                "Check EXTRA_WAKE_WORDS in config.py.")
 
 
 # ---- Faster, or extra ----

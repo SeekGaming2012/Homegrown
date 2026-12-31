@@ -17,7 +17,7 @@ import wave
 import numpy as np
 
 import config
-from wakescore import FRAME, Scorer
+from wakescore import FRAME, Scorer, load_wake_words
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SAID = os.path.join(HERE, "recordings", "wake_word")       # one "Hey Nova" in every file
@@ -129,7 +129,7 @@ def load_detector():
     openwakeword.utils.download_models()
     main = getattr(config, "WAKE_WORD", "hey_jarvis")
     extra = [w for w in getattr(config, "EXTRA_WAKE_WORDS", ["hey_jarvis"]) if w != main]
-    return Model(wakeword_models=[main] + extra, inference_framework="onnx")
+    return load_wake_words(Model, main, extra)[0]
 
 
 def report(detector):

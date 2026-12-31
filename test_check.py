@@ -271,6 +271,12 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(self.downloaded, ["features.onnx"])
         self.assertIn("Wake word: Hey Nova", self.wake_word())
         self.assertIn("can't be loaded", self.wake_word(mock.Mock(side_effect=ValueError("bad file"))))
+        def no_jarvis(wakeword_models, **_):
+            if "hey_jarvis" in wakeword_models:
+                raise ValueError("wrong name")
+        out = self.wake_word(no_jarvis)
+        self.assertIn("Wake word: Hey Nova", out)
+        self.assertIn("The backup wake word \"hey_jarvis\" can't be loaded", out)
         os.remove(config.WAKE_WORD)
         out = self.wake_word()
         self.assertIn("is missing, so Nova only listens to \"Hey Jarvis\"", out)

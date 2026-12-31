@@ -218,7 +218,7 @@ python -m unittest
 | `CODING_APPS` | Other apps to open with coding mode, by their Start menu names, like `["Visual Studio Code"]`. `[]` (default) = only LM Studio |
 | `WAKE_WORD` | `"wakewords/hey_nova.onnx"` (default, included), `"hey_jarvis"` (built in), or your own trained model |
 | `WAKE_PHRASE` | How the wake word is written in messages, like `"Hey Nova"` |
-| `EXTRA_WAKE_WORDS` | Backup wake words that also work, default `["hey_jarvis"]`. `[]` turns them off |
+| `EXTRA_WAKE_WORDS` | Backup wake words that also work, default `["hey_jarvis"]`. `[]` turns them off. One that can't be loaded is left out, and the log says so |
 | `WAKE_THRESHOLD` | How sure Nova must be that it heard the wake word, `0` to `1` (default `0.3`). Lower it if Nova misses you, raise it if it wakes up by accident (see "Tuning the wake word") |
 | `HOTKEY` | Key that works like the wake word, `"F1"` to `"F12"` (default `"F9"`). `None` turns it off |
 | `PIPER_VOICE` | Path to the Piper voice file |
