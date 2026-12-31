@@ -437,8 +437,10 @@ def _handle(raw):
         if wish == "no":
             return "Okay, I won't delete anything."
         clear = (wish == "yes" or _asked_which_before == action) and not (action == "delete_notes" and all_first)
-        return _delete(action, data, _lang, None if was_instant else
-                       lambda thing: not (clear and commands.names(said, thing)))
+        # "Stop the alarm" can be about one that just rang: ask before cancelling another one that is left
+        alarm = action == "cancel_alarm" and commands.only_says_alarm(said)
+        return _delete(action, data, _lang, None if was_instant and not alarm else
+                       lambda thing: alarm or not (clear and commands.names(said, thing)))
     if action == "set_reminder":
         _right_day(data, history[-2]["content"].partition("] ")[2])
     if action != "none":

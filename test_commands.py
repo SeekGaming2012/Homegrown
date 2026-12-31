@@ -357,6 +357,29 @@ class Timers(CommandTest):
         self.assertEqual(brain.think_stream("I don't need any of my timers", None)[0],
                          "Cancelled 2 timers: 10 minutes and 25 minutes.")
 
+    def test_stop_the_alarm_asks_first(self):
+        """A timer just rang and is gone: "stop the alarm" must not cancel the reminder that is left."""
+        self.model = {"Could you stop the alarm": '{"action": "cancel_alarm", "kind": "reminder", "text": "pills"}'}
+        self.add(text="take the pills", left=60)
+        question = "Should I cancel the reminder: take the pills? Say yes or no."
+        self.assertEqual(self.say("Stop the alarm"), question)
+        self.assertEqual(self.saved(), ["0"])
+        self.say("No")
+        self.assertEqual(self.saved(), ["0"])
+        self.assertEqual(brain.think_stream("Could you stop the alarm", None)[0], question)
+        self.assertEqual(self.saved(), ["0"])
+        self.say("No")
+        self.say("Stop the alarm")
+        self.say("Yes")
+        self.assertEqual(self.saved(), [])
+
+    def test_stop_the_alarm_asks_before_another_timer(self):
+        self.add(minutes=25)
+        self.assertEqual(self.say("Stop the alarm"), "Should I cancel the timer for 25 minutes? Say yes or no.")
+        self.assertEqual(self.saved(), ["0"])
+        self.say("No")
+        self.assertEqual(self.say("Cancel all alarms"), "Cancelled 1 timer: 25 minutes.")
+
     def test_not_saved_means_not_cancelled(self):
         self.add(minutes=10)
         with mock.patch.object(actions, "_save_list", side_effect=OSError("disk full")), self.assertRaises(OSError):
