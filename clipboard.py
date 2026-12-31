@@ -5,11 +5,16 @@
 so you can paste it (Ctrl+V). Everything stays on your PC.
 """
 import ctypes
+import re
 import time
 from ctypes import wintypes
 
+import coding
+import config
+import emojis
 import gaming
 
+new_code = ""           # the code that was put on the clipboard last
 MAX_CHARS = 8000        # longer text is cut so it (and a translation of it) fits in the model's memory (~3 pages)
 CF_UNICODETEXT = 13
 GMEM_MOVEABLE = 0x0002
@@ -71,11 +76,19 @@ def set_text(text):
         _user32.CloseClipboard()
 
 
+def _say(text):
+    """One of Nova's own sentences, in the language you speak."""
+    import brain            # imported here because brain.py imports this file
+    return brain.translate(text, brain._lang)
+
+
 def ask(task, language_name="English"):
     """Do the task (summarise, translate, explain...) with the copied text."""
+    if gaming.coding:
+        return _ask_coding_model(task, language_name)
     text = get_text().strip()
     if not text:
-        return "Your clipboard is empty, or it has a picture instead of text. Copy some text first."
+        return _say("Your clipboard is empty, or it has a picture instead of text. Copy some text first.")
     cut = len(text) > MAX_CHARS
     text = text[:MAX_CHARS]
     task = task or "Summarise this."
@@ -83,19 +96,65 @@ def ask(task, language_name="English"):
               + ("(The text was too long and has been cut off here.)\n" if cut else "")
               + f"Task: {task}\n"
               f"Answer in {language_name}, unless the task asks for another language. "
-              "It is read out loud: no markdown, no bullet points, no code blocks. "
+              "It is read out loud: no markdown, no bullet points, no code blocks, no emojis. "
               "Keep it short (at most 5 sentences) unless the task is a translation; "
               "then give the full translation and nothing else.")
     try:
         answer = gaming.ask(prompt, timeout=180)
     except Exception as e:
         print("(clipboard question failed:", e, ")")
-        return "I couldn't work on what you copied right now."
+        return _say("I couldn't work on what you copied right now.")
     if not answer:
-        return "I couldn't make sense of what you copied."
+        return _say("I couldn't make sense of what you copied.")
     copied = set_text(answer)   # so you can paste the summary or translation
     print(f"(clipboard: {len(text)} characters{' (cut)' if cut else ''}, answer {'' if copied else 'NOT '}copied back)")
     if not copied:
-        import brain            # imported here because brain.py imports this file
-        answer += " " + brain.translate("I couldn't put this answer on your clipboard.", brain._lang)
+        answer += " " + _say("I couldn't put this answer on your clipboard.")
+    return answer
+
+
+# ---- Coding mode ----
+def copy_code(code, complete):
+    """Put code on the clipboard and return what to say about it."""
+    global new_code
+    new_code = code
+    copied = set_text(re.sub(r"\r?\n", "\r\n", code))      # Windows' own line ends, for programs that need them
+    print(f"(code: {len(code.splitlines())} lines, {'' if copied else 'NOT '}on the clipboard)")
+    return (coding.COPIED if complete else coding.CUT_OFF) if copied else coding.NOT_COPIED
+
+
+def _ask_coding_model(task, language_name):
+    """The same as ask(), for the coding model. If it writes code, only that goes on the clipboard, and isn't read out."""
+    import brain                # imported here because brain.py imports this file
+
+    def say(text):
+        return brain.translate(text, brain._lang)
+
+    text = get_text().strip()
+    if not text:
+        return say("Your clipboard is empty, or it has a picture instead of text. Copy some text first.")
+    # This model remembers more. Half of it, because the changed code has to fit too
+    limit = max(MAX_CHARS, config.CODING_CONTEXT // 2)
+    cut = len(text) > limit
+    prompt = (f"The user copied this text:\n<<<\n{text[:limit]}\n>>>\n"
+              + ("(The text was too long and has been cut off here.)\n" if cut else "")
+              + f"Task: {task or 'Summarise this.'}\n"
+              f"Answer in {language_name}, unless the task asks for another language. Never use emojis.\n"
+              "If the task is to write, change or fix code: say in one or two sentences what you did, and then "
+              "give the complete code in one ``` block. The code is not read out loud, everything else is.\n"
+              "For any other task: no code, no markdown and no bullet points. Keep it short (at most 5 sentences) "
+              "unless the task is a translation; then give the full translation and nothing else.")
+    try:       # in pieces, because long code takes longer than one request may wait
+        answer = "".join(coding.stream([{"role": "user", "content": prompt}]))
+    except Exception as e:
+        print("(clipboard question failed:", e, ")")
+        return say("I couldn't work on what you copied right now.")
+    answer, code, complete = coding.code_blocks(answer)
+    answer = emojis.strip(answer).strip()
+    if code:
+        return f"{answer.replace('`', '')} {say(copy_code(code, complete and not cut))}".strip()
+    if not answer:
+        return say("I couldn't make sense of what you copied.")
+    if not set_text(answer):    # so you can paste the summary or translation
+        answer += " " + say("I couldn't put this answer on your clipboard.")
     return answer
