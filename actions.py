@@ -294,6 +294,7 @@ ALARMS_FILE = "alarms.json"
 MISSED_AFTER = 5 * 60       # seconds. This much too late, Nova says "Missed reminder"
 _alarms_lock = threading.Lock()
 _alarms = []        # the ones this copy of Nova will ring
+_alarms_loaded = False      # False until the saved ones could be read
 
 
 def _schedule(alarm):
@@ -328,6 +329,11 @@ def _alarm_loop():
     tick = threading.Event()
     while True:
         tick.wait(1)
+        if not _alarms_loaded:               # the file was locked when Nova started
+            try:
+                load_saved_alarms()
+            except OSError:
+                pass                         # still locked: try again in a second
         for alarm in [a for a in _alarms if a["due"] <= time.time()]:
             import gaming                    # imported here because gaming.py imports this file
             try:
@@ -346,7 +352,9 @@ def _is_alarm(a):
 
 def load_saved_alarms():
     """At startup: restart the countdowns that were running before Nova was closed.
-    Ones that went off while Nova was closed are said right away (if under 12 hours late)."""
+    Ones that went off while Nova was closed are said right away (if under 12 hours late).
+    If the file is locked this is an OSError, and _alarm_loop tries again until it works."""
+    global _alarms_loaded
     with _alarms_lock:
         saved = _load_list(ALARMS_FILE)
         alarms = [a for a in saved if _is_alarm(a)]
@@ -355,17 +363,23 @@ def load_saved_alarms():
             print(f"({ALARMS_FILE} was damaged - kept it as {ALARMS_FILE}.bad)")
         now = time.time()
         keep = []
+        known = [a["id"] for a in _alarms]     # set by you before the saved ones could be read
         for a in alarms:
+            if a["id"] in known:
+                keep.append(a)
+                continue
             if a["due"] < now - 12 * 3600:
                 continue                       # far too old - forget it
             if a["due"] < now:
                 a["missed"] = True
                 a["due"] = now + 5            # say it shortly after starting
             keep.append(a)
+        loaded = [a for a in keep if a["id"] not in known]
+        _alarms.extend(loaded)                 # before saving: they must ring even if that fails
+        _alarms_loaded = True
         _save_list(ALARMS_FILE, keep)
-        _alarms.extend(keep)
-    if keep:
-        print(f"(Loaded {len(keep)} saved timer(s)/reminder(s))")
+    if loaded:
+        print(f"(Loaded {len(loaded)} saved timer(s)/reminder(s))")
 
 
 def _new_id():
@@ -877,6 +891,6 @@ threading.Thread(target=_prepare_game_closers, daemon=True).start()
 threading.Thread(target=_load_installed_apps, daemon=True).start()
 try:
     load_saved_alarms()
-except OSError as e:       # e.g. no access to the file: Nova still works
+except OSError as e:       # e.g. no access to the file: Nova still works, and _alarm_loop tries again
     print(f"(Could not load the saved timers and reminders: {e})")
 threading.Thread(target=_alarm_loop, daemon=True).start()
