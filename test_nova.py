@@ -409,6 +409,18 @@ class SavedFiles(NovaTest):
         self.assertEqual(actions.add_note("new"), "Noted: new.")
         self.assertEqual(actions._load_notes(), ["new"])
 
+    def test_every_damaged_copy_is_kept(self):
+        for text in ("[1", "[2", "[3"):
+            with open("notes.json", "w", encoding="utf-8") as f:
+                f.write(text)
+            self.assertEqual(actions._load_list("notes.json"), [])
+        self.assertEqual([self.read("notes.json" + end) for end in (".bad", ".bad2", ".bad3")], ["[1", "[2", "[3"])
+        actions._save_list("alarms.json.bad", ["older"])
+        actions._save_list("alarms.json", [{"id": "1"}])
+        actions.load_saved_alarms()
+        self.assertEqual(actions._load_list("alarms.json.bad"), ["older"])
+        self.assertEqual(actions._load_list("alarms.json.bad2"), [{"id": "1"}])
+
     def test_damaged_choices_and_alarms(self):
         """Nova didn't even start with these."""
         import personality

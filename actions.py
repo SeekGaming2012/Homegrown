@@ -256,6 +256,15 @@ def mute():
 
 
 # ---- Saved lists (notes and alarms) ----
+def _bad_name(path):
+    """path.bad, or path.bad2, path.bad3... so an older damaged copy is never overwritten."""
+    name, n = path + ".bad", 1
+    while os.path.exists(name):
+        n += 1
+        name = f"{path}.bad{n}"
+    return name
+
+
 def _load_list(path):
     """The list saved in path, or [] if there is none yet. A damaged file is kept as path.bad.
     Any other problem (e.g. no access) is an error, so the file is never overwritten by mistake."""
@@ -268,8 +277,9 @@ def _load_list(path):
         return []
     except ValueError:
         pass
-    os.replace(path, path + ".bad")
-    print(f"({path} was damaged - kept it as {path}.bad)")
+    bad = _bad_name(path)
+    os.replace(path, bad)
+    print(f"({path} was damaged - kept it as {bad})")
     return []
 
 
@@ -351,8 +361,9 @@ def load_saved_alarms():
         saved = _load_list(ALARMS_FILE)
         alarms = [a for a in saved if _is_alarm(a)]
         if len(alarms) < len(saved):
-            _save_list(ALARMS_FILE + ".bad", saved)
-            print(f"({ALARMS_FILE} was damaged - kept it as {ALARMS_FILE}.bad)")
+            bad = _bad_name(ALARMS_FILE)
+            _save_list(bad, saved)
+            print(f"({ALARMS_FILE} was damaged - kept it as {bad})")
         now = time.time()
         keep = []
         for a in alarms:
