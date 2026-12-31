@@ -601,15 +601,16 @@ class SavedFiles(NovaTest):
         with actions._alarms_lock:
             self.assertEqual(actions._load_list("alarms.json"), [])
 
-    def test_restart_says_missed_reminders_and_forgets_old_ones(self):
+    def test_restart_says_every_missed_reminder_and_forgets_old_timers(self):
         now = actions.time.time()
         actions._save_list("alarms.json", [
             {"id": "1", "kind": "reminder", "text": "old", "due": now - 13 * 3600},
             {"id": "2", "kind": "reminder", "text": "missed", "due": now - 3600},
-            {"id": "3", "kind": "timer", "minutes": 5, "due": now + 3600}])
+            {"id": "3", "kind": "timer", "minutes": 5, "due": now + 3600},
+            {"id": "4", "kind": "timer", "minutes": 5, "due": now - 13 * 3600}])
         actions.load_saved_alarms()
         self.assertEqual([(a["id"], a.get("missed", False)) for a in actions._alarms],
-                         [("2", True), ("3", False)])
+                         [("1", True), ("2", True), ("3", False)])
 
 
 class AuditFixes(NovaTest):

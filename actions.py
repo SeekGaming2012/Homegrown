@@ -389,7 +389,7 @@ def _is_alarm(a):
 
 def load_saved_alarms():
     """At startup: restart the countdowns that were running before Nova was closed.
-    Ones that went off while Nova was closed are said right away (if under 12 hours late).
+    Ones that went off while Nova was closed are said right away. Only a timer more than 12 hours late is dropped.
     If the file is locked this is an OSError, and _alarm_loop tries again until it works."""
     global _alarms_loaded
     with _alarms_lock:
@@ -407,7 +407,8 @@ def load_saved_alarms():
                 keep.append(a)
                 continue
             if a["due"] < now - 12 * 3600:
-                continue                       # far too old - forget it
+                if a["kind"] == "timer":
+                    continue                   # beeps this late mean nothing. A reminder is always said
             if a["due"] < now:
                 a["missed"] = True
                 a["due"] = now + 5            # say it shortly after starting
