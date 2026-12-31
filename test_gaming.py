@@ -285,6 +285,14 @@ class Words(GamingTest):
             with self.subTest(text=text):
                 self.assertEqual(gaming.command(text), wanted)
 
+    def test_leave_it_on(self):
+        for text in ("Leave gaming mode on.", "Please leave the gaming mode on", "Leave on gaming mode"):
+            self.assertIsNone(gaming.command(text), text)
+            with mock.patch.object(gaming, "on", True):
+                self.assertEqual(gaming.command(text), "on", text)
+        with mock.patch.object(gaming, "on", True):
+            self.assertEqual(gaming.command("Leave gaming mode"), "off")
+
     def test_misheard_off(self):
         heard = ("Gaming Mode Open", "I said gaming mode up", "Gaming mode of.")
         for text in heard:                               # it's off: this can only mean "on"
