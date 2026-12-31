@@ -36,7 +36,7 @@ _OPEN = re.compile(r"\b(open(?!ed)\w*|start(?!ed)\w*|launch(?!ed)\w*|run|need|wa
                    r"|lans\w*|vreau|nevoie|trebui\w*|arata\w*|intra|intram|baga|ouvr\w*|lance\w*|demarr\w*|besoin|faut|faudrait|veux"
                    r"|voudrais|aimerais|mets|montre)\b")
 _CANT = re.compile(r"\b(close|quit|exit|kill|shut|restart|reboot|inchid\w*|opreste|reporn\w*|ferme\w*|quitte\w*|redemarr\w*|eteins"
-                   r"|send|post|call|trimite\w*|suna\w*|telefon|envoie\w*|appelle\w*)\b|^(text|message) ")
+                   r"|send|post|call|order|comanda|commande|trimite\w*|suna\w*|telefon|envoie\w*|appelle\w*)\b|^(text|message) ")
 # "I opened Steam" and "am deschis Steam" are no commands
 _PAST = re.compile(r"\b(?:i|we|he|she|they|it|am|ai|a|au|l am|j ai|tu as|il a|elle a|on a) (?:just |deja |tot |bien )?"
                    r"(?:opened|closed|started|launched|played|deschis|inchis|pornit|lansat|jucat|ouvert|ferme|lance|demarre|joue)\b")
@@ -113,7 +113,8 @@ def wrong(action, data, text, again=False):
     "Discord, please" can be right after all, but a question still isn't a command."""
     said = _PAST.sub(" ", language.plain(text))
     # Twice the same: that is probably right. (brain.py makes a reminder of a note for "don't let me forget")
-    if again and (action == "add_note" or str(action).startswith("open_game_")) and not (_PAST.search(language.plain(text)) or _QUESTION.search(said)):
+    if again and (action == "add_note" or str(action).startswith("open_game_")) and not (
+            _PAST.search(language.plain(text)) or _QUESTION.search(said) or action == "add_note" and _CANT.search(said)):
         return None
     app = language.plain(str(data.get("app") or data.get("query") or ""))
     if action == "open_app" and _CANT.search(said.replace(app, " ") if app else said) and not _OPEN.search(said):

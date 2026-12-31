@@ -82,7 +82,8 @@ class SmallModelTest(test_requests.RequestTest):
         style.assert_called_once_with("Butler")
 
     def test_wrong_twice_does_nothing(self):
-        for you, answer in (("I just closed Steam", '{"action": "add_note", "text": "closed Steam"}'),
+        for you, answer in (("Text Ana that I'm late", '{"action": "add_note", "text": "Text Ana that I am late"}'),
+                            ("I just closed Steam", '{"action": "add_note", "text": "closed Steam"}'),
                             ("What is Steam exactly?", '{"action": "open_app", "app": "Steam"}'),
                             ("Ieri am jucat FC 27 toată ziua", '{"action": "open_game_fc_27"}')):
             with self.subTest(you=you), mock.patch.object(actions, "run") as run:
@@ -139,7 +140,8 @@ class SmallModelTest(test_requests.RequestTest):
                     "Remind me to call mom at dinner", "Remind me after lunch to call", "Remind me before bed to charge it",
                     "Remind me on Christmas to call Ana", "Remind me on New Year's Eve", "Remind me in March to renew it",
                     "Amintește-mi după cină să sun", "Amintește-mi de Crăciun să sun", "Rappelle-moi à Noël d'appeler",
-                    "Rappelle-moi après le dîner")],
+                    "Rappelle-moi après le dîner", "Amintește-mi la cină să sun")],
+                ("set_reminder", "Amintește-mi să dau de mâncare la pisică", {"minutes": 60}, {}),
                 ("set_reminder", "Remind me at three", {"at": "15:00"}, {"at": "15:00"})):
             with self.subTest(you=you):
                 smallmodel.fill_in(action, data, you, datetime.datetime(2027, 1, 12, 14, 5))
@@ -197,6 +199,7 @@ class SmallModelTest(test_requests.RequestTest):
 
     def test_another_voice(self):
         for you, other in (("Tu peux prendre une autre voix ?", True), ("Schimbă-ți vocea, te rog", True),
+                           ("I don't like how you sound, take another voice", True),
                            ("Change your voice", True), ("Which other voices do you have?", False), ("Ce voci ai?", False),
                            ("Quelles autres voix tu as ?", False), ("How do I change the voice?", False),
                            ("Tell me about the other voice you have", False), ("What voices are there?", False)):

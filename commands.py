@@ -358,7 +358,7 @@ def wants_other_voice(text):
     """ "Can you take another voice?" The model sometimes lists the voices then."""
     said = language.plain(text)
     return bool(_OTHER_VOICE.search(said)
-                and not re.search(r"\b(which|what|how|why|about|list|voices|ce|care|cum|despre|voci|vocile|quelles?|comment|pourquoi|liste)\b", said))
+                and not re.search(r"\b(which|what|how (?:do|can|to|would|could)|why|about|list|voices|ce|care|cum|despre|voci|vocile|quelles?|comment|pourquoi|liste)\b", said))
 
 
 _IN_LENGTH = re.compile(rf"\b(?:in|within|peste|dans|intr) {_LENGTH}\b")
@@ -367,9 +367,10 @@ _OTHER_TIME = re.compile(rf"\b(?:{_PART_OF_DAY}|today|tonight|noon|midnight|azi|
                          r"|weeks?|months?|years?|saptaman\w*|lun[ai]|anul|semaines?|mois|annee|before|after|inainte|dupa|avant|apres)\b")
 # Any of these can say when: "after lunch", "on Christmas", "cand ajung acasa". Then the model's time is left alone
 _MAYBE_TIME = re.compile(
-    r"\b(?:at|on|after|before|by|until|till|when|once|during|while|this|next|every|as soon as|la|pe|dupa|inainte|cand|pana"
+    r"\b(?:at|on|after|before|by|until|till|when|once|during|while|this|next|every|as soon as|pe|dupa|inainte|cand|pana"
     r"|asta|viitoare?|apres|avant|quand|pendant|ce|cet|cette|au|des que|prochaine?|christmas|easter|new year\w*|birthday"
     r"|craciun\w*|paste|revelion\w*|noel|paques|summer|winter|spring|autumn|vara|iarna|primavara|toamna|ete|hiver|printemps|automne"
+    r"|la (?:cina|masa|culcare|noapte|apus|rasarit|plecare|intoarcere|trezire|sfarsit\w*|inceput\w*|micul dejun)"
     r"|jan\w*|feb\w*|march|april|may|june|july|august|sept\w*|oct\w*|nov\w*|dec\w*|ian\w*|martie|aprilie|mai|iunie|iulie"
     r"|fevrier|mars|avril|juin|juillet|aout)\b")
 _ANY_TIME = re.compile(rf"\d|\b(?:{_NUMBER}|{_UNIT}|{_PART_OF_DAY}|noon|midnight|half|quarter|pranz\w*|amiaza|miezul|jumatate|sfert|midi"
