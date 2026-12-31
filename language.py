@@ -11,16 +11,17 @@ import config
 LANGUAGES = {"en": "English", "ro": "Romanian", "fr": "French"}   # what Nova supports
 CHOICE_FILE = "language.txt"
 
-# Whisper gets these to spell names right ("FC 27" instead of "AC27"), and each language (with ă, î, ș, ț, é...)
+# Whisper gets these to spell names right ("FC 27" instead of "AC27"), and each language (with ă, î, ș, ț, é...).
+# In silence it sometimes writes a hint as if you said it, so nothing here may cancel or delete anything
 HINTS = {"en": f"{getattr(config, 'WAKE_PHRASE', 'Hey Jarvis')}, open Claude, Spotify, Steam, Discord, "
                "Obsidian, Chrome, FC 27, Phasmophobia, gaming mode off, stop gaming mode, "
                "coding mode on, coding mode off",
          "ro": "Salut, Nova. Deschide Spotify. Spune-mi o glumă. Pune o melodie pe YouTube. "
                "Setează un cronometru de cinci minute. Cât e ceasul? Mulțumesc! Oprește modul gaming. "
-               "Pornește modul coding.",
+               "Pornește modul coding. Îmi place jocul FC 27. Ce mementouri am? Ce timere am?",
          "fr": "Salut, Nova. Ouvre Spotify. Raconte-moi une blague. Mets une chanson sur YouTube. "
                "Règle un minuteur de cinq minutes. Quelle heure est-il ? Merci ! Arrête le mode jeu. "
-               "Active le mode code."}
+               "Active le mode code. J'aime le jeu FC 27. Quels sont mes rappels ?"}
 
 
 def plain(text):
@@ -30,14 +31,77 @@ def plain(text):
     return " ".join(re.findall(r"[a-z0-9]+", text))
 
 
+# ---- Polite questions ----
+# "Can you stop the music?" has the same verb as "Stop the music", but Romanian and French change it:
+# "Poți să oprești muzica?", "Tu peux arrêter la musique ?". command() makes one sentence of them.
+_POLITE_START = re.compile(
+    r"(hey nova|hei nova|he nova|nova|hey|ok|okay|please|now|can you|could you|would you"
+    r"|(te|va) rog( frumos)?( sa)?|(ai|ati) putea( te rog)? sa|(imi |mi )?(poti|puteti)( te rog)?( sa)?|pot sa"
+    r"|(as )?(vrea|vreau|vrei) sa|hai( sa)?"
+    r"|s il (te|vous) plait|stp|(est ce que )?(tu peux|tu pourrais|vous pouvez|vous pourriez)"
+    r"|peux tu|pourrais tu|pouvez vous|je (veux|voudrais)( que tu)?|j aimerais( que tu)?|euh) ")
+_POLITE_END = re.compile(
+    r" (please|right now|now|for me|nova|thanks|thank you|(te|va) rog( frumos| mult)?|chiar acum|acum|imediat"
+    r"|multumesc( frumos| mult)?|mersi|s il (te|vous) plait|stp|maintenant|tout de suite|merci( beaucoup)?)$")
+_SMALL_WORD = re.compile(r"(imi|mi|me|m|il|i|l|o|le|la) (?=\S)")      # "să-MI spui", "tu peux ME dire", "să-L dai"
+
+
+def _verbs():
+    """{another form: the form in a command}, like {"opresti": "opreste", "arreter": "arrete"}.
+    With "mais", because that sounds the same as "mets"."""
+    forms = {form: words.split()[0] for words in """
+        opreste opresti opresc opri opriti, porneste pornesti pornesc porni porniti,
+        reporneste repornesti repornesc reporni, pune pui pun puneti,
+        da dai dau dati, mareste maresti maresc mari, creste cresti cresc, ridica ridici ridic, scade scazi scad scadea,
+        redu reduci reduc, micsoreaza micsorezi micsorez micsora, coboara cobori cobor,
+        deschide deschizi deschid deschideti, inchide inchizi inchid inchideti,
+        lanseaza lansezi lansez lansa, seteaza setezi setez seta, programeaza programezi programez programa, taie tai,
+        continua continui,
+        reia reiei reiau relua, treci trec trece, schimba schimbi schimb, sari sar sare, spune spui spuneti, zi zici zice, arata arati,
+        citeste citesti citi, listeaza listezi lista, anuleaza anulezi anulez anula anulati, sterge stergi sterg stergeti,
+        scoate scoti, renunta renunti, elimina elimini, activeaza activezi activez activa activati,
+        dezactiveaza dezactivezi dezactivez dezactiva dezactivati, intra intri intru, iesi ies iasa, stinge stingi, fa faci face,
+        intoarce intorci,
+        mets mettre mettez mettes met mais mes, remets remettre remettez remettes remet, ouvre ouvrir ouvrez ouvres,
+        dis dire dites dises, reprends reprendre reprenez reprennes, reviens revenir revenez reviennes,
+        reduis reduire reduisez reduises, eteins eteindre eteignez eteignes, lis lire lisez lises,
+        sors sortir sortez sortes, fais faire faites fasses, appuie appuyer appuyez appuies, tais taire taisez
+        """.split(",") for form in words.split()[1:]}
+    for verb in """monte remonte baisse rebaisse augmente diminue hausse coupe arrete stoppe annule supprime efface lance
+            relance demarre ferme passe saute zappe change active desactive allume rallume enleve retire continue joue
+            regle programme donne montre liste cree declenche quitte laisse oublie""".split():
+        forms.update({verb[:-1] + end: verb for end in ("er", "ez", "es")})
+    return forms
+
+
+_VERBS = _verbs()
+
+
+def command(text):
+    """plain(), without polite words, and with the verb as in a command:
+    "Poți să oprești muzica, te rog?" -> "opreste muzica", "Tu peux me dire l'heure ?" -> "dis l heure"."""
+    said = plain(text)
+    while start := _POLITE_START.match(said):
+        said = said[start.end():]
+    while end := _POLITE_END.search(said):
+        said = said[:end.start()]
+    first = said.split(" ")[0]
+    if small := _SMALL_WORD.match(said):
+        after = said[small.end():].split(" ")[0]
+        if after in _VERBS:
+            said, first = said[small.end():], after
+    said = _VERBS.get(first, first) + said[len(first):]
+    return re.sub(rf"^({'|'.join(sorted(set(_VERBS.values())))}) (mi|moi)(?= )", r"\1", said)     # "pune-MI", "mets-MOI"
+
+
 def setting():
     """ "auto" or a language code like "ro"."""
     try:
-        with open(CHOICE_FILE, encoding="utf-8") as f:
+        with open(CHOICE_FILE, encoding="utf-8-sig") as f:
             value = f.read().strip()
         if value == "auto" or value in LANGUAGES:
             return value
-    except OSError:
+    except (OSError, ValueError):     # ValueError: the file is damaged
         pass
     value = str(getattr(config, "LANGUAGE", "auto"))
     return value if value == "auto" or value in LANGUAGES else "auto"
