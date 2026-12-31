@@ -416,6 +416,8 @@ def _handle(raw):
             return f"Looking at the screen isn't available in {'coding' if gaming.coding else 'gaming'} mode."
         print("(looking at the screen)")
         return _Ready(screen.look(data.get("query"), language.name(_lang)))
+    if gaming.on and not was_instant:
+        smallmodel.fill_in(action, data, history[-2]["content"].partition("] ")[2], f"{datetime.datetime.now():%H:%M}")
     if action == "cancel_alarm" and not commands.says_all(history[-2]["content"]):
         data.pop("all", None)                # the model sometimes adds it for "cancel the timer"
     if action == "delete_notes":
@@ -433,8 +435,6 @@ def _handle(raw):
         clear = (wish == "yes" or _asked_which_before == action) and not (action == "delete_notes" and all_first)
         return _delete(action, data, _lang, None if was_instant else
                        lambda thing: not (clear and commands.names(said, thing)))
-    if action == "change_personality" and not data.get("query"):     # the small model often leaves out which one
-        data["query"] = personality.asked_for(history[-2]["content"].partition("] ")[2])
     if action == "set_reminder":
         _right_day(data, history[-2]["content"].partition("] ")[2])
     if action != "none":
@@ -667,16 +667,18 @@ def _answer(user_text, say, lang, only_said=None):
         history.append({"role": "assistant",
                         "content": json.dumps({"action": "none", "reply": answer}, ensure_ascii=False)})
         return answer, bool(spoken)
-    if gaming.on and only_said is None and (why := _wrong_action(raw, user_text)):
-        raise _OnlySaidIt(raw.strip(), spoken, wrong=why)
+    if gaming.on and (why := _wrong_action(raw, user_text, again=only_said is not None)):
+        if only_said is None:
+            raise _OnlySaidIt(raw.strip(), spoken, wrong=why)
+        raw = json.dumps({"action": "none", "reply": translate("Hmm, I'm not sure.", lang)}, ensure_ascii=False)
     history.append({"role": "assistant", "content": raw})
     return _act(raw, lang), False
 
 
-def _wrong_action(raw, said):
+def _wrong_action(raw, said, again):
     try:
         data = json.loads(raw)
-        return smallmodel.wrong(data.get("action"), data, said)
+        return smallmodel.wrong(data.get("action"), data, said, again)
     except (ValueError, AttributeError):         # no JSON, or not an object
         return None
 

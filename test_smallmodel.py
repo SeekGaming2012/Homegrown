@@ -78,3 +78,29 @@ class SmallModelTest(test_requests.RequestTest):
         with mock.patch.object(brain.personality, "set_style") as style:
             self.ask("Fii majordomul meu", '{"action": "change_personality"}', lang="ro")
         style.assert_called_once_with("Butler")
+
+    def test_wrong_twice_does_nothing(self):
+        for you, answer in (("Empty the recycle bin", '{"action": "add_note", "text": "Empty the recycle bin"}'),
+                            ("What is Steam exactly?", '{"action": "open_app", "app": "Steam"}'),
+                            ("Ieri am jucat FC 27 toată ziua", '{"action": "open_game_fc_27"}')):
+            with self.subTest(you=you), mock.patch.object(actions, "run") as run:
+                self.assertEqual(self.ask(you, answer, answer), "Hmm, I'm not sure.")
+                run.assert_not_called()
+        for you in ("Hai să jucăm FC 27", "I want to play FC 27 tonight with friends", "FC 27, please", "On joue à FC 27 ce soir ?"):
+            self.assertIsNone(smallmodel.wrong("open_game_fc_27", {}, you), you)
+
+    def test_fills_in(self):
+        for action, you, data, after in (
+                ("cancel_alarm", "Laisse tomber le minuteur, annule-le", {}, {"kind": "timer"}),
+                ("cancel_alarm", "Cancel the timer and the reminder", {}, {}),
+                ("list_alarms", "Do I have any reminders?", {"kind": "reminder"}, {"kind": "reminder"}),
+                ("set_reminder", "Remind me to pay the bill", {"at": "14:05"}, {}),
+                ("set_reminder", "Remind me at three", {"at": "15:00"}, {"at": "15:00"})):
+            with self.subTest(you=you):
+                smallmodel.fill_in(action, data, you, "14:05")
+                self.assertEqual(data, after)
+
+    def test_cancels_the_kind_that_you_said(self):
+        with mock.patch.object(brain, "_delete", return_value="Okay.") as delete:
+            self.ask("Laisse tomber le minuteur, annule-le", '{"action": "cancel_alarm", "all": true}', lang="fr")
+        self.assertEqual(delete.call_args.args[1], {"action": "cancel_alarm", "kind": "timer"})
