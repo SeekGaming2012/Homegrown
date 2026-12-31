@@ -280,6 +280,13 @@ class LoadingTheModel(CommandTest):
 
 
 class Timers(CommandTest):
+    def setUp(self):
+        """The clock stands still: on a slow PC, "one minute left" became "59 seconds left" during a test."""
+        super().setUp()
+        patch = mock.patch.object(actions.time, "time", return_value=actions.time.time())
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def saved(self):
         return [a["id"] for a in actions._load_list("alarms.json")]
 

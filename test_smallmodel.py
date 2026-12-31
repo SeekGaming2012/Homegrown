@@ -3,6 +3,8 @@ Run:  python -m unittest -v test_smallmodel
 
 The real model isn't used: these are answers that it really gave.
 """
+import datetime
+import json
 from unittest import mock
 
 import test_requests
@@ -80,7 +82,7 @@ class SmallModelTest(test_requests.RequestTest):
         style.assert_called_once_with("Butler")
 
     def test_wrong_twice_does_nothing(self):
-        for you, answer in (("Empty the recycle bin", '{"action": "add_note", "text": "Empty the recycle bin"}'),
+        for you, answer in (("I just closed Steam", '{"action": "add_note", "text": "closed Steam"}'),
                             ("What is Steam exactly?", '{"action": "open_app", "app": "Steam"}'),
                             ("Ieri am jucat FC 27 toată ziua", '{"action": "open_game_fc_27"}')):
             with self.subTest(you=you), mock.patch.object(actions, "run") as run:
@@ -89,6 +91,23 @@ class SmallModelTest(test_requests.RequestTest):
         for you in ("Hai să jucăm FC 27", "I want to play FC 27 tonight with friends", "FC 27, please", "On joue à FC 27 ce soir ?"):
             self.assertIsNone(smallmodel.wrong("open_game_fc_27", {}, you), you)
 
+    def test_does_it_the_second_time(self):
+        for you, action, data in (("Keep in mind that the door code is 1234", "add_note", {"text": "door code 1234"}),
+                                  ("Nu uita că am parcat la nivelul doi", "add_note", {"text": "nivelul doi"}),
+                                  ("Record that I took my pill", "add_note", {"text": "took my pill"}),
+                                  ("Garde en tête que le code est 1234", "add_note", {"text": "code 1234"}),
+                                  ("The door code is 1234, okay", "add_note", {"text": "door code 1234"}),
+                                  ("Play Call of Duty", "open_app", {"app": "Call of Duty"}),
+                                  ("Call of Duty, please", "open_app", {"app": "Call of Duty"}),
+                                  ("How about Discord", "open_app", {"app": "Discord"})):
+            with self.subTest(you=you), mock.patch.object(actions, "run", return_value="Okay.") as run:
+                answer = json.dumps({"action": action, **data})
+                self.sent = []
+                answers = iter([answer] * 2)
+                with mock.patch.object(brain, "_ask_model", lambda extra=None: (part for part in [next(answers)])):
+                    brain.think_stream(you, lambda sentence: None)
+                self.assertEqual(run.call_args.args[0], action)
+
     def test_fills_in(self):
         for action, you, data, after in (
                 ("cancel_alarm", "Laisse tomber le minuteur, annule-le", {}, {"kind": "timer"}),
@@ -96,15 +115,34 @@ class SmallModelTest(test_requests.RequestTest):
                 ("list_alarms", "Do I have any reminders?", {"kind": "reminder"}, {"kind": "reminder"}),
                 ("set_reminder", "Remind me to pay the bill", {"at": "14:05"}, {}),
                 ("set_reminder", "Remind me to call Andrei", {"minutes": 30}, {}),
+                ("set_reminder", "Remind me to call Andrei", {"at": "18:00", "date": "2027-01-14"}, {}),
+                ("set_reminder", "In ten minutes remind me to call", {"at": "14:20", "date": "2027-01-12"}, {"minutes": 10}),
                 ("set_reminder", "Give me a shout in twenty five minutes", {"minutes": 150}, {"minutes": 25}),
                 ("set_reminder", "Dans une heure et demie, rappelle-moi de sortir", {"at": "15:30"}, {"minutes": 90}),
                 ("set_reminder", "Peste două ore și zece minute, sună-mă", {"minutes": 20}, {"minutes": 130}),
                 ("set_reminder", "At five remind me that it starts in two hours", {"at": "17:00"}, {"at": "17:00"}),
                 ("set_reminder", "Remind me tomorrow", {"minutes": 1440}, {"minutes": 1440}),
                 ("set_reminder", "Remind me tonight to call", {"at": "20:00"}, {"at": "20:00"}),
+                ("set_reminder", "Remind me this time tomorrow", {"at": "14:05", "date": "2027-01-13"},
+                 {"at": "14:05", "date": "2027-01-13"}),
+                ("set_reminder", "Remind me this time tomorrow", {"at": "14:05"}, {"at": "14:05"}),
+                ("set_reminder", "Remind me to pay", {"at": "14:05", "date": "2027-01-12"}, {}),
+                # the length belongs to something else
+                *[("set_reminder", you, {"at": "20:00"}, {"at": "20:00"}) for you in (
+                    "Remind me tonight to do the quiz in 10 minutes", "Diseară amintește-mi să fac testul în 10 minute",
+                    "Rappelle-moi ce soir de faire le quiz dans 10 minutes", "Remind me next week to run it in 50 minutes",
+                    "Remind me that the movie starts in 40 minutes")],
+                ("set_reminder", "Remind me 5 minutes before the meeting in 1 hour", {"minutes": 55}, {"minutes": 55}),
+                ("set_reminder", "Remind me 10 minutes before the movie that starts in 40 minutes", {"minutes": 30}, {"minutes": 30}),
+                # there is a time, even if it isn't on the clock
+                *[("set_reminder", you, {"at": "19:00"}, {"at": "19:00"}) for you in (
+                    "Remind me to call mom at dinner", "Remind me after lunch to call", "Remind me before bed to charge it",
+                    "Remind me on Christmas to call Ana", "Remind me on New Year's Eve", "Remind me in March to renew it",
+                    "Amintește-mi după cină să sun", "Amintește-mi de Crăciun să sun", "Rappelle-moi à Noël d'appeler",
+                    "Rappelle-moi après le dîner")],
                 ("set_reminder", "Remind me at three", {"at": "15:00"}, {"at": "15:00"})):
             with self.subTest(you=you):
-                smallmodel.fill_in(action, data, you, "14:05")
+                smallmodel.fill_in(action, data, you, datetime.datetime(2027, 1, 12, 14, 5))
                 self.assertEqual(data, after)
 
     def test_cancels_the_kind_that_you_said(self):
@@ -149,10 +187,19 @@ class SmallModelTest(test_requests.RequestTest):
             with self.subTest(you=you):
                 self.assertIsNone(smallmodel.wrong(action, data, you))
 
+    def test_says_what_is_wrong(self):
+        for you, action, data, why in (("Repornește calculatorul", "open_app", {"app": "Calculator"}, "can't close, restart"),
+                                       ("Close Word", "open_app", {"app": "Word"}, "can't close, restart"),
+                                       ("Discord keeps crashing", "open_app", {"app": "Discord"}, "only talks about an app"),
+                                       ("Mai e mult până sună cronometrul?", "tell_time", {}, '"list_alarms"')):
+            with self.subTest(you=you):
+                self.assertIn(why, smallmodel.wrong(action, data, you))
+
     def test_another_voice(self):
         for you, other in (("Tu peux prendre une autre voix ?", True), ("Schimbă-ți vocea, te rog", True),
                            ("Change your voice", True), ("Which other voices do you have?", False), ("Ce voci ai?", False),
-                           ("Quelles autres voix tu as ?", False), ("What voices are there?", False)):
+                           ("Quelles autres voix tu as ?", False), ("How do I change the voice?", False),
+                           ("Tell me about the other voice you have", False), ("What voices are there?", False)):
             with self.subTest(you=you), mock.patch.object(actions, "run", return_value="Okay.") as run:
                 self.ask(you, '{"action": "list_voices"}')
                 if run.called:                   # some are instant commands

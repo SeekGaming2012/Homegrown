@@ -358,10 +358,20 @@ def wants_other_voice(text):
     """ "Can you take another voice?" The model sometimes lists the voices then."""
     said = language.plain(text)
     return bool(_OTHER_VOICE.search(said)
-                and not re.search(r"\b(which|what|list|voices|ce|care|voci|vocile|quelles?|liste)\b", said))
+                and not re.search(r"\b(which|what|how|why|about|list|voices|ce|care|cum|despre|voci|vocile|quelles?|comment|pourquoi|liste)\b", said))
 
 
 _IN_LENGTH = re.compile(rf"\b(?:in|within|peste|dans|intr) {_LENGTH}\b")
+# With one of these, "in ten minutes" may be the length of something else: "remind me tonight to do the quiz in 10 minutes"
+_OTHER_TIME = re.compile(rf"\b(?:{_PART_OF_DAY}|today|tonight|noon|midnight|azi|astazi|diseara|deseara|aujourd hui|midi|minuit"
+                         r"|weeks?|months?|years?|saptaman\w*|lun[ai]|anul|semaines?|mois|annee|before|after|inainte|dupa|avant|apres)\b")
+# Any of these can say when: "after lunch", "on Christmas", "cand ajung acasa". Then the model's time is left alone
+_MAYBE_TIME = re.compile(
+    r"\b(?:at|on|after|before|by|until|till|when|once|during|while|this|next|every|as soon as|la|pe|dupa|inainte|cand|pana"
+    r"|asta|viitoare?|apres|avant|quand|pendant|ce|cet|cette|au|des que|prochaine?|christmas|easter|new year\w*|birthday"
+    r"|craciun\w*|paste|revelion\w*|noel|paques|summer|winter|spring|autumn|vara|iarna|primavara|toamna|ete|hiver|printemps|automne"
+    r"|jan\w*|feb\w*|march|april|may|june|july|august|sept\w*|oct\w*|nov\w*|dec\w*|ian\w*|martie|aprilie|mai|iunie|iulie"
+    r"|fevrier|mars|avril|juin|juillet|aout)\b")
 _ANY_TIME = re.compile(rf"\d|\b(?:{_NUMBER}|{_UNIT}|{_PART_OF_DAY}|noon|midnight|half|quarter|pranz\w*|amiaza|miezul|jumatate|sfert|midi"
                        r"|minuit|demie?|quart|later|soon|mai tarziu|curand|bientot|plus tard|week|month|saptamana|luna|semaine|mois)\b")
 
@@ -381,18 +391,26 @@ def length_said(text):
         said = pattern.sub(same, said)
     said = _with_numbers(said)
     found = list(_IN_LENGTH.finditer(said))
-    if len(found) != 1 or _TIME.search(said) or _DAYS.search(said):
+    if len(found) != 1 or _TIME.search(said) or _DAYS.search(said) or _OTHER_TIME.search(said):
         return None
+    if re.search(r"\b(that|which|when|ca|care|cand|que|qui|quand)\b", said[:found[0].start()]):
+        return None                              # "remind me that it starts in 40 minutes"
     if re.match(r" (?:and|si|et|jumate|\d)", said[found[0].end():]):       # "... and three quarters"
         return None
     n1, u1, n2, u2 = found[0].group("n1", "u1", "n2", "u2")
     return _minutes(n1, u1) + (_minutes(n2, u2) if n2 else 0)
 
 
+def some_day(text):
+    """Is there any day in what you said, like "tomorrow"?"""
+    return bool(_DAYS.search(language.plain(text)))
+
+
 def no_time_said(text):
-    """Did you say nothing at all about when?"""
+    """Did you say nothing at all about when? False if in doubt."""
     said = _with_numbers(language.plain(text))
-    return not (_ANY_TIME.search(said) or _DAYS.search(said) or _NOT_THAT_DAY.search(said))
+    return not (_ANY_TIME.search(said) or _DAYS.search(said) or _NOT_THAT_DAY.search(said) or _OTHER_TIME.search(said)
+                or _MAYBE_TIME.search(said))
 
 
 def _in_minutes(said):

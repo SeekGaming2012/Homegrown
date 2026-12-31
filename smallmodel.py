@@ -32,7 +32,7 @@ Examples of what the user says, and your whole answer:
 "Restart the PC" {"action": "none", "reply": "I can't do that."}
 Use add_note only if the user asks to write something down."""
 
-_OPEN = re.compile(r"\b(open(?!ed)\w*|start(?!ed)\w*|launch(?!ed)\w*|run|need|want|bring|get|fire|pull|use|show|let s|go|like|deschid\w*|porn\w*|hai\w*"
+_OPEN = re.compile(r"\b(open(?!ed)\w*|start(?!ed)\w*|launch(?!ed)\w*|run|need|want|bring|get|fire|pull|use|show|let s|go|like|play(?= \w)|deschid\w*|porn\w*|hai\w*"
                    r"|lans\w*|vreau|nevoie|trebui\w*|arata\w*|intra|intram|baga|ouvr\w*|lance\w*|demarr\w*|besoin|faut|faudrait|veux"
                    r"|voudrais|aimerais|mets|montre)\b")
 _CANT = re.compile(r"\b(close|quit|exit|kill|shut|restart|reboot|inchid\w*|opreste|reporn\w*|ferme\w*|quitte\w*|redemarr\w*|eteins"
@@ -41,9 +41,9 @@ _CANT = re.compile(r"\b(close|quit|exit|kill|shut|restart|reboot|inchid\w*|opres
 _PAST = re.compile(r"\b(?:i|we|he|she|they|it|am|ai|a|au|l am|j ai|tu as|il a|elle a|on a) (?:just |deja |tot |bien )?"
                    r"(?:opened|closed|started|launched|played|deschis|inchis|pornit|lansat|jucat|ouvert|ferme|lance|demarre|joue)\b")
 _NOTE = re.compile(r"\b(not(e|es|ed|ez|eaza|eaz|ita|ite|itele|itei|er|ons)|writ\w+|remember|forget|jot|lists?|memo|save|add|put|scri\w+"
-                   r"|tine|retine|lista|adaug\w*|pune|uit|ecri\w+|retiens|ajoute\w*|liste|souviens|oublie\w*|mets)\b")
+                   r"|mind|record|tine|retine|lista|adaug\w*|pune|uit\w*|tete|ecri\w+|retiens|ajoute\w*|liste|souviens|oublie\w*|mets)\b")
 _PLAY = re.compile(r"\b(play|playing|game|juca|jucam|juc|joc|jocul|joaca|joue|jouer|jouons|jeu|partie)\b")
-_QUESTION = re.compile(r"^(what|who|how|why|c est quoi|qu est ce|qui|comment|pourquoi|ce|cine|cum|de ce)\b")
+_QUESTION = re.compile(r"^(what(?! about)|who|how(?! about)|why|c est quoi|qu est ce|qui|comment|pourquoi|ce(?! zici)|cine|cum|de ce)\b")
 _MUSIC = r"(song|track|tune|music|piesa|piese|melodi\w*|cantec\w*|muzic\w*|chanson|morceau|musique)"
 # What you may want when the model only talks: (your words, its action, what that does)
 _MISSED = [(re.compile(pattern), action, meaning) for pattern, action, meaning in (
@@ -65,7 +65,7 @@ def reminder(lang):
 
 
 def fill_in(action, data, text, now):
-    """Add what the small model often leaves out, and remove a time that it made up. now: like "14:05"."""
+    """Add what the small model often leaves out, and remove a time that it made up. now: a datetime."""
     said = language.plain(text)
     if action == "change_personality" and not data.get("query"):
         data["query"] = personality.asked_for(text)
@@ -78,7 +78,10 @@ def fill_in(action, data, text, now):
         minutes = commands.length_said(text)     # it made 150 minutes of "in twenty five minutes"
         if minutes:
             data["minutes"] = minutes
-        if minutes or data.get("at") == now or commands.no_time_said(text):      # made up: then Nova asks when
+        # "At this very minute" is made up too, but "this time tomorrow" isn't
+        this_minute = (data.get("at") == f"{now:%H:%M}" and data.get("date") in (None, "", f"{now:%Y-%m-%d}")
+                       and not commands.some_day(text))
+        if minutes or this_minute or commands.no_time_said(text):                # then Nova asks when
             data.pop("at", None)
             data.pop("date", None)
         if commands.no_time_said(text):
@@ -109,11 +112,11 @@ def wrong(action, data, text, again=False):
     """Why this action can't be what you want, for the model, or None. again: it chose it a second time. Then
     "Discord, please" can be right after all, but a question still isn't a command."""
     said = _PAST.sub(" ", language.plain(text))
-    if again and is_reminder(action, text):
-        return None                              # brain.py makes a reminder of it
-    if again and str(action).startswith("open_game_") and not (_PAST.search(language.plain(text)) or _QUESTION.search(said)):
+    # Twice the same: that is probably right. (brain.py makes a reminder of a note for "don't let me forget")
+    if again and (action == "add_note" or str(action).startswith("open_game_")) and not (_PAST.search(language.plain(text)) or _QUESTION.search(said)):
         return None
-    if action == "open_app" and _CANT.search(said) and not _OPEN.search(said):
+    app = language.plain(str(data.get("app") or data.get("query") or ""))
+    if action == "open_app" and _CANT.search(said.replace(app, " ") if app else said) and not _OPEN.search(said):
         return "you can't close, restart, send or call anything. If the user wants that, say so" + _TALK
     if again and action == "open_app" and not _QUESTION.search(said):
         return None

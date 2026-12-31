@@ -421,7 +421,7 @@ def _handle(raw):
         print("(looking at the screen)")
         return _Ready(screen.look(data.get("query"), language.name(_lang)))
     if gaming.on and not was_instant:
-        smallmodel.fill_in(action, data, history[-2]["content"].partition("] ")[2], f"{datetime.datetime.now():%H:%M}")
+        smallmodel.fill_in(action, data, history[-2]["content"].partition("] ")[2], datetime.datetime.now())
     if action == "cancel_alarm" and not commands.says_all(history[-2]["content"]):
         data.pop("all", None)                # the model sometimes adds it for "cancel the timer"
     if action == "delete_notes":
