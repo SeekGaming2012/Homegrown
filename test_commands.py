@@ -193,6 +193,21 @@ class Running(CommandTest):
         self.assertRegex(self.say("Quelle heure est-il ?", "fr"), r"^Il est \d\d:\d\d\.$")
         self.assertEqual(self.keys, [0xB0] + [0xAF] * 5 + [0xAD])
 
+    def test_pause_never_starts_the_music(self):
+        for text, lang, out, answer, keys in (
+                ("Stop the music", "en", "idle", "Nothing is playing.", []),
+                ("Pause", "en", "paused", "Done.", []),
+                ("Oprește muzica", "ro", "paused", "Gata.", []),
+                ("Arrête la musique", "fr", "", "C'est fait.", [0xB2]),    # not in Windows' media controls
+                ("Play", "en", "idle", "Done.", [0xB3]),
+                ("Unpause the music", "en", "idle", "Done.", [0xB3]),
+                ("Pune play", "ro", "idle", "Gata.", [0xB3])):
+            with self.subTest(text=text, out=out), \
+                    mock.patch("subprocess.run", return_value=mock.Mock(stdout=out)):
+                self.keys.clear()
+                self.assertEqual(self.say(text, lang), answer)
+                self.assertEqual(self.keys, keys)
+
     def test_history_has_the_command_and_its_result(self):
         self.say("Next song")
         user, answer = brain.history[1:]

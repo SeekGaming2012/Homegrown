@@ -496,6 +496,17 @@ def _open(said):
     return {"action": "open_app", "app": names[0]} if len(names) == 1 else None
 
 
+_PAUSE = re.compile(r"\b(pause|pauza|stop|opr[ie]\w*|arret\w*|coupe[rz]?|stoppe[rz]?)\b")
+_NOT_PAUSE = re.compile(r"\b(play|unpause|resume|continu\w*|start|(re)?porn\w*|reia\w*|relance\w*|repren\w*|lecture"
+                        r"|rallume\w*|don t|never|not|nu|pas)\b")
+
+
+def wants_pause(text):
+    """Did you ask to stop the music, not to start it? play_pause is both, because it is one key."""
+    said = language.plain(text)
+    return bool(_PAUSE.search(said)) and not _NOT_PAUSE.search(said)
+
+
 def match(text):
     """The command as data, like {"action": "open_app", "app": "Discord"}, or None: ask the model."""
     mode = gaming.command(text)
