@@ -49,7 +49,7 @@ def _chosen_voice_path():
     try:
         with open(VOICE_CHOICE_FILE, encoding="utf-8-sig") as f:
             path = f.read().strip()
-        if os.path.exists(path):
+        if os.path.exists(path) and os.path.exists(path + ".json"):     # Piper needs both
             return path
     except (OSError, ValueError):     # ValueError: the file is damaged
         pass

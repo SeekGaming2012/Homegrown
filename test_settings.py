@@ -109,6 +109,14 @@ class Voices(SettingsTest):
         self.start_nova()
         self.assertEqual(self.voice(), self.ryan)
 
+    def test_chosen_voice_is_missing_its_json(self):
+        """Piper can't load a voice without its .onnx.json file."""
+        actions.change_voice("Amy")
+        os.remove(self.amy + ".json")
+        self.start_nova()
+        self.assertEqual(self.mouth.current_voice_path(), self.ryan)
+        self.assertEqual(self.voice(), self.ryan)
+
     def test_voice_that_cannot_be_loaded_is_not_chosen(self):
         """Otherwise Nova has no voice at all after a restart."""
         actions.change_voice("Amy")
