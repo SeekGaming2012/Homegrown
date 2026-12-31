@@ -126,6 +126,24 @@ class DeleteOnlyIfYouSaySo(RequestTest):
         self.nova_hears("Delete the note", "The milk one")
         self.assertEqual(self.saved()[0], ["call mom"])
 
+    def test_part_of_a_word(self):
+        """ "Tea" is in "buy steak" too. Nova deleted that without asking."""
+        for you, word, notes, answer in (
+                ("Delete the note about tea", "tea", ["buy steak", "call mom"], "Should I delete the note: buy steak? Say yes or no."),
+                ("Delete the note about ham", "ham", ["buy shampoo"], "Should I delete the note: buy shampoo? Say yes or no."),
+                ("Delete the note about tea", "tea", ["buy steak", "buy tea"], "Deleted the note: buy tea."),
+                ("Delete the note about tea", "tea", ["call mom"], "I couldn't find a note about tea.")):
+            with self.subTest(you=you, notes=notes):
+                actions._save_list("notes.json", notes)
+                self.model[you] = json.dumps({"action": "delete_notes", "query": word})
+                self.assertEqual(brain.think_stream(you, None)[0], answer)
+                self.assertEqual(actions._load_notes(), [n for n in notes if n != "buy tea"])
+        actions._save_list("notes.json", ["buy steak", "call mom"])
+        self.nova_hears("Delete the note about tea", "No")
+        self.assertEqual(actions._load_notes(), ["buy steak", "call mom"])
+        self.nova_hears("Delete the note about tea", "Yes")
+        self.assertEqual(actions._load_notes(), ["call mom"])
+
     def test_asks_if_the_model_took_another_one(self):
         """The model sees your notes, so for "the note about eggs" it could take the only one there is."""
         self.add(minutes=None, text="take the pizza out", left=15)

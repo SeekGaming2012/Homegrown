@@ -634,6 +634,12 @@ def read_notes():
     return f"You have {len(notes)} notes. {listed}."
 
 
+def _has_words(note, words):
+    """Are these whole words in the note? "Tea" isn't in "buy steak"."""
+    note, words = (" ".join(re.findall(r"\w+", text.lower())) for text in (note, words))
+    return bool(words) and f" {words} " in f" {note} "
+
+
 def delete_notes(query=None, said_all=True, ask=None):
     """query: "all", "last", or words from the note to delete. If it isn't clear which one, delete nothing.
     said_all: False if "all" is only what the model made of it, and you didn't say it.
@@ -650,19 +656,22 @@ def delete_notes(query=None, said_all=True, ask=None):
             os.replace(NOTES_FILE, "notes.old.json")     # kept, in case you were misunderstood
             return "All notes deleted."
         q = ""                                       # fits every note, so only a single one gets deleted
+    part_of_a_word = False
     if re.fullmatch(r"(the )?last( one| note)?|ultima( notita| nota)?|ultimul|(la )?derniere( note)?|(le )?dernier", said):
         gone = notes.pop()
     else:
-        found = ([n for n in notes if n.lower() == q] or [n for n in notes if q in n.lower()]
+        found = ([n for n in notes if n.lower() == q] or [n for n in notes if _has_words(n, q)]
                  # Whisper doesn't always write the accents. Whole words, because "fata" and "față" look the same then
                  or [n for n in notes if said and f" {said} " in f" {language.plain(n)} "])
+        if not found:                                # "lapte" is in "laptele", but "tea" is in "steak" too: ask first
+            found, part_of_a_word = [n for n in notes if q in n.lower()], bool(q)
         if not found:
             return f"I couldn't find a note about {query}."
         if len(set(found)) > 1:
             return f"{MORE_THAN_ONE_NOTE}: {', '.join(found)}."
         gone = found[0]
         notes.remove(gone)
-    if ask and ask(gone):
+    if ask and (part_of_a_word or ask(gone)):
         return f"Should I delete the note: {gone}? Say yes or no."
     _save_list(NOTES_FILE, notes)
     return f"Deleted the note: {gone}."
