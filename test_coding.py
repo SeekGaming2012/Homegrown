@@ -605,6 +605,49 @@ class Questions(CodingTest):
         self.assertEqual(self.say("What's on my screen?"), "Looking at the screen isn't available in coding mode.")
 
 
+# Answered in words: code in the answer is only an example, and stays off the clipboard
+QUESTIONS = [
+    "What is a Python decorator?", "What's a decorator?", "Hey, what is a closure in JavaScript?",
+    "Can you explain what recursion is?", "Why does my script crash?", "What does this code do?",
+    "what does the regex in it do", "How does quicksort work?",
+    "When should I use a class instead of a function?", "Tell me about hash maps.",
+    "What is the difference between a list and a tuple?", "Should I use tabs or spaces?",
+    "Explain this example I copied.", "What is the purpose of the code that I copied?",
+    "ok so what are generators", "Is Python faster than JavaScript?", "explain the code", "What's a for loop?",
+    "I copied a function. What does it do?", "Ce este un decorator în Python?", "Ce-i ăla un decorator?",
+    "Ce e un API?", "Explică-mi ce face codul.", "De ce nu merge bucla asta?",
+    "Care e diferența dintre o listă și un tuplu?", "Cum funcționează recursivitatea?",
+    "Poți să-mi explici ce este un closure?", "Când se folosește o clasă?", "La ce folosește Git?",
+    "Spune-mi ce este un pointer.", "Ce face funcția asta?", "Ce înseamnă eroarea asta?",
+    "C'est quoi un décorateur en Python ?", "Qu'est-ce qu'un décorateur ?", "Explique-moi la récursivité.",
+    "Pourquoi est-ce que mon code plante ?", "Quelle est la différence entre une liste et un tuple ?",
+    "Comment fonctionne le tri rapide ?", "Comment ça marche ?", "À quoi sert une base de données ?",
+    "Tu peux m'expliquer ce que fait ce code ?", "Que fait cette fonction ?", "Quand utiliser une classe ?",
+    "what is a decorator, for example in Python"]
+# These want code or a command
+REQUESTS = [
+    "Write a Python function that checks a prime.", "What's the command to list all docker containers?",
+    "What is the regex for an email address?", "How do I undo my last commit?",
+    "How can I read a file in Python?", "Show me what a decorator looks like.",
+    "Give me an example of a decorator.", "What is a decorator? Give me an example.",
+    "Explain recursion with an example.", "What does it do, and can you fix it?", "Make it shorter.",
+    "Explain it and then write it in Rust.", "Fix the code I copied.",
+    "What's the syntax for a for loop in Go?", "Explain how to reverse a list.",
+    "there's a bug in the code I copied can you fix it", "a function that tells what day it is",
+    "What's wrong with this code? Fix it.", "What is a decorator in code?",
+    "what's the git command for undoing a commit", "now add type hints",
+    "What should I change? Please write it.", "Scrie o funcție care numără vocalele.",
+    "Care e comanda pentru pip install?", "Cum fac să citesc un fișier?", "Dă-mi un exemplu de decorator.",
+    "Ce este un decorator? Arată-mi un exemplu.", "Repară codul copiat.", "poți să-mi scrii o funcție",
+    "Ce face codul? Și apoi repară-l.", "fă-o mai scurtă",
+    "am copiat o funcție care nu merge bine poți s-o repari", "Écris une fonction Python.",
+    "Quelle est la commande pour installer requests ?", "C'est quoi la commande pour voir les fichiers ?",
+    "Donne-moi un exemple de décorateur.", "Explique les décorateurs avec un exemple.",
+    "Comment je lis un fichier en Python ?", "Comment faire une boucle ?", "Corrige le code que j'ai copié.",
+    "Tu peux corriger ce code ?", "ajoute des commentaires", "c'est quoi un décorateur, et montre-moi le code",
+    "il y a une erreur dans le code que j'ai copié tu peux la corriger"]
+
+
 class CodeAnswers(CodingTest):
     """The explanation is spoken, and the code goes on the clipboard."""
     CODE = 'def f(x):\n    return {"a": x}  # it\'s "fine". Really.\n\n\nprint(f(1))'
@@ -766,6 +809,44 @@ class CodeAnswers(CodingTest):
         self.assertEqual(answer, (self.REPLY + self.COPIED, True))
         self.assertEqual(" ".join(filter(None, said)), answer[0])
 
+    def test_example_that_you_did_not_ask_for(self):
+        """Leo asked what a decorator is, and the example that Qwen added replaced what was on the clipboard."""
+        block = "```python\n@timer\ndef f():\n    pass\n```"
+        self.ask(f"{self.json()}\n```\nmine = 1\n```")
+        for name, answer in {"after the json": f"{self.json()}\n{block}\nHave fun!",
+                             "json in a block": f"```json\n{self.json()}\n```\n{block}",
+                             "in the reply": self.json(f"{self.REPLY}\n{block}"),
+                             "no json": f"{self.REPLY}\n\n{block}"}.items():
+            with self.subTest(name):
+                self.lm.answer, said = answer, []
+                self.copied.clear()
+                self.assertEqual(brain.think_stream("What is a Python decorator?", said.append), (self.REPLY, True))
+                self.assertEqual(" ".join(filter(None, said)), self.REPLY)
+                self.assertEqual(self.copied, [])
+                self.assertEqual(brain.history[-1], {"role": "assistant", "content": self.json()})
+        self.ask(self.json("Hello."))
+        self.assertIn("mine = 1", str(self.lm.chats[-1]["messages"]))        # "make it shorter" is still about that
+        self.lm.answer = block                                               # better than saying nothing
+        self.assertEqual(brain.think_stream("What is a Python decorator?", said.append)[0], self.COPIED.strip())
+
+    def test_model_stops_when_it_starts_an_example(self):
+        def pieces():
+            yield self.json() + "\n```\n"
+            while True:
+                yield "x = 1\n"
+
+        self.lm.deltas = pieces()
+        self.assertEqual(brain.think_stream("Why is Python slow?", lambda s: None), (self.REPLY, True))
+        self.assertTrue(self.lm.closed_early.wait(5))
+
+    def test_questions_and_requests_for_code(self):
+        for text in QUESTIONS:
+            with self.subTest(text):
+                self.assertTrue(coding.only_asks(text))
+        for text in REQUESTS:
+            with self.subTest(text):
+                self.assertFalse(coding.only_asks(text))
+
     def test_reminder_is_only_with_the_newest_question(self):
         for lang, name in (("en", "English"), ("ro", "Romanian"), ("fr", "French")):
             self.ask(self.json(), lang)
@@ -874,6 +955,13 @@ class CodeAnswers(CodingTest):
                 self.on_clipboard = text
                 self.assertEqual(clipboard.ask("explain it"), self.REPLY)
                 self.assertEqual(self.copied, [])
+
+    def test_example_with_an_explanation_of_copied_code_is_left_out(self):
+        self.on_clipboard, self.lm.answer = self.CODE, f"{self.REPLY}\n```\nexample()\n```"
+        self.assertEqual(clipboard.ask("explain the code"), self.REPLY)
+        self.assertEqual(self.copied, [])
+        self.assertEqual(clipboard.ask("explain the code and fix it"), self.REPLY + self.COPIED)
+        self.assertEqual(self.copied, ["example()"])
 
     def test_translation_of_copied_text_is_copied(self):
         """Also of a short message with words or signs that code has too."""

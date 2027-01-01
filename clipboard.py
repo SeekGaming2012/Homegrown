@@ -183,6 +183,9 @@ def _ask_coding_model(task, language_name):
         return say("I couldn't work on what you copied right now.")
     answer, code, complete = coding.code_blocks(answer)
     answer = emojis.strip(answer).strip()
+    if code and answer and coding.only_asks(task or ""):        # keep what you copied
+        print("(left out the code: you only asked a question)")
+        code, answer = "", answer.replace("`", "")
     if code:
         return f"{answer.replace('`', '')} {say(copy_code(code, complete and not cut))}".strip()
     if not answer:
