@@ -51,10 +51,12 @@ class FakeLmStudio:
         self.finish.set()
         self.port = 1234
         self.chats = []                     # every question asked
+        self.reads = []                     # what it had to read before the first question
         self.answer = '{"action": "none", "reply": "Paris. It is in France."}'
         self.deltas = None                  # the pieces it is sent in, if that matters
         self.can_turn_off_thinking = True
         self.closed_early = threading.Event()
+        self.reading = lambda: None         # what happens while it reads
 
     def post(self, url, json, stream=False, **kwargs):
         """Its server. It would load a model that isn't loaded, so Nova must never ask for one."""
@@ -66,6 +68,10 @@ class FakeLmStudio:
         response.__enter__.return_value = response
         if "reasoning_effort" in json and not self.can_turn_off_thinking:
             response.status_code = 400
+            return response
+        if json.get("max_tokens") == 1:
+            self.reads.append(json)
+            self.reading()
             return response
         self.chats.append(json)
         response.json.return_value = {"choices": [{"message": {"content": self.answer}}]}
@@ -521,10 +527,46 @@ class Questions(CodingTest):
         self.assertFalse([c for c in self.lm.calls if c.startswith("load")])
         self.check_coding()
 
-    def test_game_notes_go_in_the_first_message(self):
+    def test_game_notes_go_with_the_question(self):
+        """In the first message they would change what LM Studio has read already."""
         with mock.patch.object(brain.gamehelp, "notes_for", return_value="Game notes"):
             self.say("Which ghost is it?")
-        self.assertIn("Game notes", self.lm.chats[0]["messages"][0]["content"])
+        self.say("What is the capital of France?")
+        first, second = (chat["messages"] for chat in self.lm.chats)
+        self.assertRegex(first[-1]["content"], r"(?s)^Game notes\n\n\[.*Which ghost is it\?")
+        self.assertEqual(first[0], second[0])
+        self.assertNotIn("Game notes", str(second))
+
+    def test_instructions_are_read_while_starting(self):
+        """Or the first question has to wait for that."""
+        self.say("What is the capital of France?")
+        self.assertEqual(len(self.lm.reads), 1)
+        *read, hi = self.lm.reads[0]["messages"]
+        self.assertEqual(hi, {"role": "user", "content": "Hi"})
+        self.assertEqual(self.lm.chats[0]["messages"][0], read[0])
+        self.assertIn(coding.CODE_PROMPT, read[0]["content"])
+
+    def test_reading_the_instructions_fails(self):
+        self.say("Coding mode off")
+        self.lm.reading = mock.Mock(side_effect=requests.ConnectionError)
+        self.said.clear()
+        self.turn_on()
+        self.assertTrue(self.lm.reading.called)
+        self.assertEqual(self.said, ["Coding mode is on."])
+        self.assertIn("Paris", self.say("What is the capital of France?"))
+
+    def test_off_while_it_reads_the_instructions(self):
+        self.say("Coding mode off")
+        self.said.clear()
+        busy, go_on = threading.Event(), threading.Event()
+        self.lm.reading = lambda: busy.set() or go_on.wait(5)
+        self.say("Coding mode on")
+        self.assertTrue(busy.wait(5))
+        self.assertEqual(self.say("Coding mode off"), "Coding mode is off.")      # without waiting for the model
+        go_on.set()
+        self.wait()
+        self.assertEqual(self.said, [])
+        self.assertFalse(gaming.coding)
 
     def test_actions(self):
         self.lm.answer = '{"action": "set_timer", "minutes": 7}'
@@ -676,6 +718,60 @@ class Questions(CodingTest):
         model = self.lm.model
         self.lm.model = lambda name: {**model(name), "vision": False}
         self.assertEqual(self.say("What's on my screen?"), "Looking at the screen isn't available in coding mode.")
+
+
+# Answered in words: code in the answer is only an example, and stays off the clipboard
+QUESTIONS = [
+    "What is a Python decorator?", "What's a decorator?", "Hey, what is a closure in JavaScript?",
+    "Can you explain what recursion is?", "Why does my script crash?", "What does this code do?",
+    "what does the regex in it do", "How does quicksort work?",
+    "When should I use a class instead of a function?", "Tell me about hash maps.",
+    "What is the difference between a list and a tuple?", "Should I use tabs or spaces?",
+    "Explain this example I copied.", "What is the purpose of the code that I copied?",
+    "ok so what are generators", "Is Python faster than JavaScript?", "explain the code", "What's a for loop?",
+    "I copied a function. What does it do?", "Ce este un decorator în Python?", "Ce-i ăla un decorator?",
+    "Ce e un API?", "Explică-mi ce face codul.", "De ce nu merge bucla asta?",
+    "Care e diferența dintre o listă și un tuplu?", "Cum funcționează recursivitatea?",
+    "Poți să-mi explici ce este un closure?", "Când se folosește o clasă?", "La ce folosește Git?",
+    "Spune-mi ce este un pointer.", "Ce face funcția asta?", "Ce înseamnă eroarea asta?",
+    "C'est quoi un décorateur en Python ?", "Qu'est-ce qu'un décorateur ?", "Explique-moi la récursivité.",
+    "Pourquoi est-ce que mon code plante ?", "Quelle est la différence entre une liste et un tuple ?",
+    "Comment fonctionne le tri rapide ?", "Comment ça marche ?", "À quoi sert une base de données ?",
+    "Tu peux m'expliquer ce que fait ce code ?", "Que fait cette fonction ?", "Quand utiliser une classe ?",
+    "what is a decorator, for example in Python",
+    "How do decorators work?", "How does a hash map work?", "How do threads differ from processes?",
+    "Is a tuple faster than a list?", "Are strings immutable in Python?", "Does Python have a garbage collector?",
+    "Describe recursion.", "What's a class?", "Is there a difference between is and equals?",
+    "Can you tell me how functions work?", "Este Python lent?", "Est-ce que Python est lent ?", "What is the best language for games?"]
+# These want code or a command
+REQUESTS = [
+    "Write a Python function that checks a prime.", "What's the command to list all docker containers?",
+    "What is the regex for an email address?", "How do I undo my last commit?",
+    "How can I read a file in Python?", "Show me what a decorator looks like.",
+    "Give me an example of a decorator.", "What is a decorator? Give me an example.",
+    "Explain recursion with an example.", "What does it do, and can you fix it?", "Make it shorter.",
+    "Explain it and then write it in Rust.", "Fix the code I copied.",
+    "What's the syntax for a for loop in Go?", "Explain how to reverse a list.",
+    "there's a bug in the code I copied can you fix it", "a function that tells what day it is",
+    "What's wrong with this code? Fix it.", "What is a decorator in code?",
+    "what's the git command for undoing a commit", "now add type hints",
+    "What should I change? Please write it.", "Scrie o funcție care numără vocalele.",
+    "Care e comanda pentru pip install?", "Cum fac să citesc un fișier?", "Dă-mi un exemplu de decorator.",
+    "Ce este un decorator? Arată-mi un exemplu.", "Repară codul copiat.", "poți să-mi scrii o funcție",
+    "Ce face codul? Și apoi repară-l.", "fă-o mai scurtă",
+    "am copiat o funcție care nu merge bine poți s-o repari", "Écris une fonction Python.",
+    "Quelle est la commande pour installer requests ?", "C'est quoi la commande pour voir les fichiers ?",
+    "Donne-moi un exemple de décorateur.", "Explique les décorateurs avec un exemple.",
+    "Comment je lis un fichier en Python ?", "Comment faire une boucle ?", "Corrige le code que j'ai copié.",
+    "Tu peux corriger ce code ?", "ajoute des commentaires", "c'est quoi un décorateur, et montre-moi le code",
+    "il y a une erreur dans le code que j'ai copié tu peux la corriger",
+    "Is there a command to list files?", "What does a for loop look like in Python?",
+    "What's the best way to read a file in Python?", "Is it possible to sort this list in one line?",
+    "Describe a class for a bank account in Python", "Are you able to write me a timer?", "Why not write it in Rust?",
+    "Does Python have a function for sorting?", "What's a good regex for a phone number?", "How do we read a file?",
+    "Care e cel mai bun mod de a citi un fișier?", "Cum arată o buclă for?", "E posibil să sortez lista într-o linie?",
+    "Există o comandă pentru asta?", "Quelle est la meilleure façon de lire un fichier ?",
+    "À quoi ressemble une boucle for ?", "Est-ce qu'il y a une commande pour ça ?", "Pourquoi ne pas l'écrire en Rust ?"]
 
 
 class CodeAnswers(CodingTest):
@@ -839,6 +935,44 @@ class CodeAnswers(CodingTest):
         self.assertEqual(answer, (self.REPLY + self.COPIED, True))
         self.assertEqual(" ".join(filter(None, said)), answer[0])
 
+    def test_example_that_you_did_not_ask_for(self):
+        """Leo asked what a decorator is, and the example that Qwen added replaced what was on the clipboard."""
+        block = "```python\n@timer\ndef f():\n    pass\n```"
+        self.ask(f"{self.json()}\n```\nmine = 1\n```")
+        for name, answer in {"after the json": f"{self.json()}\n{block}\nHave fun!",
+                             "json in a block": f"```json\n{self.json()}\n```\n{block}",
+                             "in the reply": self.json(f"{self.REPLY}\n{block}"),
+                             "no json": f"{self.REPLY}\n\n{block}"}.items():
+            with self.subTest(name):
+                self.lm.answer, said = answer, []
+                self.copied.clear()
+                self.assertEqual(brain.think_stream("What is a Python decorator?", said.append), (self.REPLY, True))
+                self.assertEqual(" ".join(filter(None, said)), self.REPLY)
+                self.assertEqual(self.copied, [])
+                self.assertEqual(brain.history[-1], {"role": "assistant", "content": self.json()})
+        self.ask(self.json("Hello."))
+        self.assertIn("mine = 1", str(self.lm.chats[-1]["messages"]))        # "make it shorter" is still about that
+        self.lm.answer = block                                               # better than saying nothing
+        self.assertEqual(brain.think_stream("What is a Python decorator?", said.append)[0], self.COPIED.strip())
+
+    def test_model_stops_when_it_starts_an_example(self):
+        def pieces():
+            yield self.json() + "\n```\n"
+            while True:
+                yield "x = 1\n"
+
+        self.lm.deltas = pieces()
+        self.assertEqual(brain.think_stream("Why is Python slow?", lambda s: None), (self.REPLY, True))
+        self.assertTrue(self.lm.closed_early.wait(5))
+
+    def test_questions_and_requests_for_code(self):
+        for text in QUESTIONS:
+            with self.subTest(text):
+                self.assertTrue(coding.only_asks(text))
+        for text in REQUESTS:
+            with self.subTest(text):
+                self.assertFalse(coding.only_asks(text))
+
     def test_reminder_is_only_with_the_newest_question(self):
         for lang, name in (("en", "English"), ("ro", "Romanian"), ("fr", "French")):
             self.ask(self.json(), lang)
@@ -947,6 +1081,13 @@ class CodeAnswers(CodingTest):
                 self.on_clipboard = text
                 self.assertEqual(clipboard.ask("explain it"), self.REPLY)
                 self.assertEqual(self.copied, [])
+
+    def test_example_with_an_explanation_of_copied_code_is_left_out(self):
+        self.on_clipboard, self.lm.answer = self.CODE, f"{self.REPLY}\n```\nexample()\n```"
+        self.assertEqual(clipboard.ask("explain the code"), self.REPLY)
+        self.assertEqual(self.copied, [])
+        self.assertEqual(clipboard.ask("explain the code and fix it"), self.REPLY + self.COPIED)
+        self.assertEqual(self.copied, ["example()"])
 
     def test_translation_of_copied_text_is_copied(self):
         """Also of a short message with words or signs that code has too."""

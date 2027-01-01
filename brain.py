@@ -625,6 +625,7 @@ def _answer(user_text, say, lang, only_said=None):
     start = None                 # where the text of the "reply" starts in the answer
     text, said = "", 0           # that text so far, and how much of it was said
     after = None                 # what comes after the "reply", once that is finished
+    only_asks = gaming.coding and coding.only_asks(user_text)
 
     try:
         # closing: if you interrupt the answer, the model stops writing it
@@ -635,6 +636,8 @@ def _answer(user_text, say, lang, only_said=None):
                     writing_code = "```" in after and gaming.coding
                     after += piece
                     if writing_code:
+                        if spoken and only_asks:
+                            break                # an example that you didn't ask for: the model can stop
                         say("")                  # this takes a while: did you say "Hey Nova" to stop it?
                     continue
                 fixed = _fix_backslashes(raw)
@@ -666,9 +669,15 @@ def _answer(user_text, say, lang, only_said=None):
     code = ""
     if gaming.coding:
         raw, explanation, code, complete = coding.split_answer(raw, _fix_backslashes)
+    if code and start is None:                   # nothing was said yet
+        say_part(explanation.replace("`", ""))
+    if code and spoken and only_asks:
+        print("(left out the code: you only asked a question)")
+        answer = " ".join(spoken)
+        history.append({"role": "assistant",
+                        "content": json.dumps({"action": "none", "reply": answer}, ensure_ascii=False)})
+        return answer, True
     if code:
-        if start is None:                        # nothing was said yet
-            say_part(explanation.replace("`", ""))
         about_code = clipboard.copy_code(code, complete)
         # Before saying it: if you interrupt that, the code is still on your clipboard. about_code isn't in it,
         # because the model would say that itself from then on, and not what the code does
