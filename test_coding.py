@@ -49,10 +49,12 @@ class FakeLmStudio:
         self.finish.set()
         self.port = 1234
         self.chats = []                     # every question asked
+        self.reads = []                     # what it had to read before the first question
         self.answer = '{"action": "none", "reply": "Paris. It is in France."}'
         self.deltas = None                  # the pieces it is sent in, if that matters
         self.can_turn_off_thinking = True
         self.closed_early = threading.Event()
+        self.reading = lambda: None         # what happens while it reads
 
     def post(self, url, json, stream=False, **kwargs):
         """Its server. It would load a model that isn't loaded, so Nova must never ask for one."""
@@ -64,6 +66,10 @@ class FakeLmStudio:
         response.__enter__.return_value = response
         if "reasoning_effort" in json and not self.can_turn_off_thinking:
             response.status_code = 400
+            return response
+        if json.get("max_tokens") == 1:
+            self.reads.append(json)
+            self.reading()
             return response
         self.chats.append(json)
         response.json.return_value = {"choices": [{"message": {"content": self.answer}}]}
@@ -448,10 +454,46 @@ class Questions(CodingTest):
         self.assertFalse([c for c in self.lm.calls if c.startswith("load")])
         self.check_coding()
 
-    def test_game_notes_go_in_the_first_message(self):
+    def test_game_notes_go_with_the_question(self):
+        """In the first message they would change what LM Studio has read already."""
         with mock.patch.object(brain.gamehelp, "notes_for", return_value="Game notes"):
             self.say("Which ghost is it?")
-        self.assertIn("Game notes", self.lm.chats[0]["messages"][0]["content"])
+        self.say("What is the capital of France?")
+        first, second = (chat["messages"] for chat in self.lm.chats)
+        self.assertRegex(first[-1]["content"], r"(?s)^Game notes\n\n\[.*Which ghost is it\?")
+        self.assertEqual(first[0], second[0])
+        self.assertNotIn("Game notes", str(second))
+
+    def test_instructions_are_read_while_starting(self):
+        """Or the first question has to wait for that."""
+        self.say("What is the capital of France?")
+        self.assertEqual(len(self.lm.reads), 1)
+        *read, hi = self.lm.reads[0]["messages"]
+        self.assertEqual(hi, {"role": "user", "content": "Hi"})
+        self.assertEqual(self.lm.chats[0]["messages"][0], read[0])
+        self.assertIn(coding.CODE_PROMPT, read[0]["content"])
+
+    def test_reading_the_instructions_fails(self):
+        self.say("Coding mode off")
+        self.lm.reading = mock.Mock(side_effect=requests.ConnectionError)
+        self.said.clear()
+        self.turn_on()
+        self.assertTrue(self.lm.reading.called)
+        self.assertEqual(self.said, ["Coding mode is on."])
+        self.assertIn("Paris", self.say("What is the capital of France?"))
+
+    def test_off_while_it_reads_the_instructions(self):
+        self.say("Coding mode off")
+        self.said.clear()
+        busy, go_on = threading.Event(), threading.Event()
+        self.lm.reading = lambda: busy.set() or go_on.wait(5)
+        self.say("Coding mode on")
+        self.assertTrue(busy.wait(5))
+        self.assertEqual(self.say("Coding mode off"), "Coding mode is off.")      # without waiting for the model
+        go_on.set()
+        self.wait()
+        self.assertEqual(self.said, [])
+        self.assertFalse(gaming.coding)
 
     def test_actions(self):
         self.lm.answer = '{"action": "set_timer", "minutes": 7}'

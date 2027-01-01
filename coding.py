@@ -232,9 +232,23 @@ def _url():
     return _server
 
 
-def _post(messages, stream, timeout):
+def _one_system_message(messages):
+    """Qwen only accepts one, at the start. What belongs to one question (game notes, your reminders) goes in front of
+    that question: if it changed the start, LM Studio would have to read everything after it again."""
+    result, extra = messages[:1], []
+    for m in messages[1:]:
+        if m["role"] == "system":
+            extra.append(m["content"])
+        else:
+            if extra and isinstance(m["content"], str):
+                m, extra = {**m, "content": "\n\n".join(extra + [m["content"]])}, []
+            result.append(m)
+    return result
+
+
+def _post(messages, stream, timeout, starting=False, **options):
     global _server
-    if _job:
+    if _job and not starting:
         raise Problem(STARTING)
     try:
         model = _loaded_now()      # asking for a model that isn't loaded would load it, with the wrong settings
@@ -243,13 +257,8 @@ def _post(messages, stream, timeout):
         model = None
     if not model:
         raise Problem(NOT_THERE)
-    # Qwen only accepts one system message, at the start
-    system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
-    messages = [m for m in messages if m["role"] != "system"]
-    if system:
-        messages.insert(0, {"role": "system", "content": system})
-    body = {"model": model["identifier"], "messages": messages, "stream": stream,
-            "reasoning_effort": "none"}        # answer right away, without thinking first
+    body = {"model": model["identifier"], "messages": _one_system_message(messages), "stream": stream,
+            "reasoning_effort": "none", **options}        # answer right away, without thinking first
     for _ in range(3):
         try:
             r = requests.post(_url(), json=body, timeout=timeout, stream=stream, proxies=offline.DIRECT)
@@ -267,6 +276,18 @@ def _post(messages, stream, timeout):
         r.raise_for_status()
         return r
     raise Problem(NOT_THERE)
+
+
+def _read_instructions():
+    """Let the model read Nova's instructions while coding mode is starting. They are long, and LM Studio remembers
+    them, so your first question doesn't have to wait for that (on Leo's PC it took 23 seconds)."""
+    import brain                   # imported here because brain.py imports this file
+    started = time.monotonic()
+    try:
+        _post(brain._messages() + [{"role": "user", "content": "Hi"}], False, 120, starting=True, max_tokens=1).close()
+        print(f"(the coding model read the instructions in {time.monotonic() - started:.1f}s)")
+    except Exception as e:         # then it reads them with your first question
+        print(f"(coding mode: the model couldn't read the instructions yet: {e})")
 
 
 def _without_thinking(text):
@@ -552,6 +573,8 @@ def _start(job, say):
                     return
                 gaming._try(notes, f"I couldn't open {app}.", gaming._open_app, app)
             _start_lm_studio(job, notes)
+        if not job.is_set():       # not with _work: "coding mode off" doesn't have to wait for this
+            _read_instructions()
     except _Cancelled:
         return
     except Problem as e:

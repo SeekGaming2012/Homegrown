@@ -330,7 +330,7 @@ The small model makes more mistakes than the big one, especially with game quest
 
 ## Coding mode
 
-Say "coding mode on" and Nova gets the PC ready for coding with a big local model in [LM Studio](https://lmstudio.ai). It turns gaming mode off, unloads its own AI models, moves Whisper to the processor, opens LM Studio with its server on, and loads the model. Nova says "Starting coding mode" right away and "Coding mode is on" when the model has really loaded, which can take a few minutes.
+Say "coding mode on" and Nova gets the PC ready for coding with a big local model in [LM Studio](https://lmstudio.ai). It turns gaming mode off, unloads its own AI models, moves Whisper to the processor, opens LM Studio with its server on, and loads the model. Nova says "Starting coding mode" right away and "Coding mode is on" when the model has really loaded and has read Nova's instructions, which can take a few minutes.
 
 While it is on, the coding model (Qwen) also answers what you say after "Hey Nova", so you can ask it anything, set reminders or say "explain this code I copied". Nova's own AI model stays unloaded. Qwen answers without thinking first, to keep it quick, and may be slower while it is also working for your editor. While the model is still loading, only instant commands work, including timers.
 
