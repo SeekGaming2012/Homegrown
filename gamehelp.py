@@ -27,9 +27,10 @@ def _games():
     for path in sorted(glob.glob(os.path.join(FOLDER, "*.md"))):
         game_id = os.path.basename(path)[:-3]
         try:
-            with open(path, encoding="utf-8") as f:
+            with open(path, encoding="utf-8-sig") as f:      # -sig: some editors put a hidden mark in front
                 text = f.read()
-        except OSError:
+        except (OSError, ValueError) as e:                   # ValueError: not saved as UTF-8
+            print(f"(game helper: can't read {path}: {e} - save it as UTF-8)")
             continue
         first, _, rest = text.partition("\n")
         if first.lower().startswith("names:"):
@@ -78,7 +79,10 @@ def notes_for(user_text):
         return None
     print(f"(game helper: using {FOLDER}/{game}.md)")
     names, text = games[game]
-    return (f"Notes about the game {names[0]} that the user is playing. Use them to answer "
+    import actions
+    start = f"open_game_{game}"
+    to_play = f"If the user wants to play or start it, use {start} instead. " if start in actions.ACTIONS else ""
+    return (f"Notes about the game {names[0]}, for questions about it. {to_play}Use them to answer "
             "game questions. If they don't cover the question, answer from what you know but "
             "say you're not sure it's right for the current version of the game. Never read "
             "out the whole notes, only what answers the question.\n\n" + text)
