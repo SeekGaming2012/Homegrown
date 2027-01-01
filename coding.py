@@ -463,12 +463,14 @@ _ASKS = re.compile(r"""(?:(?:and|so|ok|okay|hey|well|but|now|then|please|nova|th
         |tell\ me|i\ wonder|poti\ sa|ai\ putea\ sa|stii|vreau\ sa\ stiu|(?:imi\ |sa\ mi\ |mi\ )?spui|spune\ mi
         |(?:est\ ce\ que\ )?tu\ (?:peux|pourrais)|(?:peux|pourrais)\ tu|(?:tu\ )?sais(?:\ tu)?|dis\ moi|me\ dire)\ )*
     (?:what\ (?:is|s|are|was|were|does|do|did|happens|happened|makes|kind)|why|who|whose|explain|describe|about
-      |when\ (?:is|are|do|does|did|should|would|was)|where\ (?:is|are|does|do)|which\ (?:is|one|are)|should\ i|is|are|does
-      |how\ (?:far|many|much|long|old|fast|big|good|come|is|are|does|did)
+      |when\ (?:is|are|do|does|did|should|would|was)|where\ (?:is|are|does|do)|which\ (?:is|one|are)|should\ i|does
+      |is(?!\ (?:there|it\ possible))|are(?!\ (?:there|you))
+      |(?:is|are)\ there\ (?:an?\ |any\ )?(?:\w+\ )?(?:differences?|reasons?|limits?)|how\ (?:\w+\ ){1,4}works?
+      |how\ (?:far|many|much|long|old|fast|big|good|come|is|are|(?:do|does|did)(?!\ (?:i|you|we|one)\b))
       |ce\ (?:este|e|i|sunt|inseamna|face|fac|rol|diferenta|se|s|ai|am|a)|care\ (?:este|e|i|sunt)|de\ ce|cine|unde|cat
       |cati|cate|cand|la\ ce|pentru\ ce|cum\ (?:functioneaza|merge|lucreaza|e|este|se\ numeste|de)|(?:imi\ |mi\ )?explici
-      |explica|descrie|despre
-      |c\ est\ quoi|qu\ est\ ce|qu\ (?:est|a|ont|en)|que\ (?:fait|font|veut|signifie|sont|se|sait)|ce\ que|pourquoi
+      |explica|descrie|despre|este(?!\ posibil)
+      |c\ est\ quoi|est\ ce\ que\ (?!tu|je|on)\w+|qu\ est\ ce|qu\ (?:est|a|ont|en)|que\ (?:fait|font|veut|signifie|sont|se|sait)|ce\ que|pourquoi
       |quel(?:le)?s?\ (?:est|sont|difference)|quand|a\ quoi|combien|qui|ou\ (?:est|sont)|explique|(?:m\ )?expliquer|decris
       |comment\ (?:\w+\ ){0,4}(?:marche|fonctionne|s\ appelle)(?:nt)?)\b""", re.VERBOSE)
 _CODE_WORDS = (r"(?:commands?|regex|query|syntax|formula|snippet|one liner|code|script|expression|function|method|line"
@@ -476,13 +478,20 @@ _CODE_WORDS = (r"(?:commands?|regex|query|syntax|formula|snippet|one liner|code|
                r"|commande|syntaxe|requete|formule|fonction|methode|ligne)")
 _WANTS_CODE = re.compile(
     # "what's the git command to undo that", "care e comanda", "c'est quoi la commande"
-    rf"what (?:is|s|are|would be) the (?:(?!of |in |on |with |between )\w+ ){{0,3}}{_CODE_WORDS} (?:to|for|that|which|i)\b"
+    rf"(?:what|which) (?:is|s|are|would be) (?:the|an?) (?:(?!of |in |on |with |between )\w+ ){{0,3}}{_CODE_WORDS} (?:to|for|that|which|i)\b"
     rf"|(?:care (?:e|este|i)|quel(?:le)? est|c est quoi) (?:la |le |l )?(?:\w+ )?{_CODE_WORDS}\b"
+    # "does Python have a function for that", "describe a class for a bank account"
+    rf"|\b(?:have|has|got) (?:an?|any) (?:\w+ ){{0,3}}{_CODE_WORDS} (?:to|for|that|which)\b"
+    rf"|\bdescribe an? (?:\w+ ){{0,2}}(?:class|program|table|{_CODE_WORDS}) (?:to|for|that|which|with)\b"
+    # "the best way to read a file", "what does a loop look like", "in one line"
+    r"|\bways? (?:to|of)\b|\blooks? like\b|\bpossible to\b|\bin (?:one|a single) line\b"
+    r"|\b(?:mod|metoda|cale) (?:de|sa|prin|pentru)\b|\bposibil sa\b|\bcum arata\b|\bintr o (?:singura )?linie\b"
+    r"|\b(?:facon|maniere|moyen|methode) (?:de|d|pour)\b|\bressemble(?:nt)?\b|\bpossible de\b|\ben une (?:seule )?ligne\b"
     # "what is recursion, with an example"
     r"|(?<!for )(?<!this )(?<!that )(?<!par )(?<!cet )(?<!de )\b(?:examples?|exemples?|exemplu|exemple)\b"
     r"|\b(?:with|in|cu|avec du|en) (?:some )?(?:code|cod)\b|\bsnippet"
     # "explain it and then write it in Rust", "what does it do, and can you fix it"
-    r"|(?:^|\b(?:and|then|please|can you|could you|just|should i|si|apoi|te rog|poti sa|sa mi|et|puis|peux|pourrais|tu) )"
+    r"|(?:^|\b(?:and|then|please|can you|could you|just|should i|able to|why not|si|apoi|te rog|poti sa|sa mi|et|puis|peux|pourrais|tu|pourquoi ne pas) )"
     r"(?:(?:also|me|mi|o|le|la|l|les|moi) )?"
     r"(?:write|give|show|make|create|generate|fix|correct|repair|rewrite|refactor|shorten|simplify|add|change|convert|turn"
     r"|replace|implement|build|code|finish|complete|remove|optimi[sz]e|improve"
@@ -492,7 +501,7 @@ _WANTS_CODE = re.compile(
     r"|ajoute|ajouter|cree|creer|genere|generer|reecris|reecrire|raccourcis|raccourcir|simplifie|simplifier|transforme"
     r"|transformer|convertis|convertir|remplace|remplacer)\b"
     # "explain how to undo a commit"
-    r"|\bhow (?:to|do i|can i|do you|would you|should i)\b|\bcum (?:sa|fac|pot|se face)\b|\bcomment (?:faire|on|je)\b")
+    r"|\bhow (?:to|do (?:i|we|you)|does one|can (?:i|we|you)|would (?:i|you)|should i)\b|\bcum (?:sa|fac|pot|se face)\b|\bcomment (?:faire|on|je)\b")
 
 
 def only_asks(text):

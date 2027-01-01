@@ -665,7 +665,11 @@ QUESTIONS = [
     "Pourquoi est-ce que mon code plante ?", "Quelle est la différence entre une liste et un tuple ?",
     "Comment fonctionne le tri rapide ?", "Comment ça marche ?", "À quoi sert une base de données ?",
     "Tu peux m'expliquer ce que fait ce code ?", "Que fait cette fonction ?", "Quand utiliser une classe ?",
-    "what is a decorator, for example in Python"]
+    "what is a decorator, for example in Python",
+    "How do decorators work?", "How does a hash map work?", "How do threads differ from processes?",
+    "Is a tuple faster than a list?", "Are strings immutable in Python?", "Does Python have a garbage collector?",
+    "Describe recursion.", "What's a class?", "Is there a difference between is and equals?",
+    "Can you tell me how functions work?", "Este Python lent?", "Est-ce que Python est lent ?", "What is the best language for games?"]
 # These want code or a command
 REQUESTS = [
     "Write a Python function that checks a prime.", "What's the command to list all docker containers?",
@@ -687,7 +691,14 @@ REQUESTS = [
     "Donne-moi un exemple de décorateur.", "Explique les décorateurs avec un exemple.",
     "Comment je lis un fichier en Python ?", "Comment faire une boucle ?", "Corrige le code que j'ai copié.",
     "Tu peux corriger ce code ?", "ajoute des commentaires", "c'est quoi un décorateur, et montre-moi le code",
-    "il y a une erreur dans le code que j'ai copié tu peux la corriger"]
+    "il y a une erreur dans le code que j'ai copié tu peux la corriger",
+    "Is there a command to list files?", "What does a for loop look like in Python?",
+    "What's the best way to read a file in Python?", "Is it possible to sort this list in one line?",
+    "Describe a class for a bank account in Python", "Are you able to write me a timer?", "Why not write it in Rust?",
+    "Does Python have a function for sorting?", "What's a good regex for a phone number?", "How do we read a file?",
+    "Care e cel mai bun mod de a citi un fișier?", "Cum arată o buclă for?", "E posibil să sortez lista într-o linie?",
+    "Există o comandă pentru asta?", "Quelle est la meilleure façon de lire un fichier ?",
+    "À quoi ressemble une boucle for ?", "Est-ce qu'il y a une commande pour ça ?", "Pourquoi ne pas l'écrire en Rust ?"]
 
 
 class CodeAnswers(CodingTest):
